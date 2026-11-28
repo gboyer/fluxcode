@@ -49,8 +49,17 @@ pub const GROUP_FLAG_TIME_UNIT_SHIFT: u8 = 1;
 pub const GROUP_FLAG_TIME_UNIT_MASK: u8 = 0x0E;
 /// Group header flag bit 4: a uint64 `group_time_step` trailer is present (time axis only).
 pub const GROUP_FLAG_GROUP_TIME_STEP: u8 = 0x10;
-/// Group header flag bits 5–7: reserved; decoders reject any group with these bits set.
-pub const GROUP_FLAG_RESERVED: u8 = 0xE0;
+/// Group header flag bit 5: the group is tagged. The header carries a uint16 `num_series`
+/// (`>= 1`) in bytes 8–9, and the body starts with the series table.
+pub const GROUP_FLAG_SERIES: u8 = 0x20;
+/// Group header flag bits 6–7: reserved; decoders reject any group with these bits set.
+pub const GROUP_FLAG_RESERVED: u8 = 0xC0;
+/// Extra header bytes of a tagged group (`num_series`, uint16).
+pub const SERIES_HEADER_BYTES: usize = 2;
+/// Maximum UTF-8 byte length of one series tag.
+pub const MAX_TAG_BYTES: usize = 255;
+/// Maximum number of series in one block group.
+pub const MAX_SERIES: usize = 0xFFFF;
 /// Maximum time-unit code representable in the header's 3-bit field.
 const MAX_TIME_UNIT: u8 = 7;
 
@@ -59,7 +68,8 @@ pub const GROUP_TIME_STEP_BYTES: usize = 8;
 
 /// Wire-format version written to byte 0 of every block-group header.
 pub const FORMAT_VERSION: u8 = 1;
-/// Byte length of the uncompressed block-group header prepended before the zstd frame.
+/// Byte length of an untagged block group's uncompressed header (a tagged group's header adds
+/// `SERIES_HEADER_BYTES`).
 pub const HEADER_BYTES: usize = 8;
 
 // ======================================================================================
@@ -385,9 +395,17 @@ pub struct GroupHeader {
     /// `true` if `time_starts` increases and `time_steps` are divided by a `group_time_step`
     /// trailer in the last 8 bytes of the body.
     pub group_time_step: bool,
+    /// Number of tagged series (`0` for an untagged group, which has no series table).
+    pub num_series: usize,
 }
 
 impl GroupHeader {
+    /// Returns the uncompressed header length (8, or 10 for a tagged group).
+    #[inline(always)]
+    pub fn header_len(&self) -> usize {
+        header_len(self.num_series)
+    }
+
     /// Returns `true` if this block group carries a time axis.
     #[inline(always)]
     pub fn has_time(&self) -> bool {
@@ -395,10 +413,12 @@ impl GroupHeader {
     }
 }
 
-/// Parses and validates the 8-byte little-endian header of a compressed block group.
+/// Parses and validates the little-endian header of a compressed block group (8 bytes untagged,
+/// 10 bytes tagged).
 ///
 /// Rejects truncated inputs, unsupported format versions, reserved header flag bits, unknown time
-/// units, `group_time_step` without a time axis, and impossible sample counts.
+/// units, `group_time_step` without a time axis, tagged groups with `num_series == 0`, and
+/// impossible sample counts.
 pub fn parse_header(group: &[u8]) -> Result<GroupHeader, String> {
     if group.len() < HEADER_BYTES {
         return Err(format!(
@@ -410,6 +430,22 @@ pub fn parse_header(group: &[u8]) -> Result<GroupHeader, String> {
     let flags = group[1];
     let num_blocks = u16::from_le_bytes([group[2], group[3]]) as usize;
     let num_samples = u32::from_le_bytes([group[4], group[5], group[6], group[7]]) as usize;
+    let num_series = if flags & GROUP_FLAG_SERIES != 0 {
+        if group.len() < HEADER_BYTES + SERIES_HEADER_BYTES {
+            return Err(format!(
+                "tagged block group of {} bytes is shorter than its {}-byte header",
+                group.len(),
+                HEADER_BYTES + SERIES_HEADER_BYTES
+            ));
+        }
+        let n = u16::from_le_bytes([group[8], group[9]]) as usize;
+        if n == 0 {
+            return Err("tagged block group header has no series".to_string());
+        }
+        n
+    } else {
+        0
+    };
 
     if version != FORMAT_VERSION {
         return Err(format!(
@@ -443,7 +479,18 @@ pub fn parse_header(group: &[u8]) -> Result<GroupHeader, String> {
         byte_planes: (flags & GROUP_FLAG_BYTE_PLANES) != 0,
         time_unit,
         group_time_step,
+        num_series,
     })
+}
+
+/// Returns the uncompressed header length for a group with `num_series` tagged series.
+#[inline(always)]
+pub fn header_len(num_series: usize) -> usize {
+    if num_series == 0 {
+        HEADER_BYTES
+    } else {
+        HEADER_BYTES + SERIES_HEADER_BYTES
+    }
 }
 
 /// Dimensions and header flags describing a block group for encoding.
@@ -458,6 +505,13 @@ pub struct GroupShape {
     pub time_unit: u8,
     /// Whether a uint64 `group_time_step` trailer is present (valid only when `time_unit != 0`).
     pub group_time_step: bool,
+    /// Number of tagged series (`0` = untagged group).
+    pub num_series: usize,
+    /// Serialized series table prepended to the body inside the zstd frame (empty if untagged).
+    pub series_table: Vec<u8>,
+    /// Plane-byte offset where each series after the first begins (encoder-only: candidate
+    /// zstd flush points inside residual planes; empty if untagged).
+    pub series_plane_starts: Vec<usize>,
 }
 
 impl GroupShape {
@@ -466,12 +520,14 @@ impl GroupShape {
         self.time_unit != 0
     }
 
-    /// Returns `true` if all counts and flags satisfy the 8-byte header's field-width limits.
+    /// Returns `true` if all counts and flags satisfy the header's field-width limits.
     pub fn fits_header(&self) -> bool {
         self.num_blocks <= u16::MAX as usize
             && self.num_samples <= u32::MAX as usize
             && self.time_unit <= MAX_TIME_UNIT
             && (!self.group_time_step || self.has_time())
+            && self.num_series <= MAX_SERIES
+            && (self.num_series == 0) == self.series_table.is_empty()
     }
 
     /// Returns the byte offset of the residual planes within the uncompressed body.
@@ -479,14 +535,13 @@ impl GroupShape {
         residual_start(self.num_blocks, self.has_time())
     }
 
-    /// Encodes the 8-byte little-endian block-group header for the chosen residual layout.
+    /// Encodes the little-endian block-group header (8 bytes untagged, 10 bytes tagged) for the
+    /// chosen residual layout.
     ///
     /// Precondition: `self.fits_header()` must be `true`.
-    pub fn header(&self, byte_planes: bool) -> [u8; HEADER_BYTES] {
-        // Pack version, layout/time flags, uint16 block count, and uint32 sample count into 8 bytes.
-        let mut header = [0u8; HEADER_BYTES];
+    pub fn header(&self, byte_planes: bool) -> Vec<u8> {
+        let mut header = vec![0u8; header_len(self.num_series)];
         header[0] = FORMAT_VERSION;
-        // Combine bit 0 (byte-plane layout), bits 1-3 (time unit), and bit 4 (group time step).
         header[1] = if byte_planes {
             GROUP_FLAG_BYTE_PLANES
         } else {
@@ -496,9 +551,17 @@ impl GroupShape {
                 GROUP_FLAG_GROUP_TIME_STEP
             } else {
                 0
+            }
+            | if self.num_series > 0 {
+                GROUP_FLAG_SERIES
+            } else {
+                0
             };
         header[2..4].copy_from_slice(&(self.num_blocks as u16).to_le_bytes());
         header[4..8].copy_from_slice(&(self.num_samples as u32).to_le_bytes());
+        if self.num_series > 0 {
+            header[8..10].copy_from_slice(&(self.num_series as u16).to_le_bytes());
+        }
         header
     }
 }
@@ -523,9 +586,31 @@ pub struct BodyLayout {
     pub time_low_offsets: Vec<usize>,
     /// Cumulative plane-byte counts in time residual planes 32–63 (`BLOCK_FLAG_WIDE_TIME`).
     pub time_high_offsets: Vec<usize>,
+    /// Blocks where a series begins, so the `time_starts` chain restarts there (empty when the
+    /// group holds one series: the chain starts at the first non-empty block only).
+    pub chain_restarts: Vec<bool>,
 }
 
 impl BodyLayout {
+    /// Returns `true` if a series (and so the `time_starts` chain) begins at `block_idx`.
+    #[inline(always)]
+    pub fn restarts_chain(&self, block_idx: usize) -> bool {
+        self.chain_restarts.get(block_idx).copied().unwrap_or(false)
+    }
+
+    /// Marks the first block of every series with `block_counts` blocks as a chain restart.
+    pub fn set_series(&mut self, block_counts: &[usize]) {
+        let num_blocks = self.sample_offsets.len() - 1;
+        self.chain_restarts = vec![false; num_blocks];
+        let mut first = 0;
+        for &count in block_counts {
+            if first < num_blocks {
+                self.chain_restarts[first] = true;
+            }
+            first += count;
+        }
+    }
+
     /// Returns the total sample count across all blocks.
     #[inline(always)]
     pub fn total_samples(&self) -> usize {
@@ -600,6 +685,7 @@ pub fn compute_body_layout(block_flags: &[u8], block_sizes: &[i64]) -> BodyLayou
         code_plane_offsets,
         time_low_offsets,
         time_high_offsets,
+        chain_restarts: Vec::new(),
     }
 }
 
@@ -638,9 +724,15 @@ pub fn body_byte_size(num_blocks: usize, layout: &BodyLayout, has_time: bool) ->
 /// any escaped values and optional `group_time_step` trailer.
 ///
 /// Used by decoders to validate the zstd frame content size before allocating or decompressing.
-pub fn body_size_bounds(num_blocks: usize, num_samples: usize, has_time: bool) -> (usize, usize) {
+pub fn body_size_bounds(
+    num_blocks: usize,
+    num_samples: usize,
+    has_time: bool,
+    num_series: usize,
+) -> (usize, usize) {
     let columns =
         num_blocks * (METADATA_BYTES_PER_BLOCK + if has_time { TIME_BYTES_PER_BLOCK } else { 0 });
+    let (min_table, max_table) = series_table_bounds(num_series);
     let min_plane_bytes = plane_byte_count(num_samples);
     let max_plane_bytes = num_samples
         .min((num_samples + (SAMPLES_PER_PLANE_BYTE - 1) * num_blocks) / SAMPLES_PER_PLANE_BYTE);
@@ -648,8 +740,9 @@ pub fn body_size_bounds(num_blocks: usize, num_samples: usize, has_time: bool) -
     if has_time {
         max_bytes_per_plane_byte += 2 * TIME_LOW_PLANES;
     }
-    let min_size = columns + min_plane_bytes * RESIDUAL_BYTES_PER_PLANE_BYTE;
-    let max_size = columns
+    let min_size = min_table + columns + min_plane_bytes * RESIDUAL_BYTES_PER_PLANE_BYTE;
+    let max_size = max_table
+        + columns
         + max_plane_bytes * max_bytes_per_plane_byte
         + BYTES_PER_ESCAPED_VALUE * num_samples
         + if has_time { GROUP_TIME_STEP_BYTES } else { 0 };
@@ -672,16 +765,20 @@ fn gcd64(mut a: u64, mut b: u64) -> u64 {
 }
 
 /// Computes the group-wide GCD across all non-empty blocks' stored `time_starts` increases
-/// (excluding the first non-empty block's absolute start) and `time_steps`.
+/// (excluding each series' first non-empty block's absolute start) and `time_steps`.
 ///
 /// Returns `0` if all inspected values are `0`.
-pub fn group_time_step(body: &[u8], sample_offsets: &[usize]) -> u64 {
+pub fn group_time_step(body: &[u8], layout: &BodyLayout) -> u64 {
+    let sample_offsets = &layout.sample_offsets;
     let num_blocks = sample_offsets.len() - 1;
     let starts_col = time_starts_start(num_blocks);
     let steps_col = time_steps_start(num_blocks);
     let mut step = 0u64;
     let mut seen_nonempty = false;
     for block_idx in 0..num_blocks {
+        if layout.restarts_chain(block_idx) {
+            seen_nonempty = false;
+        }
         if sample_offsets[block_idx + 1] == sample_offsets[block_idx] {
             continue;
         }
@@ -701,18 +798,17 @@ pub fn group_time_step(body: &[u8], sample_offsets: &[usize]) -> u64 {
 /// stored `time_starts` increases and `time_steps` by `step` in place.
 ///
 /// Returns `false` if multiplying back would overflow `u64` (corrupt input).
-pub fn scale_time_columns(
-    body: &mut [u8],
-    sample_offsets: &[usize],
-    step: u64,
-    divide: bool,
-) -> bool {
+pub fn scale_time_columns(body: &mut [u8], layout: &BodyLayout, step: u64, divide: bool) -> bool {
+    let sample_offsets = &layout.sample_offsets;
     let num_blocks = sample_offsets.len() - 1;
     let starts_col = time_starts_start(num_blocks);
     let steps_col = time_steps_start(num_blocks);
     let max_multiplicand = u64::MAX / step;
     let mut seen_nonempty = false;
     for block_idx in 0..num_blocks {
+        if layout.restarts_chain(block_idx) {
+            seen_nonempty = false;
+        }
         if sample_offsets[block_idx + 1] == sample_offsets[block_idx] {
             continue;
         }
@@ -833,6 +929,9 @@ impl<'a> BlockColumns<'a> {
             num_plane_bytes: plane_byte_offsets[num_blocks],
             time_unit: 0,
             group_time_step: false,
+            num_series: 0,
+            series_table: Vec::new(),
+            series_plane_starts: Vec::new(),
         };
         Ok(BlockColumns {
             shape,
@@ -848,5 +947,100 @@ impl<'a> BlockColumns<'a> {
             plane_byte_offsets,
             code_offsets,
         })
+    }
+}
+
+// ======================================================================================
+// Series table (tagged groups)
+// ======================================================================================
+
+/// Tags and block counts of a tagged block group's series, in stored order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesTable {
+    /// Each series' tag (unique, 1..=`MAX_TAG_BYTES` UTF-8 bytes, no NUL).
+    pub tags: Vec<String>,
+    /// Each series' block count; series `s` owns the next `block_counts[s]` blocks.
+    pub block_counts: Vec<usize>,
+}
+
+/// Returns `(min, max)` uncompressed byte sizes of a series table with `num_series` series.
+pub fn series_table_bounds(num_series: usize) -> (usize, usize) {
+    // block counts (uint16) + each tag's bytes and its NUL terminator
+    (
+        num_series * (BYTES_PER_SIZE + 2),
+        num_series * (BYTES_PER_SIZE + MAX_TAG_BYTES + 1),
+    )
+}
+
+/// Checks one tag: 1..=`MAX_TAG_BYTES` bytes and no NUL.
+pub fn check_tag(tag: &str) -> Result<(), String> {
+    if tag.is_empty() || tag.len() > MAX_TAG_BYTES {
+        return Err(format!(
+            "a series tag is 1 to {MAX_TAG_BYTES} UTF-8 bytes, got {} ({tag:?})",
+            tag.len()
+        ));
+    }
+    if tag.as_bytes().contains(&0) {
+        return Err(format!("series tag {tag:?} contains a NUL byte"));
+    }
+    Ok(())
+}
+
+impl SeriesTable {
+    /// Serializes the table: block counts (uint16, byte-planed), then each tag's UTF-8 bytes
+    /// followed by `0x00`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let n = self.block_counts.len();
+        let mut out = vec![0u8; BYTES_PER_SIZE * n];
+        for (s, &count) in self.block_counts.iter().enumerate() {
+            out[s] = count as u8;
+            out[n + s] = (count >> 8) as u8;
+        }
+        for tag in &self.tags {
+            out.extend_from_slice(tag.as_bytes());
+            out.push(0);
+        }
+        out
+    }
+
+    /// Parses and validates a series table at the start of `body`; returns the table and its
+    /// byte length.
+    pub fn parse(
+        body: &[u8],
+        num_series: usize,
+        num_blocks: usize,
+    ) -> Result<(Self, usize), String> {
+        let counts_len = BYTES_PER_SIZE * num_series;
+        if body.len() < counts_len {
+            return Err("block group body is shorter than its series table".to_string());
+        }
+        let block_counts: Vec<usize> = (0..num_series)
+            .map(|s| body[s] as usize | (body[num_series + s] as usize) << 8)
+            .collect();
+        if block_counts.iter().sum::<usize>() != num_blocks {
+            return Err(format!(
+                "series block counts add up to {}, not the group's {num_blocks} blocks",
+                block_counts.iter().sum::<usize>()
+            ));
+        }
+        let mut tags = Vec::with_capacity(num_series);
+        let mut seen = std::collections::HashSet::with_capacity(num_series);
+        let mut pos = counts_len;
+        for _ in 0..num_series {
+            let rest = &body[pos..body.len().min(pos + MAX_TAG_BYTES + 1)];
+            let len = rest
+                .iter()
+                .position(|&b| b == 0)
+                .ok_or("series tag is unterminated or longer than 255 bytes")?;
+            let tag = std::str::from_utf8(&rest[..len])
+                .map_err(|_| "series tag is not valid UTF-8".to_string())?;
+            check_tag(tag)?;
+            if !seen.insert(tag) {
+                return Err(format!("series tag {tag:?} appears twice"));
+            }
+            tags.push(tag.to_string());
+            pos += len + 1;
+        }
+        Ok((SeriesTable { tags, block_counts }, pos))
     }
 }

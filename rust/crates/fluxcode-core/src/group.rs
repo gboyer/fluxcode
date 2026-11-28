@@ -8,8 +8,8 @@
 //! - Binary splicing of replacement/appended blocks into an existing compressed block group
 //!   while copying untouched blocks verbatim at the byte level.
 
-use crate::bitpacking::{to_byte_planes, write_escaped_values};
-use crate::body::{pack_body, splice_body, write_body, EncodedTimeColumns};
+use crate::bitpacking::{to_byte_planes, write_escaped_values, zigzag};
+use crate::body::{pack_body, splice_body, write_body, write_body_from_series, EncodedTimeColumns};
 use crate::compress::ResidualLayout;
 use crate::decoder::{decompress_body, DecodeError, ParsedGroup};
 use crate::encoder::{
@@ -17,8 +17,8 @@ use crate::encoder::{
 };
 use crate::escapes::splice_escaped_values;
 use crate::format::{
-    compute_body_layout, BLOCK_FLAG_IRREGULAR_TIME, BYTES_PER_ESCAPED_VALUE, MAX_BLOCKS,
-    MAX_BLOCK_LEN, MAX_GROUP_SAMPLES,
+    check_tag, compute_body_layout, SeriesTable, BLOCK_FLAG_IRREGULAR_TIME,
+    BYTES_PER_ESCAPED_VALUE, MAX_BLOCKS, MAX_BLOCK_LEN, MAX_GROUP_SAMPLES, MAX_SERIES,
 };
 use crate::time::{
     encode_times, expand_times, read_time_columns, read_time_residuals, TimeEncodeError, INT64_MIN,
@@ -251,6 +251,7 @@ pub fn encode_group(
         residual_layout,
         flush,
         zstd_levels,
+        None,
     )
     .map_err(DecodeError::InvalidFormat)?;
 
@@ -615,6 +616,11 @@ pub fn splice_group(
     zstd_levels: &[i32],
     mut old_time_columns: Option<EncodedTimeColumns>,
 ) -> Result<UpdatedGroup, DecodeError> {
+    if parsed.header.num_series > 1 {
+        return Err(DecodeError::InvalidFormat(
+            "updating a block group of several series is not supported yet".to_string(),
+        ));
+    }
     let num_old_blocks = parsed.header.num_blocks;
     let num_blocks = if let Some(&last_idx) = indices.last() {
         num_old_blocks.max(last_idx + 1)
@@ -783,6 +789,11 @@ pub fn splice_group(
         write_escaped_values(&escaped_values, &mut body[base..]);
     }
 
+    // A tagged group keeps its (single) series' tag; its block count follows the update.
+    let series = parsed.series.as_ref().map(|t| SeriesTable {
+        tags: t.tags.clone(),
+        block_counts: vec![num_blocks],
+    });
     let payload = pack_body(
         body,
         &layout,
@@ -792,6 +803,7 @@ pub fn splice_group(
         residual_layout,
         flush,
         zstd_levels,
+        series.as_ref(),
     )
     .map_err(DecodeError::InvalidFormat)?;
 
@@ -824,6 +836,11 @@ pub fn update_group(
     zstd_levels: &[i32],
 ) -> Result<UpdatedGroup, DecodeError> {
     let parsed = decompress_body(payload)?;
+    if parsed.header.num_series > 1 {
+        return Err(DecodeError::InvalidFormat(
+            "updating a block group of several series is not supported yet".to_string(),
+        ));
+    }
     if parsed.has_time() != ticks.is_some() {
         return Err(DecodeError::InvalidFormat(if parsed.has_time() {
             "the block group has a time axis: times are required".to_string()
@@ -867,4 +884,214 @@ pub fn update_group(
         zstd_levels,
         None,
     )
+}
+
+// ======================================================================================
+// Tagged (multi-series) block groups
+// ======================================================================================
+
+/// One tagged series to encode into a tagged block group.
+#[derive(Clone, Copy)]
+pub struct TaggedSeries<'a> {
+    /// The series' tag (unique within the group, 1..=255 UTF-8 bytes, no NUL).
+    pub tag: &'a str,
+    /// Its samples, in block order.
+    pub samples: &'a [f64],
+    /// Its block sizes, summing to `samples.len()`.
+    pub block_sizes: &'a [i64],
+    /// Its timestamps (all series of a group are timed, or none).
+    pub ticks: Option<&'a [i64]>,
+}
+
+/// Order in which a tagged group stores its series (any order decodes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeriesOrder {
+    /// The caller's order.
+    Input,
+    /// Bytewise by tag.
+    Tag,
+    /// By residual shape: 95th-percentile then mean residual bit width, then tag.
+    Shape,
+}
+
+impl SeriesOrder {
+    /// Parses `"input"`, `"tag"`, or `"shape"`.
+    pub fn parse(name: &str) -> Result<Self, String> {
+        match name {
+            "input" => Ok(SeriesOrder::Input),
+            "tag" => Ok(SeriesOrder::Tag),
+            "shape" => Ok(SeriesOrder::Shape),
+            _ => Err(format!("unknown series order {name:?}")),
+        }
+    }
+}
+
+/// Result of encoding a tagged block group.
+#[derive(Debug, Clone)]
+pub struct EncodedTaggedGroup {
+    /// The group, with per-block statistics in stored block order.
+    pub group: EncodedGroup,
+    /// For each stored series, its index in the caller's input.
+    pub series_order: Vec<usize>,
+}
+
+/// `(p95 bit width, mean bit width in 1/1024 bits)` of a series' zigzagged residuals: its shape
+/// sort key, computed in a single O(n) pass over a 17-bin histogram.
+fn residual_shape(residuals: &[i16]) -> (u32, u64) {
+    let mut histogram = [0usize; 17];
+    let mut total_bits = 0u64;
+    for &r in residuals {
+        let bits = 16 - zigzag(r).leading_zeros();
+        histogram[bits as usize] += 1;
+        total_bits += u64::from(bits);
+    }
+    let n = residuals.len();
+    if n == 0 {
+        return (0, 0);
+    }
+    let target = (n * 95).div_ceil(100);
+    let mut seen = 0;
+    let mut p95 = 0;
+    for (bits, &count) in histogram.iter().enumerate() {
+        seen += count;
+        if seen >= target {
+            p95 = bits as u32;
+            break;
+        }
+    }
+    (p95, total_bits * 1024 / n as u64)
+}
+
+/// Encodes several tagged series into one block group, stored in `order`.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_tagged_group(
+    series: &[TaggedSeries],
+    time_unit: u8,
+    time_error: f64,
+    params: &EncodeParams,
+    residual_layout: ResidualLayout,
+    flush: bool,
+    zstd_levels: &[i32],
+    order: SeriesOrder,
+) -> Result<EncodedTaggedGroup, DecodeError> {
+    let err = DecodeError::InvalidFormat;
+    if series.is_empty() || series.len() > MAX_SERIES {
+        return Err(err(format!(
+            "a tagged block group holds 1 to {MAX_SERIES} series, got {}",
+            series.len()
+        )));
+    }
+    let timed = series[0].ticks.is_some();
+    let mut seen = std::collections::HashSet::with_capacity(series.len());
+    for s in series {
+        check_tag(s.tag).map_err(err)?;
+        if !seen.insert(s.tag) {
+            return Err(err(format!("series tag {:?} appears twice", s.tag)));
+        }
+        if s.ticks.is_some() != timed {
+            return Err(err("all series must have times, or none".to_string()));
+        }
+        if let Some(t) = s.ticks {
+            if t.len() != s.samples.len() {
+                return Err(err(format!(
+                    "series {:?}: {} times for {} samples",
+                    s.tag,
+                    t.len(),
+                    s.samples.len()
+                )));
+            }
+        }
+        check_group_counts(s.block_sizes.len(), s.samples.len(), Some(s.block_sizes))
+            .map_err(|e| err(format!("series {:?}: {e}", s.tag)))?;
+    }
+    let num_blocks: usize = series.iter().map(|s| s.block_sizes.len()).sum();
+    let num_samples: usize = series.iter().map(|s| s.samples.len()).sum();
+    check_group_counts(num_blocks, num_samples, None).map_err(err)?;
+
+    // Encode each series on its own (blocks are independent; times are per series).
+    let mut encoded = Vec::with_capacity(series.len());
+    for s in series {
+        let snapped;
+        let ticks = match s.ticks {
+            Some(t) if time_error > 0.0 => {
+                let offsets = sample_offsets(s.block_sizes);
+                let (rounded, _) = snap_ticks(t, &offsets, time_error, None, None, None)
+                    .map_err(|e| err(format!("series {:?}: {e}", s.tag)))?;
+                snapped = rounded;
+                Some(snapped.as_deref().unwrap_or(t))
+            }
+            other => other,
+        };
+        let cols = encode_columns(s.samples, s.block_sizes, params, ticks)
+            .map_err(|e| err(format!("series {:?}: {e}", s.tag)))?;
+        encoded.push(cols);
+    }
+
+    let mut series_order: Vec<usize> = (0..series.len()).collect();
+    match order {
+        SeriesOrder::Input => {}
+        SeriesOrder::Tag => series_order.sort_by(|&a, &b| series[a].tag.cmp(series[b].tag)),
+        SeriesOrder::Shape => {
+            let keys: Vec<(u32, u64)> = encoded
+                .iter()
+                .map(|(v, _)| residual_shape(&v.residuals))
+                .collect();
+            series_order
+                .sort_by(|&a, &b| keys[a].cmp(&keys[b]).then(series[a].tag.cmp(series[b].tag)));
+        }
+    }
+
+    // Collect only per-block metadata and stats in stored order (avoiding a group-sized copy of
+    // per-sample residuals, sample codes, and time residuals).
+    let mut all_block_flags = Vec::with_capacity(num_blocks);
+    let mut all_block_sizes = Vec::with_capacity(num_blocks);
+    let mut block_min = Vec::with_capacity(num_blocks);
+    let mut block_max = Vec::with_capacity(num_blocks);
+    let mut block_mean = Vec::with_capacity(num_blocks);
+    let mut all_start_times = timed.then(|| Vec::with_capacity(num_blocks));
+    let mut table = SeriesTable {
+        tags: Vec::with_capacity(series.len()),
+        block_counts: Vec::with_capacity(series.len()),
+    };
+    for &idx in &series_order {
+        let (v, t) = &encoded[idx];
+        all_block_flags.extend_from_slice(&v.block_flags);
+        all_block_sizes.extend_from_slice(&v.block_sizes);
+        block_min.extend_from_slice(&v.stats.block_min);
+        block_max.extend_from_slice(&v.stats.block_max);
+        block_mean.extend_from_slice(&v.stats.block_mean);
+        if let (Some(starts_out), Some(tc)) = (all_start_times.as_mut(), t.as_ref()) {
+            for (&start, &sz) in tc.starts.iter().zip(v.block_sizes.iter()) {
+                starts_out.push(if sz > 0 { start } else { INT64_MIN });
+            }
+        }
+        table.tags.push(series[idx].tag.to_string());
+        table.block_counts.push(v.block_sizes.len());
+    }
+
+    let mut layout = compute_body_layout(&all_block_flags, &all_block_sizes);
+    layout.set_series(&table.block_counts);
+    let body = write_body_from_series(&encoded, &series_order, timed, &layout).map_err(err)?;
+    let payload = pack_body(
+        body,
+        &layout,
+        num_blocks,
+        num_samples,
+        if timed { time_unit } else { 0 },
+        residual_layout,
+        flush,
+        zstd_levels,
+        Some(&table),
+    )
+    .map_err(err)?;
+    Ok(EncodedTaggedGroup {
+        group: EncodedGroup {
+            payload,
+            block_min,
+            block_max,
+            block_mean,
+            block_start_times: all_start_times,
+        },
+        series_order,
+    })
 }

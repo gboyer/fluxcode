@@ -382,8 +382,8 @@ def test_reject_header_errors() -> None:
         with pytest.raises(ValueError):
             ref_decode_group(bytes(bad))
 
-    # Reserved header flags bits 5-7
-    for mask in (0x20, 0x40, 0x80):
+    # Reserved header flags bits 6-7 (bit 5 marks a tagged group: test_tagged.py)
+    for mask in (0x40, 0x80):
         bad = bytearray(good)
         bad[1] |= mask
         with pytest.raises(ValueError):

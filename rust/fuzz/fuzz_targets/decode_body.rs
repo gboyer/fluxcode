@@ -11,7 +11,7 @@
 #![no_main]
 
 use fluxcode_core::decoder::decode_group;
-use fluxcode_core::format::{parse_header, HEADER_BYTES};
+use fluxcode_core::format::{parse_header, GROUP_FLAG_SERIES, HEADER_BYTES, SERIES_HEADER_BYTES};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -19,15 +19,24 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
 
-    let header_bytes = &data[..HEADER_BYTES];
-    let body = &data[HEADER_BYTES..];
+    let hdr_len = if (data[1] & GROUP_FLAG_SERIES) != 0 {
+        HEADER_BYTES + SERIES_HEADER_BYTES
+    } else {
+        HEADER_BYTES
+    };
+    if data.len() < hdr_len {
+        return;
+    }
+
+    let header_bytes = &data[..hdr_len];
+    let body = &data[hdr_len..];
 
     let mut compressed = vec![0u8; zstd_safe::compress_bound(body.len())];
     let Ok(compressed_len) = zstd_safe::compress(&mut compressed, body, 1) else {
         return;
     };
 
-    let mut payload = Vec::with_capacity(HEADER_BYTES + compressed_len);
+    let mut payload = Vec::with_capacity(hdr_len + compressed_len);
     payload.extend_from_slice(header_bytes);
     payload.extend_from_slice(&compressed[..compressed_len]);
 
@@ -72,8 +81,25 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(decoded.time_unit, 0, "untimed group decoded time_unit != 0");
     }
 
+    // 3b. Series table consistency.
+    if header.num_series > 0 {
+        let table = decoded
+            .series
+            .as_ref()
+            .expect("tagged group must decode series table");
+        assert_eq!(table.tags.len(), header.num_series);
+        assert_eq!(table.block_counts.len(), header.num_series);
+        assert_eq!(
+            table.block_counts.iter().sum::<usize>(),
+            decoded.block_sizes.len()
+        );
+    } else {
+        assert!(decoded.series.is_none());
+    }
+
     // 4. Determinism: decoding a second time produces identical results bit-for-bit.
     let decoded2 = decode_group(&payload).expect("second decode_group must also succeed");
+    assert_eq!(decoded.series, decoded2.series);
     assert_eq!(decoded.block_sizes, decoded2.block_sizes);
     assert_eq!(decoded.times, decoded2.times);
     assert_eq!(decoded.time_unit, decoded2.time_unit);

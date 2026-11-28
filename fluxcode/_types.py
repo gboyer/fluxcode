@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Garry Boyer
 """Public types of the fluxcode API: encoder parameters and result dataclasses."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Literal
@@ -48,6 +48,8 @@ class EncodedGroup:
     block_max: np.ndarray
     block_mean: np.ndarray
     block_start_times: np.ndarray | None = None
+    tags: tuple[str, ...] | None = None
+    series_block_counts: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +124,124 @@ class DecodedGroup:
     values: np.ndarray
     times: np.ndarray | None
     block_sizes: np.ndarray
+    tags: tuple[str, ...] | None = None
+    series_block_counts: np.ndarray | None = None
+
+    def series(self) -> Mapping[str, "DecodedGroup"]:
+        """Returns a lazy read-only mapping of ``tag -> DecodedGroup`` (array views,
+        in stored order). Raises ``ValueError`` for an untagged group.
+        """
+        return _SeriesView(self)
+
+
+def _decoded_groups_equal(a: DecodedGroup, b: DecodedGroup) -> bool:
+    """Array-safe equality for two ``DecodedGroup`` instances."""
+    if not (
+        np.array_equal(a.values, b.values, equal_nan=True)
+        and np.array_equal(a.block_sizes, b.block_sizes)
+        and a.tags == b.tags
+    ):
+        return False
+    if (a.times is None) != (b.times is None):
+        return False
+    if (
+        a.times is not None
+        and b.times is not None
+        and (a.times.dtype != b.times.dtype or not np.array_equal(a.times, b.times))
+    ):
+        return False
+    if (a.series_block_counts is None) != (b.series_block_counts is None):
+        return False
+    return not (
+        a.series_block_counts is not None
+        and b.series_block_counts is not None
+        and not np.array_equal(a.series_block_counts, b.series_block_counts)
+    )
+
+
+class _SeriesView(Mapping[str, DecodedGroup]):
+    """Lazy ``Mapping[str, DecodedGroup]`` view over a tagged ``DecodedGroup``.
+
+    Slices ``values``, ``times`` and ``block_sizes`` on demand in ``__getitem__`` so
+    sparse multi-series groups don't pay for constructing every series' dataclass up
+    front.
+    """
+
+    __slots__ = ("_group", "_tags", "_block_offsets", "_sample_offsets", "_index")
+
+    def __init__(self, group: DecodedGroup) -> None:
+        if group.tags is None or group.series_block_counts is None:
+            raise ValueError("the block group is untagged")
+        self._group = group
+        self._tags: tuple[str, ...] = group.tags
+        self._block_offsets: np.ndarray | None = None
+        self._sample_offsets: np.ndarray | None = None
+        self._index: dict[str, int] | None = None
+
+    def _ensure_index(self) -> None:
+        if self._index is not None:
+            return
+        counts = self._group.series_block_counts
+        assert counts is not None
+        n_series = len(self._tags)
+        block_offsets = np.empty(n_series + 1, np.int64)
+        block_offsets[0] = 0
+        np.cumsum(counts, out=block_offsets[1:])
+        all_sample_offsets = np.empty(self._group.block_sizes.shape[0] + 1, np.int64)
+        all_sample_offsets[0] = 0
+        np.cumsum(self._group.block_sizes, out=all_sample_offsets[1:])
+        self._block_offsets = block_offsets
+        self._sample_offsets = all_sample_offsets[block_offsets]
+        self._index = {tag: i for i, tag in enumerate(self._tags)}
+
+    def __len__(self) -> int:
+        return len(self._tags)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._tags)
+
+    def __contains__(self, key: object) -> bool:
+        self._ensure_index()
+        assert self._index is not None
+        return key in self._index
+
+    def __getitem__(self, key: str) -> DecodedGroup:
+        self._ensure_index()
+        assert (
+            self._index is not None
+            and self._block_offsets is not None
+            and self._sample_offsets is not None
+        )
+        idx = self._index[key]
+        b0 = int(self._block_offsets[idx])
+        b1 = int(self._block_offsets[idx + 1])
+        s0 = int(self._sample_offsets[idx])
+        s1 = int(self._sample_offsets[idx + 1])
+        return DecodedGroup(
+            self._group.values[s0:s1],
+            None if self._group.times is None else self._group.times[s0:s1],
+            self._group.block_sizes[b0:b1],
+        )
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Mapping):
+            return NotImplemented
+        if len(self) != len(other):
+            return False
+        for key in self._tags:
+            if key not in other:
+                return False
+            mine = self[key]
+            theirs = other[key]
+            if isinstance(theirs, DecodedGroup):
+                if not _decoded_groups_equal(mine, theirs):
+                    return False
+            elif mine != theirs:
+                return False
+        return True
+
+    def __repr__(self) -> str:
+        return f"SeriesView({len(self._tags)} series)"
 
 
 @dataclass(frozen=True)

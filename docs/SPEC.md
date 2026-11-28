@@ -19,13 +19,16 @@ A **block group** is a single self-contained binary blob (such as a database row
 ```text
 BLOCK GROUP CONTAINER
 ┌──────────────────────┬────────────────────────────────────────────────────┐
-│ 8-byte header        │ Zstandard frame (content size required, no chksum) │
+│ 8- or 10-byte header │ Zstandard frame (content size required, no chksum) │
 │ (uncompressed)       │                                                    │
 └──────────────────────┴─────────────────────────┬──────────────────────────┘
                                                  │ decompress (§1)
                                                  ▼
 UNCOMPRESSED BODY (columnar, across all blocks, §2)
 ┌───────────────────────────────────────────────────────────────────────────┐
+│ [Series table]        (if header flags bit 5 set, §2)                     │
+│   series_block_counts | series_tags (NUL-terminated UTF-8)                │
+├───────────────────────────────────────────────────────────────────────────┤
 │ Per-block metadata (byte-planed, 17 or 41 bytes/block, §3)                │
 │   block_flags | block_sizes | grid_exponents | grid_scales | block_anchors│
 │   [time_starts | time_steps | time_ref_quotients]   (if time_unit != 0)   │
@@ -71,20 +74,21 @@ UNCOMPRESSED BODY (columnar, across all blocks, §2)
 
 *See `_parse_header_and_decompress` in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
 
-A block group consists of an **8-byte uncompressed header** followed by **one Zstandard frame** containing the body. All multi-byte integers in the header and body are **little-endian**.
+A block group consists of an **uncompressed header** (8 bytes for an untagged group, 10 bytes for a tagged group) followed by **one Zstandard frame** containing the body. All multi-byte integers in the header and body are **little-endian**.
 
-- **Cardinality limits:** A block group holds `0` to `65,535` blocks (`_MAX_BLOCK_LEN = 0xFFFF`). Each block holds `0` to `65,535` samples. Total `num_samples` MUST be at most `2^26` (`67,108,864`, `_MAX_GROUP_SAMPLES`) and at most `65,535 × num_blocks`.
+- **Cardinality limits:** A block group holds `0` to `65,535` blocks (`_MAX_BLOCK_LEN = 0xFFFF`). Each block holds `0` to `65,535` samples. Total `num_samples` MUST be at most `2^26` (`67,108,864`, `_MAX_GROUP_SAMPLES`) and at most `65,535 × num_blocks`. A tagged group holds `1` to `65,535` series (`num_series`).
 - **Self-describing:** Decoding requires only the block group bytes; no external index or length sidecar is needed.
 - **No sample-level padding:** Each block decodes to exactly its `n_b` samples. Only per-sample planes pad each block to an 8-sample group boundary (§2).
 
-### Header layout (8 bytes, `<BBHI`)
+### Header layout (8 bytes untagged `<BBHI`; 10 bytes tagged `<BBHIH`)
 
 | Byte offset | Field | Type | Description |
 |---|---|---|---|
 | `0` | `version` | `uint8` | Format version: `1` (`_FORMAT_VERSION`) |
 | `1` | `flags` | `uint8` | Group flags bitmask (see below) |
-| `2–3` | `num_blocks` | `uint16` | Number of blocks (`0` to `65,535`) |
-| `4–7` | `num_samples` | `uint32` | Total sample count (`0` to `2^26`): sum of `block_sizes` |
+| `2–3` | `num_blocks` | `uint16` | Number of blocks (`0` to `65,535`, total across all series) |
+| `4–7` | `num_samples` | `uint32` | Total sample count (`0` to `2^26`): sum of `block_sizes` across all series |
+| `8–9` *(bit 5)* | `num_series` | `uint16` | Number of tagged series (`1` to `65,535`; present iff header `flags` bit 5 is set) |
 
 **Header `flags` byte:**
 
@@ -93,20 +97,21 @@ A block group consists of an **8-byte uncompressed header** followed by **one Zs
 | `0` | `0x01` | `_HDR_BYTE_PLANES` | `0` = `residual_planes` uses 16 bit planes; `1` = `residual_planes` uses 2 byte planes |
 | `1–3` | `0x0E` | `_HDR_TIME_UNIT_MASK` | `time_unit` (§6): `0` = none, `1` = `s`, `2` = `ms`, `3` = `µs`, `4` = `ns` (`5–7` invalid) |
 | `4` | `0x10` | `_HDR_GROUP_TIME_STEP` | `1` = 8-byte `group_time_step` trailer present (valid only when `time_unit != 0`) |
-| `5–7` | `0xE0` | `_HDR_RESERVED` | Reserved; MUST be `0` |
+| `5` | `0x20` | `_HDR_SERIES` | `1` = tagged group: 2-byte `num_series` follows the 8-byte header and the body opens with the series table (§2) |
+| `6–7` | `0xC0` | `_HDR_RESERVED` | Reserved; MUST be `0` |
 
 ### Zstandard frame and pre-decompression bounds
 
-The Zstandard frame immediately follows byte 7 of the header. It may use any compression level and block boundaries, MUST record its uncompressed content size in the frame header, and MUST NOT include a content checksum.
+The Zstandard frame immediately follows the header (byte 7 untagged, byte 9 tagged). It may use any compression level and block boundaries, MUST record its uncompressed content size in the frame header, and MUST NOT include a content checksum.
 
-Before decompressing, a decoder MUST check that the frame's recorded `content_size` lies within `[min_size, max_size]` derived from the header:
+Before decompressing, a decoder MUST check that the frame's recorded `content_size` lies within `[min_size, max_size]` derived from the header (`num_series = 0` for an untagged group):
 
 ```text
 has_time = (time_unit != 0)
 cols     = num_blocks × (17 + 24 × has_time)
-min_size = cols + 16 × ceil(num_samples / 8)
+min_size = num_series × 4 + cols + 16 × ceil(num_samples / 8)
 max_p    = min(num_samples, floor((num_samples + 7 × num_blocks) / 8))
-max_size = cols + max_p × (18 + 64 × has_time) + 8 × num_samples + 8 × has_time
+max_size = num_series × 258 + cols + max_p × (18 + 64 × has_time) + 8 × num_samples + 8 × has_time
 ```
 
 ---
@@ -139,9 +144,22 @@ Entry i has bytes [b0_i, b1_i, ..., b{w-1}_i] (LSB to MSB):
   byte plane w-1: [ b{w-1}_0, b{w-1}_1, ..., b{w-1}_{N-1} ]   (N bytes)
 ```
 
+### Series table (tagged groups, header flags bit 5)
+
+When header `flags` bit 5 (`_HDR_SERIES`) is set, the uncompressed body begins with a **series table** of `table_bytes` bytes, followed immediately by `block_flags` and the remaining fields below (every column offset is computed relative to the end of the table):
+
+| Field | Size (bytes) | Type / Layout | Contents |
+|---|---|---|---|
+| `series_block_counts` | `2 × num_series` | `uint16`, byte-planed | Number of blocks owned by each series; sum MUST equal `num_blocks` |
+| `series_tags` | variable | NUL-terminated UTF-8 | For each series `0..num_series - 1`: its tag's UTF-8 bytes followed by `0x00` |
+
+- Series `s` owns the next `series_block_counts[s]` blocks in stored order; a series may own `0` blocks.
+- Each tag MUST be valid UTF-8, `1` to `255` bytes long (excluding its `0x00` terminator), contain no `0x00` byte, and be unique within the group.
+- Series order is chosen by the writer; decoders return series in stored order.
+
 ### Body field order
 
-The decompressed payload contains the following fields in exact order. Fields marked *(timed)* are present only when `time_unit != 0`.
+The decompressed payload contains the following fields in exact order (after the optional series table above). Fields marked *(timed)* are present only when `time_unit != 0`.
 
 | Field | Size (bytes) | Type / Layout | Contents |
 |---|---|---|---|
@@ -159,10 +177,10 @@ The decompressed payload contains the following fields in exact order. Fields ma
 | `escaped_values` | `8 × E` | `float64`, byte-planed | Escaped values; `E` = total count of `10` codes (§4) |
 | `group_time_step` *(header bit 4)* | `8` | `uint64`, little-endian | Group-wide GCD time step `q >= 2` (§6) |
 
-Exact uncompressed body size:
+Exact uncompressed body size (`table_bytes = 0` for an untagged group):
 
 ```text
-body_size = 17 × num_blocks + 16 × P + 2 × P_codes
+body_size = table_bytes + 17 × num_blocks + 16 × P + 2 × P_codes
           + (time_unit != 0) × (24 × num_blocks + 32 × (P_irregular + P_wide))
           + 8 × E
           + 8 × (header flags bit 4)
@@ -367,14 +385,16 @@ Every block has entries in `time_starts`, `time_steps`, and `time_ref_quotients`
 - **Arbitrary `time_ref`:** On irregular blocks, any `uint64` value of `time_ref_quotients` decodes identically; see [ENCODER.md §4](ENCODER.md#4-time-axis) for how the reference encoder chooses it.
 - **`time_residual_planes` layout:** Stores `zigzag((quotient - time_ref) mod 2^64)` per sample of each irregular block, with sample `0`'s residual fixed to `0`. Bit planes `0–31` appear first across all irregular blocks (bit 4 set) in block order (`p_b` bytes per block per plane), followed by bit planes `32–63` across all wide-time blocks (bit 5 set) in block order. Bit `k` of byte `i` is bit `j` of the residual for sample `8i + k`. Empty (0 bytes) when all blocks are regular.
 
-### Group time step (`group_time_step`)
+### Group time step (`group_time_step`) and per-series time chains
 
-When header flags bit 4 is set (valid only when `time_unit != 0`), the body ends with an 8-byte little-endian `uint64` trailer `group_step >= 2` immediately after `escaped_values`. Every stored start increase (each non-empty block's `time_starts` entry after the first non-empty block) and every block's `time_steps` entry is stored divided by `group_step`; the decoder multiplies them back by `group_step`.
+In a tagged group (header flags bit 5 set), the `time_starts` chain **restarts at the first block of every series**: each series' first non-empty block stores its start as a signed `int64`, and its later non-empty blocks store unsigned `uint64` increases over the previous non-empty block *of the same series*. Non-decreasing timestamps are therefore required within each series only; series may overlap and start in any order. An untagged group is a single series, so this reduces to one chain across the group.
+
+When header flags bit 4 is set (valid only when `time_unit != 0`), the body ends with an 8-byte little-endian `uint64` trailer `group_step >= 2` immediately after `escaped_values`. Every stored start increase (each non-empty block's `time_starts` entry after its series' first non-empty block) and every block's `time_steps` entry is stored divided by `group_step`; the decoder multiplies them back by `group_step`. Each series' first non-empty block's absolute start is not divided.
 
 ### Reconstructing timestamps (`_decode_times`)
 
-1. **Unscale by `group_time_step`:** If header flags bit 4 is set, multiply every stored `time_starts` increase (non-empty blocks after the first) and every `time_steps` entry by `group_step`, rejecting any 64-bit overflow (§7).
-2. **Running start sum:** The first non-empty block's `time_starts` entry is its signed `int64` start timestamp. Each subsequent non-empty block adds its unsigned `uint64` delta to the previous non-empty block's start. Empty blocks are skipped.
+1. **Unscale by `group_time_step`:** If header flags bit 4 is set, multiply every stored `time_starts` increase (non-empty blocks after their series' first) and every `time_steps` entry by `group_step`, rejecting any 64-bit overflow (§7).
+2. **Running start sum:** Within each series, the first non-empty block's `time_starts` entry is its signed `int64` start timestamp. Each subsequent non-empty block in the same series adds its unsigned `uint64` delta to the previous non-empty block's start. Empty blocks are skipped.
 3. **Sample 0:** `time[0] = start`.
 4. **Samples `i = 1..n_b - 1`:**
    - On a **regular** block (`block_flags` bit 4 clear): `time[i] = start + i · time_ref · time_step`.
@@ -395,8 +415,9 @@ A conforming decoder MUST reject a block group if any condition below holds:
 
 | Category | Reference decoder | Rejection condition |
 |---|---|---|
-| **Header** | `_parse_header_and_decompress` | Payload shorter than 8 bytes; `version != 1`; header `flags` bits `5–7` non-zero; `time_unit > 4`; header `flags` bit 4 set when `time_unit == 0`; `num_samples > 2^26`; or `num_samples > 65,535 × num_blocks`. |
+| **Header** | `_parse_header_and_decompress` | Payload shorter than 8 bytes (or 10 bytes if bit 5 is set); `version != 1`; header `flags` bits `6–7` non-zero; `time_unit > 4`; header `flags` bit 4 set when `time_unit == 0`; header `flags` bit 5 set with `num_series == 0`; `num_samples > 2^26`; or `num_samples > 65,535 × num_blocks`. |
 | **Pre-decompression frame size** | `_parse_header_and_decompress` | Zstandard frame omits uncompressed content size, or `content_size` is outside `[min_size, max_size]` (§1). |
+| **Series table** *(header bit 5)* | `_parse_series_table` | Body shorter than `2 × num_series`; `sum(series_block_counts) != num_blocks`; any tag empty, unterminated, longer than 255 bytes, invalid UTF-8, or duplicated within the group. |
 | **Body sizes** | `decode_group` | `sum(block_sizes) != num_samples`, or decompressed body length does not equal the exact `body_size` (§2) once `block_flags`, `block_sizes`, and `E` are known. |
 | **Empty blocks** | `_validate_metadata`, `_decode_times` | Any metadata column (`block_flags`, `grid_exponents`, `grid_scales`, `block_anchors`, or timed columns) is non-zero when `n_b == 0`. |
 | **Per-block flags** | `_validate_metadata` | `block_flags` bit 7 is non-zero; bit 4 is set when `time_unit == 0`; or bit 5 is set without bit 4. |

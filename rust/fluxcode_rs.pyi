@@ -10,6 +10,8 @@ import numpy.typing as npt
 
 INTERFACE_VERSION: int
 FLUSH_MIN_DENSITY: int
+FLUSH_MIN_PLANE_BYTES: int
+SERIES_FLUSH_MIN_BYTES: int
 BYTE_PLANES_BIT: int
 BYTE_PLANES_MAX_SHARE: float
 
@@ -44,6 +46,7 @@ def decode_group(
     npt.NDArray[np.int64] | None,
     int,
     npt.NDArray[np.int64],
+    tuple[list[str], npt.NDArray[np.int64]] | None,
 ]: ...
 def encode_value_columns(
     samples: npt.NDArray[np.float64],
@@ -108,12 +111,43 @@ def encode_group(
     layout: str,
     flush: bool,
     zstd_levels: Sequence[int],
+    tag: str | None = None,
 ) -> tuple[
     bytes,
     npt.NDArray[np.float64],
     npt.NDArray[np.float64],
     npt.NDArray[np.float64],
     npt.NDArray[np.int64] | None,
+]: ...
+def encode_tagged_group(
+    tags: list[str],
+    samples: npt.NDArray[np.float64],
+    block_sizes: npt.NDArray[np.int64],
+    series_block_counts: npt.NDArray[np.int64],
+    ticks: npt.NDArray[np.int64] | None,
+    time_unit: int,
+    time_error: float,
+    min_bits: int,
+    max_bits: int,
+    orders_mask: int,
+    noise_factor: float,
+    target_bits: float,
+    grids: int,
+    tolerance_exp: int,
+    tol_step: float,
+    layout: str,
+    flush: bool,
+    zstd_levels: Sequence[int],
+    order: str,
+) -> tuple[
+    tuple[
+        bytes,
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+        npt.NDArray[np.int64] | None,
+    ],
+    npt.NDArray[np.int64],
 ]: ...
 def update_group(
     payload: bytes,
@@ -159,6 +193,7 @@ def encode_time_blocks(
     layout: str,
     flush: bool,
     zstd_levels: Sequence[int],
+    tag: str | None = None,
 ) -> tuple[
     bytes,
     npt.NDArray[np.float64],

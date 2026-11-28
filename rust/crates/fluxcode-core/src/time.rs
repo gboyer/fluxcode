@@ -469,6 +469,9 @@ pub fn read_time_columns(
     let mut previous_start = 0i64;
 
     for block_idx in 0..num_blocks {
+        if layout.restarts_chain(block_idx) {
+            seen_nonempty = false;
+        }
         let stored_start = get_int64(body, starts_col, num_blocks, block_idx);
         out_time_steps[block_idx] = get_int64(body, steps_col, num_blocks, block_idx);
         out_time_refs[block_idx] = get_uint64(body, refs_col, num_blocks, block_idx);

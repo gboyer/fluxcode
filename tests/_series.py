@@ -475,7 +475,31 @@ def repack_layout(group: bytes, layout: str) -> bytes:
         header.time_unit,
         header.group_time_step,
     )
-    return new_hdr + _CCTX.compress(body.tobytes())
+    raw = body.tobytes()
+    plane_bytes = 8 * total_p if want_byte else total_p
+    if plane_bytes >= _compress.FLUSH_MIN_PLANE_BYTES:
+        n_planes = 2 if want_byte else 16
+        cuts = [res_start]
+        for j in range(n_planes):
+            ps = res_start + j * plane_bytes
+            pe = ps + plane_bytes
+            if (
+                int(np.count_nonzero(body[ps:pe])) * _compress.FLUSH_MIN_DENSITY
+                > plane_bytes
+            ):
+                cuts.append(pe)
+        cobj = _CCTX.compressobj(size=len(raw))
+        parts: list[bytes] = []
+        prev = 0
+        for cut in cuts:
+            if prev < cut < len(raw):
+                parts.append(cobj.compress(raw[prev:cut]))
+                parts.append(cobj.flush(zstandard.COMPRESSOBJ_FLUSH_BLOCK))
+                prev = cut
+        parts.append(cobj.compress(raw[prev:]))
+        parts.append(cobj.flush(zstandard.COMPRESSOBJ_FLUSH_FINISH))
+        return new_hdr + b"".join(parts)
+    return new_hdr + _CCTX.compress(raw)
 
 
 @contextmanager

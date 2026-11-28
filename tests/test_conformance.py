@@ -564,7 +564,7 @@ def _with_header(group, **fields):
     [
         ({"version": 2}, "version 2"),
         ({"flags": 0x10}, "without a time axis"),
-        ({"flags": 0x20}, "reserved"),
+        ({"flags": 0x40}, "reserved"),
         ({"flags": 0x80}, "reserved"),
         ({"flags": 5 << 1}, "time unit 5"),
         ({"flags": 7 << 1}, "time unit 7"),

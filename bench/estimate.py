@@ -33,7 +33,7 @@ def _estimate_residual_bits(u: np.ndarray) -> float:
 
 def _unpack_group_residuals(payload: bytes, block_len: int) -> np.ndarray:
     """Unpacks zigzagged uint16 residuals for a fixed-size untimed block group."""
-    num_blocks, num_samples, byte_planes, _time_unit, _gts, body = (
+    num_blocks, num_samples, byte_planes, _time_unit, _gts, _num_series, body = (
         _reference_decoder._parse_header_and_decompress(payload)
     )
     meta_bytes = 17 * num_blocks

@@ -3,6 +3,29 @@
 Measurements behind the parameter defaults, and what to check on your data before settling
 them. The format is in [SPEC.md](SPEC.md), the encoder's algorithm in [ENCODER.md](ENCODER.md).
 
+## Multi-series tagged block groups
+
+`encode_tagged` packs many tagged series into a single block group (header flags bit 5, SPEC.md
+§1–§2), and `tag=` on `encode_group`, `encode_blocks`, and `encode_time_blocks` creates a
+one-series tagged group whose tag survives round-trips and single-series updates.
+
+- **When to pack together:** plant-scale mixes of tens to thousands of tags for a common time
+  window (an hour or a day) shrink by 5–7% on dense tags and ~71% on sparse status/alarm/setpoint
+  tags, and decode 1.7–6.4× faster than separate groups (`bench/MULTISERIES_RESULTS.md`).
+  `DecodedGroup.series()` returns a lazy `Mapping[str, DecodedGroup]` view that slices on demand,
+  so reading a few tags out of a 1,000-tag group avoids constructing dataclasses for the rest.
+- **Series ordering (`order="shape"` default):** sorts series by `(p95, mean)` residual bit width
+  so similar sensors sit adjacent in the planes regardless of tag naming convention (unit-first
+  names like `PLANT1.U3.TI-301.PV` don't group by sensor type under `"tag"` order).
+- **When to keep channels separate:** a small group mixing a few very large channels that prefer
+  opposite residual layouts (e.g. high-rate 100 Hz pressure sensors alongside slow decimal sensors
+  in a single 17-channel hydraulic rig) shares one group-wide byte/bit-plane flag. Series-boundary
+  flushes (at ≥ 16 KiB segments) recover most of the entropy-table difference, leaving at most a
+  few percent gap on strongly bimodal mixes; if every percent matters for a handful of high-rate
+  waveforms, store those waveforms in their own group(s) separate from low-rate process tags.
+- **Single-series updates:** `update`, `update_time_blocks`, and `replace_time_blocks` preserve
+  the tag on one-series tagged groups and reject groups with multiple series.
+
 ## Effort
 
 **`effort`** (1–9, default 4) sets how hard the encoder works on compression: the residual layout,

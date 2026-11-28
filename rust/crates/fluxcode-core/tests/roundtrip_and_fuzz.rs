@@ -952,6 +952,7 @@ fn prop_update_preserves_untouched_blocks() {
                     layout,
                     flush,
                     &levels,
+                    None,
                 )
                 .unwrap_or_else(|e| panic!("iter {iter}: encode_time_blocks failed: {e}"));
                 let before = decode_group(&enc.payload).expect("decode before failed");
@@ -1028,6 +1029,7 @@ fn prop_update_preserves_untouched_blocks() {
                     layout,
                     flush,
                     &levels,
+                    None,
                 )
                 .unwrap_or_else(|e| panic!("iter {iter}: encode_time_blocks failed: {e}"));
                 let before = decode_group(&enc.payload).expect("decode before failed");

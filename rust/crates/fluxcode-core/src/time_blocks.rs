@@ -17,8 +17,9 @@ use crate::decoder::{decode_blocks, decompress_body, DecodeError, ParsedGroup};
 use crate::encoder::EncodeParams;
 use crate::format::{MAX_BLOCKS, MAX_BLOCK_LEN};
 use crate::group::{
-    empty_update, encode_group, expand_parsed_times, read_parsed_time_columns, sample_offsets,
-    splice_group, stored_seeds, stored_tails, EncodedGroup, UpdatedGroup,
+    empty_update, encode_group, encode_tagged_group, expand_parsed_times, read_parsed_time_columns,
+    sample_offsets, splice_group, stored_seeds, stored_tails, EncodedGroup, SeriesOrder,
+    TaggedSeries, UpdatedGroup,
 };
 use crate::time::INT64_MAX;
 use crate::time_rounding::{decrease_error_message, snap_ticks};
@@ -106,6 +107,7 @@ pub fn encode_time_blocks(
     residual_layout: ResidualLayout,
     flush: bool,
     zstd_levels: &[i32],
+    tag: Option<&str>,
 ) -> Result<EncodedGroup, DecodeError> {
     if ticks.len() != samples.len() {
         return Err(DecodeError::InvalidFormat(format!(
@@ -139,18 +141,36 @@ pub fn encode_time_blocks(
     } else {
         ticks
     };
-    encode_group(
-        samples,
-        &sizes,
-        Some(effective_ticks),
-        time_unit,
-        time_error,
-        false,
-        params,
-        residual_layout,
-        flush,
-        zstd_levels,
-    )
+    match tag {
+        Some(tag) => encode_tagged_group(
+            &[TaggedSeries {
+                tag,
+                samples,
+                block_sizes: &sizes,
+                ticks: Some(effective_ticks),
+            }],
+            time_unit,
+            0.0,
+            params,
+            residual_layout,
+            flush,
+            zstd_levels,
+            SeriesOrder::Input,
+        )
+        .map(|t| t.group),
+        None => encode_group(
+            samples,
+            &sizes,
+            Some(effective_ticks),
+            time_unit,
+            time_error,
+            false,
+            params,
+            residual_layout,
+            flush,
+            zstd_levels,
+        ),
+    }
 }
 
 /// Computes boolean masks of existing blocks touched (overlapped) and fully covered by `ranges`.
@@ -399,6 +419,11 @@ pub fn update_time_blocks(
     LAST_DECODED_BLOCKS.with(|cell| cell.borrow_mut().clear());
 
     let parsed = decompress_body(payload)?;
+    if parsed.header.num_series > 1 {
+        return Err(DecodeError::InvalidFormat(
+            "updating a block group of several series is not supported yet".to_string(),
+        ));
+    }
     if !parsed.has_time() {
         return Err(DecodeError::InvalidFormat(
             "the block group has no time axis: use update".to_string(),
@@ -529,6 +554,11 @@ pub fn replace_time_blocks(
     zstd_levels: &[i32],
 ) -> Result<UpdatedGroup, DecodeError> {
     let parsed = decompress_body(payload)?;
+    if parsed.header.num_series > 1 {
+        return Err(DecodeError::InvalidFormat(
+            "updating a block group of several series is not supported yet".to_string(),
+        ));
+    }
     if !parsed.has_time() {
         return Err(DecodeError::InvalidFormat(
             "the block group has no time axis: use update".to_string(),
@@ -690,6 +720,7 @@ mod tests {
             ResidualLayout::Heuristic,
             true,
             &[3],
+            None,
         )
         .expect("encode_time_blocks failed");
 
@@ -797,6 +828,7 @@ mod tests {
             ResidualLayout::Heuristic,
             true,
             &[3],
+            None,
         )
         .expect("encode_time_blocks with time_error failed");
 

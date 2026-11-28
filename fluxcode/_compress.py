@@ -8,7 +8,7 @@ from typing import Literal, NamedTuple, Protocol, cast
 
 import numpy as np
 
-RUST_INTERFACE_VERSION: int = 11
+RUST_INTERFACE_VERSION: int = 12
 """Lockstep version guard matching ``fluxcode_rs.INTERFACE_VERSION``.
 
 ``fluxcode`` and ``fluxcode_rs`` are always developed and deployed in lockstep (no
@@ -22,6 +22,8 @@ class _RustAccelerator(Protocol):
 
     INTERFACE_VERSION: int
     FLUSH_MIN_DENSITY: int
+    FLUSH_MIN_PLANE_BYTES: int
+    SERIES_FLUSH_MIN_BYTES: int
     BYTE_PLANES_BIT: int
     BYTE_PLANES_MAX_SHARE: float
 
@@ -55,7 +57,13 @@ class _RustAccelerator(Protocol):
 
     def decode_group(
         self, payload: bytes
-    ) -> tuple[np.ndarray, np.ndarray | None, int, np.ndarray]: ...
+    ) -> tuple[
+        np.ndarray,
+        np.ndarray | None,
+        int,
+        np.ndarray,
+        tuple[list[str], np.ndarray] | None,
+    ]: ...
 
     def encode_value_columns(
         self,
@@ -120,7 +128,34 @@ class _RustAccelerator(Protocol):
         layout: str,
         flush: bool,
         zstd_levels: Sequence[int],
+        tag: str | None = None,
     ) -> tuple[bytes, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]: ...
+
+    def encode_tagged_group(
+        self,
+        tags: list[str],
+        samples: np.ndarray,
+        block_sizes: np.ndarray,
+        series_block_counts: np.ndarray,
+        ticks: np.ndarray | None,
+        time_unit: int,
+        time_error: float,
+        min_bits: int,
+        max_bits: int,
+        orders_mask: int,
+        noise_factor: float,
+        target_bits: float,
+        grids: int,
+        tolerance_exp: int,
+        tol_step: float,
+        layout: str,
+        flush: bool,
+        zstd_levels: Sequence[int],
+        order: str,
+    ) -> tuple[
+        tuple[bytes, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None],
+        np.ndarray,
+    ]: ...
 
     def update_group(
         self,
@@ -164,6 +199,7 @@ class _RustAccelerator(Protocol):
         layout: str,
         flush: bool,
         zstd_levels: Sequence[int],
+        tag: str | None = None,
     ) -> tuple[bytes, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]: ...
 
     def update_time_blocks(
@@ -270,10 +306,9 @@ class Effort(NamedTuple):
 
 
 EFFORTS: dict[int, Effort] = {
-    1: Effort("heuristic", False, (1,)),
-    2: Effort("heuristic", False, (3,)),
-    **dict.fromkeys(range(3, 5), Effort("best", False, (3,))),
-    **dict.fromkeys(range(5, 9), Effort("best", True, (3,))),
+    1: Effort("heuristic", True, (1,)),
+    2: Effort("heuristic", True, (3,)),
+    **dict.fromkeys(range(3, 9), Effort("best", True, (3,))),
     9: Effort("best", True, (3, 9)),
 }
 """Mapping from ``Params.effort`` (1..9) to its ``Effort`` policy."""
@@ -287,4 +322,12 @@ residuals reach 2^7.
 FLUSH_MIN_DENSITY: int = 16
 """Minimum non-zero byte fraction (``> 1 / 16``) for a residual plane to earn its own
 zstd block.
+"""
+
+FLUSH_MIN_PLANE_BYTES: int = 1024
+"""Minimum byte length of a single residual plane for plane-level zstd flushes."""
+
+SERIES_FLUSH_MIN_BYTES: int = 16_384
+"""Minimum byte length on both sides of a series boundary inside a residual plane to
+earn a series-boundary zstd flush.
 """

@@ -49,8 +49,13 @@ GROUP_FLAG_GROUP_TIME_STEP: int = 0x10
 ``group_time_step >= 2`` trailer appended in the last 8 bytes of the body.
 """
 
-GROUP_FLAG_RESERVED: int = 0xE0
-"""Header flag bits 5-7: reserved; decoders reject any group with these bits set."""
+GROUP_FLAG_SERIES: int = 0x20
+"""Header flag bit 5: a tagged group; the header adds uint16 ``num_series`` (>= 1) and
+the body starts with the series table.
+"""
+
+GROUP_FLAG_RESERVED: int = 0xC0
+"""Header flag bits 6-7: reserved; decoders reject any group with these bits set."""
 
 GROUP_TIME_STEP_BYTES: int = 8
 """Byte length of the optional uint64 ``group_time_step`` trailer."""
@@ -199,13 +204,14 @@ MAX_GROUP_SAMPLES: int = 1 << 26
 
 
 class GroupHeader(NamedTuple):
-    """Parsed fields of an 8-byte block group header."""
+    """Parsed fields of a block group header (8 bytes untagged, 10 bytes tagged)."""
 
     num_blocks: int
     num_samples: int
     byte_planes: bool
     time_unit: int
     group_time_step: bool = False
+    num_series: int = 0
 
 
 def pack_header(
@@ -255,10 +261,18 @@ def unpack_header(group: bytes) -> GroupHeader:
     has_group_time_step = bool(flags & GROUP_FLAG_GROUP_TIME_STEP)
     if has_group_time_step and not time_unit:
         raise ValueError("block group header sets group_time_step without a time axis")
+    num_series = 0
+    if flags & GROUP_FLAG_SERIES:
+        if len(group) < HEADER_BYTES + 2:
+            raise ValueError("tagged block group is shorter than its 10-byte header")
+        num_series = int.from_bytes(group[HEADER_BYTES : HEADER_BYTES + 2], "little")
+        if not num_series:
+            raise ValueError("tagged block group header has no series")
     return GroupHeader(
         num_blocks,
         num_samples,
         bool(flags & GROUP_FLAG_BYTE_PLANES),
         time_unit,
         has_group_time_step,
+        num_series,
     )

@@ -23,7 +23,7 @@ use pyo3::types::PyBytes;
 ///
 /// `fluxcode` and `fluxcode_rs` are always developed and deployed in lockstep—no cross-version
 /// ABI compatibility is intended. Bump this freely whenever the Python↔Rust boundary changes.
-const INTERFACE_VERSION: u32 = 11;
+const INTERFACE_VERSION: u32 = 12;
 
 /// Converts a `DecodeError` into a Python `ValueError` or `zstandard.ZstdError`.
 fn decode_err_to_py(py: Python<'_>, err: DecodeError) -> PyErr {
@@ -109,6 +109,9 @@ fn pack_group<'py>(
         num_plane_bytes,
         time_unit,
         group_time_step,
+        num_series: 0,
+        series_table: Vec::new(),
+        series_plane_starts: Vec::new(),
     };
     if !shape.fits_header() {
         return Err(PyValueError::new_err(
@@ -123,12 +126,14 @@ fn pack_group<'py>(
     Ok(PyBytes::new(py, &group))
 }
 
-/// Return type of `decode_group`: `(values, times_or_none, time_unit_code, block_sizes)`.
+/// Return type of `decode_group`: `(values, times_or_none, time_unit_code, block_sizes,
+/// series_or_none)`, where `series` is `(tags, series_block_counts)` for a tagged group.
 type DecodedGroupPy<'py> = (
     Bound<'py, PyArray1<f64>>,
     Option<Bound<'py, PyArray1<i64>>>,
     u8,
     Bound<'py, PyArray1<i64>>,
+    Option<(Vec<String>, Bound<'py, PyArray1<i64>>)>,
 );
 
 /// Decompresses, validates, and decodes a complete compressed block group without holding the GIL.
@@ -140,7 +145,11 @@ fn decode_group<'py>(py: Python<'py>, payload: &[u8]) -> PyResult<DecodedGroupPy
     let values = PyArray1::from_vec(py, decoded.values);
     let times = decoded.times.map(|ticks| PyArray1::from_vec(py, ticks));
     let block_sizes = PyArray1::from_vec(py, decoded.block_sizes);
-    Ok((values, times, decoded.time_unit, block_sizes))
+    let series = decoded.series.map(|t| {
+        let counts: Vec<i64> = t.block_counts.iter().map(|&c| c as i64).collect();
+        (t.tags, PyArray1::from_vec(py, counts))
+    });
+    Ok((values, times, decoded.time_unit, block_sizes, series))
 }
 
 /// Returns the active bit-plane transposition backend: `"neon"`, `"sse2"`, or `"scalar"`.
@@ -333,7 +342,8 @@ fn updated_group_to_py<'py>(py: Python<'py>, upd: group::UpdatedGroup) -> Update
 #[pyfunction]
 #[pyo3(signature = (
     samples, block_sizes, ticks, time_unit, time_error, snap, min_bits, max_bits, orders_mask,
-    noise_factor, target_bits, grids, tolerance_exp, tol_step, layout, flush, zstd_levels
+    noise_factor, target_bits, grids, tolerance_exp, tol_step, layout, flush, zstd_levels,
+    tag = None
 ))]
 #[allow(clippy::too_many_arguments)]
 fn encode_group<'py>(
@@ -355,6 +365,7 @@ fn encode_group<'py>(
     layout: &str,
     flush: bool,
     zstd_levels: Vec<i32>,
+    tag: Option<String>,
 ) -> PyResult<EncodedGroupPy<'py>> {
     let samples = samples.as_slice()?;
     let block_sizes = block_sizes.as_slice()?;
@@ -374,8 +385,25 @@ fn encode_group<'py>(
         tol_step,
     };
     let encoded = py
-        .detach(|| {
-            group::encode_group(
+        .detach(|| match tag.as_deref() {
+            // A tagged single series is a one-series tagged group.
+            Some(tag) => group::encode_tagged_group(
+                &[group::TaggedSeries {
+                    tag,
+                    samples,
+                    block_sizes,
+                    ticks: ticks_slice,
+                }],
+                time_unit,
+                if snap { time_error } else { 0.0 },
+                &params,
+                layout,
+                flush,
+                &zstd_levels,
+                group::SeriesOrder::Input,
+            )
+            .map(|t| t.group),
+            None => group::encode_group(
                 samples,
                 block_sizes,
                 ticks_slice,
@@ -386,10 +414,111 @@ fn encode_group<'py>(
                 layout,
                 flush,
                 &zstd_levels,
-            )
+            ),
         })
         .map_err(|err| decode_err_to_py(py, err))?;
     Ok(encoded_group_to_py(py, encoded))
+}
+
+/// Encodes several tagged series into one block group. Series are passed flat: `samples`,
+/// `block_sizes` (and `ticks`) concatenated in input order, with `series_block_counts` giving
+/// each series' number of blocks. Returns the encoded group tuple plus `series_order` (each
+/// stored series' input index).
+#[pyfunction]
+#[pyo3(signature = (
+    tags, samples, block_sizes, series_block_counts, ticks, time_unit, time_error, min_bits,
+    max_bits, orders_mask, noise_factor, target_bits, grids, tolerance_exp, tol_step, layout,
+    flush, zstd_levels, order
+))]
+#[allow(clippy::too_many_arguments)]
+fn encode_tagged_group<'py>(
+    py: Python<'py>,
+    tags: Vec<String>,
+    samples: PyReadonlyArray1<f64>,
+    block_sizes: PyReadonlyArray1<i64>,
+    series_block_counts: PyReadonlyArray1<i64>,
+    ticks: Option<PyReadonlyArray1<i64>>,
+    time_unit: u8,
+    time_error: f64,
+    min_bits: u8,
+    max_bits: u8,
+    orders_mask: u8,
+    noise_factor: f64,
+    target_bits: f64,
+    grids: u8,
+    tolerance_exp: i16,
+    tol_step: f64,
+    layout: &str,
+    flush: bool,
+    zstd_levels: Vec<i32>,
+    order: &str,
+) -> PyResult<(EncodedGroupPy<'py>, Bound<'py, PyArray1<i64>>)> {
+    let samples = samples.as_slice()?;
+    let block_sizes = block_sizes.as_slice()?;
+    let counts = series_block_counts.as_slice()?;
+    let ticks_slice = match &ticks {
+        Some(t) => Some(t.as_slice()?),
+        None => None,
+    };
+    if counts.len() != tags.len() || counts.iter().any(|&c| c < 0) {
+        return Err(PyValueError::new_err(
+            "one non-negative block count per tag is required",
+        ));
+    }
+    if counts.iter().sum::<i64>() as usize != block_sizes.len()
+        || block_sizes.iter().any(|&b| b < 0)
+        || block_sizes.iter().sum::<i64>() as usize != samples.len()
+        || ticks_slice.is_some_and(|t| t.len() != samples.len())
+    {
+        return Err(PyValueError::new_err(
+            "series block counts, block sizes, samples and times don't match",
+        ));
+    }
+    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
+    let order = group::SeriesOrder::parse(order).map_err(PyValueError::new_err)?;
+    let params = EncodeParams {
+        min_bits,
+        max_bits,
+        orders_mask,
+        noise_factor,
+        target_bits,
+        grids,
+        tolerance_exp,
+        tol_step,
+    };
+    let mut series = Vec::with_capacity(tags.len());
+    let (mut block_pos, mut sample_pos) = (0usize, 0usize);
+    for (tag, &count) in tags.iter().zip(counts) {
+        let sizes = &block_sizes[block_pos..block_pos + count as usize];
+        let n = sizes.iter().sum::<i64>() as usize;
+        series.push(group::TaggedSeries {
+            tag,
+            samples: &samples[sample_pos..sample_pos + n],
+            block_sizes: sizes,
+            ticks: ticks_slice.map(|t| &t[sample_pos..sample_pos + n]),
+        });
+        block_pos += count as usize;
+        sample_pos += n;
+    }
+    let encoded = py
+        .detach(|| {
+            group::encode_tagged_group(
+                &series,
+                time_unit,
+                time_error,
+                &params,
+                layout,
+                flush,
+                &zstd_levels,
+                order,
+            )
+        })
+        .map_err(|err| decode_err_to_py(py, err))?;
+    let order: Vec<i64> = encoded.series_order.iter().map(|&i| i as i64).collect();
+    Ok((
+        encoded_group_to_py(py, encoded.group),
+        PyArray1::from_vec(py, order),
+    ))
 }
 
 /// Replaces or appends whole blocks in an existing compressed block group via binary splicing.
@@ -461,7 +590,7 @@ fn update_group<'py>(
 #[pyo3(signature = (
     samples, ticks, start_time, block_duration, time_unit, time_error, min_bits, max_bits,
     orders_mask, noise_factor, target_bits, grids, tolerance_exp, tol_step, layout, flush,
-    zstd_levels
+    zstd_levels, tag = None
 ))]
 #[allow(clippy::too_many_arguments)]
 fn encode_time_blocks<'py>(
@@ -483,6 +612,7 @@ fn encode_time_blocks<'py>(
     layout: &str,
     flush: bool,
     zstd_levels: Vec<i32>,
+    tag: Option<String>,
 ) -> PyResult<EncodedGroupPy<'py>> {
     let samples = samples.as_slice()?;
     let ticks = ticks.as_slice()?;
@@ -510,6 +640,7 @@ fn encode_time_blocks<'py>(
                 layout,
                 flush,
                 &zstd_levels,
+                tag.as_deref(),
             )
         })
         .map_err(|err| decode_err_to_py(py, err))?;
@@ -704,6 +835,7 @@ fn fluxcode_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(encode_value_columns, m)?)?;
     m.add_function(wrap_pyfunction!(encode_untimed_group, m)?)?;
     m.add_function(wrap_pyfunction!(encode_group, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_tagged_group, m)?)?;
     m.add_function(wrap_pyfunction!(update_group, m)?)?;
     m.add_function(wrap_pyfunction!(encode_time_blocks, m)?)?;
     m.add_function(wrap_pyfunction!(update_time_blocks, m)?)?;
@@ -715,6 +847,8 @@ fn fluxcode_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("INTERFACE_VERSION", INTERFACE_VERSION)?;
     // Compression-policy constants mirrored in `fluxcode/_compress.py` and verified by tests.
     m.add("FLUSH_MIN_DENSITY", compress::FLUSH_MIN_DENSITY)?;
+    m.add("FLUSH_MIN_PLANE_BYTES", compress::FLUSH_MIN_PLANE_BYTES)?;
+    m.add("SERIES_FLUSH_MIN_BYTES", compress::SERIES_FLUSH_MIN_BYTES)?;
     m.add("BYTE_PLANES_BIT", compress::BYTE_PLANES_BIT)?;
     m.add("BYTE_PLANES_MAX_SHARE", compress::BYTE_PLANES_MAX_SHARE)?;
     Ok(())

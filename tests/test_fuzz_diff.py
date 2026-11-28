@@ -40,9 +40,12 @@ def _fuzz_seed() -> int:
 
 
 def _decompressed_group(payload: bytes) -> tuple[bytes, bytes]:
+    hdr_len = _format.HEADER_BYTES + (
+        2 if payload[1] & _format.GROUP_FLAG_SERIES else 0
+    )
     return (
-        payload[: _format.HEADER_BYTES],
-        _DCTX.decompress(payload[_format.HEADER_BYTES :]),
+        payload[:hdr_len],
+        _DCTX.decompress(payload[hdr_len:]),
     )
 
 
@@ -65,6 +68,14 @@ def _assert_decode_matches_reference(payload: bytes, ctx: str) -> None:
         assert rs_dec.times is not None, ctx
         assert rs_dec.times.dtype == ref_dec.times.dtype, ctx
         np.testing.assert_array_equal(rs_dec.times, ref_dec.times, err_msg=ctx)
+    assert rs_dec.tags == ref_dec.tags, ctx
+    if ref_dec.series_block_counts is None:
+        assert rs_dec.series_block_counts is None, ctx
+    else:
+        assert rs_dec.series_block_counts is not None, ctx
+        np.testing.assert_array_equal(
+            rs_dec.series_block_counts, ref_dec.series_block_counts, err_msg=ctx
+        )
 
 
 def _gen_block(rng: np.random.Generator, length: int) -> np.ndarray:
@@ -431,6 +442,12 @@ def test_fuzz_diff_corrupt_payloads():
             np.arange(20.0), times, start_time=start, block_duration=dur
         ).payload,
         fluxcode.encode_blocks(np.empty(0), []).payload,
+        fluxcode.encode_tagged(
+            {"A": np.arange(10.0), "B": np.arange(10.0) * 2.0},
+            block_sizes={"A": [4, 6], "B": [0, 10]},
+            times={"A": times[:10], "B": times[10:]},
+            order="input",
+        ).payload,
     ]
     decompressed = [_decompressed_group(p) for p in corpus]
 
@@ -480,3 +497,49 @@ def test_fuzz_diff_corrupt_payloads():
             else:
                 assert rs_res.times is not None
                 np.testing.assert_array_equal(rs_res.times, ref_res.times)
+            assert rs_res.tags == ref_res.tags
+
+
+def test_fuzz_diff_tagged():
+    """Differential fuzzing of tagged multi-series groups across orders and timings."""
+    iters = max(25, _fuzz_iters() // 2)
+    rng = np.random.default_rng(_fuzz_seed() + 3)
+    orders: tuple[str, ...] = ("shape", "tag", "input")
+
+    for i in range(iters):
+        num_series = int(rng.integers(1, 7))
+        timed = bool(rng.random() < 0.5)
+        unit = str(rng.choice(["s", "ms", "us", "ns"]))
+        series: dict[str, np.ndarray] = {}
+        sizes: dict[str, list[int]] = {}
+        times_map: dict[str, np.ndarray] | None = {} if timed else None
+        for s in range(num_series):
+            tag = f"U{s % 3}.T{s}"
+            n_blocks = int(rng.integers(0, 4))
+            blk_sizes = [
+                0 if rng.random() < 0.25 else int(rng.integers(1, 60))
+                for _ in range(n_blocks)
+            ]
+            blocks = [_gen_block(rng, sz) for sz in blk_sizes]
+            vals = np.concatenate(blocks) if blocks else np.empty(0, dtype=np.float64)
+            series[tag] = vals
+            sizes[tag] = blk_sizes
+            if times_map is not None:
+                t = _gen_times(rng, vals.size)
+                # Ensure all series share the same datetime64 unit.
+                times_map[tag] = t.view(np.int64).view(f"datetime64[{unit}]")
+        params = _gen_params(rng, allow_time_error=timed)
+        order = orders[i % len(orders)]
+        enc = fluxcode.encode_tagged(
+            series,
+            params,
+            block_sizes=sizes,
+            times=times_map,
+            order=order,  # type: ignore[arg-type]
+        )
+        _assert_decode_matches_reference(
+            enc.payload, f"tagged iter={i} order={order} timed={timed}"
+        )
+        dec = fluxcode.decode_group(enc.payload)
+        ref = ref_decode_group(enc.payload)
+        assert dec.series() == ref.series()

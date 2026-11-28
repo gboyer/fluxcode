@@ -14,9 +14,10 @@ use crate::format::{
     grid_exponents_start, grid_scales_start, group_time_step, put_int64, residual_start,
     sample_code_planes_start, scale_time_columns, time_high_planes_start, time_low_planes_start,
     time_ref_quotients_start, time_starts_start, time_steps_start, BodyLayout, GroupShape,
-    BLOCK_FLAG_IRREGULAR_TIME, BLOCK_FLAG_SAMPLE_CODES, BYTES_PER_ANCHOR, BYTES_PER_ESCAPED_VALUE,
-    BYTES_PER_EXPONENT, BYTES_PER_SCALE, BYTES_PER_SIZE, CODE_BYTES_PER_PLANE_BYTE,
-    RESIDUAL_BYTES_PER_PLANE_BYTE, SAMPLES_PER_PLANE_BYTE, TIME_BYTES_PER_BLOCK, TIME_LOW_PLANES,
+    SeriesTable, BLOCK_FLAG_IRREGULAR_TIME, BLOCK_FLAG_SAMPLE_CODES, BYTES_PER_ANCHOR,
+    BYTES_PER_ESCAPED_VALUE, BYTES_PER_EXPONENT, BYTES_PER_SCALE, BYTES_PER_SIZE,
+    CODE_BYTES_PER_PLANE_BYTE, RESIDUAL_BYTES_PER_PLANE_BYTE, SAMPLES_PER_PLANE_BYTE,
+    TIME_BYTES_PER_BLOCK, TIME_LOW_PLANES,
 };
 
 /// Encoded per-block and per-sample timestamp columns for a timed block group.
@@ -196,6 +197,9 @@ pub fn write_body(
         let mut seen_nonempty = false;
 
         for block_idx in 0..num_blocks {
+            if layout.restarts_chain(block_idx) {
+                seen_nonempty = false;
+            }
             if layout.sample_offsets[block_idx + 1] == layout.sample_offsets[block_idx] {
                 continue;
             }
@@ -255,8 +259,220 @@ pub fn write_body(
     Ok(body)
 }
 
+/// Serializes multiple per-series encoded columns (in `series_order`) directly into a single
+/// uncompressed byte-plane body, avoiding an intermediate group-sized concatenation copy.
+pub fn write_body_from_series(
+    encoded: &[(EncodedValueColumns, Option<EncodedTimeColumns>)],
+    series_order: &[usize],
+    has_time: bool,
+    layout: &BodyLayout,
+) -> Result<Vec<u8>, String> {
+    let num_blocks = layout.sample_offsets.len() - 1;
+    if layout.total_time_low_bytes() != 0 && !has_time {
+        return Err("irregular time blocks require time columns".to_string());
+    }
+
+    let core_size = body_byte_size(num_blocks, layout, has_time);
+    let total_escaped: usize = series_order
+        .iter()
+        .map(|&idx| encoded[idx].0.escaped_values.len())
+        .sum();
+    let escaped_bytes = BYTES_PER_ESCAPED_VALUE * total_escaped;
+    let mut body = vec![0u8; core_size + escaped_bytes];
+
+    // 1. Metadata columns (flags, sizes, exponents, scales, anchors).
+    let sizes_col = block_sizes_start(num_blocks);
+    let exponents_col = grid_exponents_start(num_blocks);
+    let scales_col = grid_scales_start(num_blocks);
+    let anchors_col = block_anchors_start(num_blocks);
+    let mut block_idx = 0usize;
+    for &idx in series_order {
+        let v = &encoded[idx].0;
+        for local_b in 0..v.block_flags.len() {
+            body[block_idx] = v.block_flags[local_b];
+            put_byte_planed(
+                &mut body,
+                sizes_col,
+                num_blocks,
+                block_idx,
+                v.block_sizes[local_b],
+                BYTES_PER_SIZE,
+            );
+            put_byte_planed(
+                &mut body,
+                exponents_col,
+                num_blocks,
+                block_idx,
+                v.grid_exponents[local_b],
+                BYTES_PER_EXPONENT,
+            );
+            put_byte_planed(
+                &mut body,
+                scales_col,
+                num_blocks,
+                block_idx,
+                v.grid_scales[local_b],
+                BYTES_PER_SCALE,
+            );
+            put_byte_planed(
+                &mut body,
+                anchors_col,
+                num_blocks,
+                block_idx,
+                v.block_anchors[local_b],
+                BYTES_PER_ANCHOR,
+            );
+            block_idx += 1;
+        }
+    }
+
+    // 2. Residual byte planes (low and high byte planes).
+    let total_plane_bytes = layout.total_plane_bytes();
+    let res_start = residual_start(num_blocks, has_time);
+    let res_len = RESIDUAL_BYTES_PER_PLANE_BYTE * total_plane_bytes;
+    {
+        let (low_plane, high_plane) = body[res_start..res_start + res_len]
+            .split_at_mut(SAMPLES_PER_PLANE_BYTE * total_plane_bytes);
+        let mut block_idx = 0usize;
+        for &idx in series_order {
+            let v = &encoded[idx].0;
+            let mut local_sample = 0usize;
+            for &sz in &v.block_sizes {
+                let block_len = sz as usize;
+                let sample_start = SAMPLES_PER_PLANE_BYTE * layout.plane_byte_offsets[block_idx];
+                for ((&res, lo), hi) in v.residuals[local_sample..local_sample + block_len]
+                    .iter()
+                    .zip(&mut low_plane[sample_start..sample_start + block_len])
+                    .zip(&mut high_plane[sample_start..sample_start + block_len])
+                {
+                    let zz = zigzag(res);
+                    *lo = zz as u8;
+                    *hi = (zz >> 8) as u8;
+                }
+                local_sample += block_len;
+                block_idx += 1;
+            }
+        }
+    }
+
+    // 3. Sample-code planes.
+    let total_code_bytes = layout.total_code_plane_bytes();
+    let code_start = sample_code_planes_start(num_blocks, total_plane_bytes, has_time);
+    if total_code_bytes > 0 {
+        let (plane0, plane1) = body
+            [code_start..code_start + CODE_BYTES_PER_PLANE_BYTE * total_code_bytes]
+            .split_at_mut(total_code_bytes);
+        let mut block_idx = 0usize;
+        for &idx in series_order {
+            let v = &encoded[idx].0;
+            let mut local_sample = 0usize;
+            for (&flags, &sz) in v.block_flags.iter().zip(v.block_sizes.iter()) {
+                let block_len = sz as usize;
+                if (flags & BLOCK_FLAG_SAMPLE_CODES) != 0 {
+                    pack_sample_codes(
+                        &v.sample_codes[local_sample..local_sample + block_len],
+                        plane0,
+                        plane1,
+                        layout.code_plane_offsets[block_idx],
+                    );
+                }
+                local_sample += block_len;
+                block_idx += 1;
+            }
+        }
+    }
+
+    // 4. Optional time columns and time residual planes (restarting chain at each series).
+    if has_time {
+        let starts_col = time_starts_start(num_blocks);
+        let steps_col = time_steps_start(num_blocks);
+        let refs_col = time_ref_quotients_start(num_blocks);
+        let mut block_idx = 0usize;
+        for &idx in series_order {
+            let (v, tc_opt) = &encoded[idx];
+            let tc = tc_opt.as_ref().expect("timed series requires time columns");
+            let mut previous_start = 0i64;
+            let mut seen_nonempty = false;
+            for local_b in 0..v.block_sizes.len() {
+                if v.block_sizes[local_b] != 0 {
+                    let stored_start = if seen_nonempty {
+                        (tc.starts[local_b] as u64).wrapping_sub(previous_start as u64) as i64
+                    } else {
+                        tc.starts[local_b]
+                    };
+                    previous_start = tc.starts[local_b];
+                    seen_nonempty = true;
+                    put_int64(&mut body, starts_col, num_blocks, block_idx, stored_start);
+                    put_int64(
+                        &mut body,
+                        steps_col,
+                        num_blocks,
+                        block_idx,
+                        tc.steps[local_b],
+                    );
+                    put_int64(
+                        &mut body,
+                        refs_col,
+                        num_blocks,
+                        block_idx,
+                        tc.refs[local_b] as i64,
+                    );
+                }
+                block_idx += 1;
+            }
+        }
+
+        let total_tlow = layout.total_time_low_bytes();
+        let total_thigh = layout.total_time_high_bytes();
+        if total_tlow > 0 {
+            let low_start = time_low_planes_start(num_blocks, total_plane_bytes, total_code_bytes);
+            let low_len = TIME_LOW_PLANES * total_tlow;
+            let high_len = TIME_LOW_PLANES * total_thigh;
+            let (time_low_planes, time_high_planes) =
+                body[low_start..low_start + low_len + high_len].split_at_mut(low_len);
+            let mut block_idx = 0usize;
+            for &idx in series_order {
+                let (v, tc_opt) = &encoded[idx];
+                let tc = tc_opt.as_ref().expect("timed series requires time columns");
+                let mut local_sample = 0usize;
+                for (&flags, &sz) in v.block_flags.iter().zip(v.block_sizes.iter()) {
+                    let block_len = sz as usize;
+                    if (flags & BLOCK_FLAG_IRREGULAR_TIME) != 0 {
+                        shuffle_time_residuals(
+                            &tc.residuals[local_sample..local_sample + block_len],
+                            time_low_planes,
+                            total_tlow,
+                            layout.time_low_offsets[block_idx],
+                            time_high_planes,
+                            total_thigh,
+                            layout.time_high_offsets[block_idx],
+                        );
+                    }
+                    local_sample += block_len;
+                    block_idx += 1;
+                }
+            }
+        }
+    }
+
+    // 5. Escaped float64 values trailer.
+    if total_escaped > 0 {
+        let mut esc_off = core_size;
+        for &idx in series_order {
+            let esc = &encoded[idx].0.escaped_values;
+            if !esc.is_empty() {
+                let len = BYTES_PER_ESCAPED_VALUE * esc.len();
+                write_escaped_values(esc, &mut body[esc_off..esc_off + len]);
+                esc_off += len;
+            }
+        }
+    }
+
+    Ok(body)
+}
+
 /// Factors out any common `group_time_step` (> 1) from a byte-plane body and compresses it into a
-/// complete block group (8-byte header + zstd frame).
+/// complete block group (header + zstd frame).
 #[allow(clippy::too_many_arguments)]
 pub fn pack_body(
     mut body: Vec<u8>,
@@ -267,13 +483,14 @@ pub fn pack_body(
     residual_layout: ResidualLayout,
     flush: bool,
     zstd_levels: &[i32],
+    series: Option<&SeriesTable>,
 ) -> Result<Vec<u8>, String> {
     let has_time = time_unit != 0;
     let mut has_group_time_step = false;
     if has_time {
-        let step = group_time_step(&body, &layout.sample_offsets);
+        let step = group_time_step(&body, layout);
         if step > 1 {
-            scale_time_columns(&mut body, &layout.sample_offsets, step, true);
+            scale_time_columns(&mut body, layout, step, true);
             body.extend_from_slice(&step.to_le_bytes());
             has_group_time_step = true;
         }
@@ -284,6 +501,18 @@ pub fn pack_body(
         num_plane_bytes: layout.total_plane_bytes(),
         time_unit,
         group_time_step: has_group_time_step,
+        num_series: series.map_or(0, |t| t.tags.len()),
+        series_table: series.map_or_else(Vec::new, SeriesTable::to_bytes),
+        series_plane_starts: series.map_or_else(Vec::new, |t| {
+            let mut block = 0;
+            t.block_counts[..t.block_counts.len().saturating_sub(1)]
+                .iter()
+                .map(|&c| {
+                    block += c;
+                    layout.plane_byte_offsets[block]
+                })
+                .collect()
+        }),
     };
     if !shape.fits_header() {
         return Err("block group shape doesn't fit the header".to_string());

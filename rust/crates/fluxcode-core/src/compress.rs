@@ -11,10 +11,21 @@ use zstd_safe::{CCtx, CParameter, InBuffer, OutBuffer};
 /// Inverse density threshold for flushing a zstd block after a residual plane: a plane is flushed
 /// when strictly more than `1 / FLUSH_MIN_DENSITY` (1/16) of its bytes are non-zero.
 pub const FLUSH_MIN_DENSITY: usize = 16;
+/// Minimum byte length of a single residual plane for plane-level zstd flushes to be enabled.
+/// Shorter planes are left unflushed so zstd block headers and tables don't outweigh tiny payloads.
+pub const FLUSH_MIN_PLANE_BYTES: usize = 1024;
+/// Minimum byte length on both sides of a series boundary inside a residual plane to earn a
+/// series-boundary zstd flush.
+pub const SERIES_FLUSH_MIN_BYTES: usize = 16_384;
 /// Bit threshold (`2^BYTE_PLANES_BIT`) used by the layout heuristic to classify wide residuals.
 pub const BYTE_PLANES_BIT: u32 = 7;
-/// Maximum fraction of wide residuals for which the heuristic chooses byte planes over bit planes.
+/// Maximum fraction of wide residuals for which the heuristic chooses byte planes over bit planes
+/// in a single-series group.
 pub const BYTE_PLANES_MAX_SHARE: f64 = 0.01;
+/// Maximum fraction of wide residuals for which the heuristic chooses byte planes over bit planes
+/// in a multi-series tagged group (where series are grouped by shape and separated by flushes, so
+/// byte planes keep winning until a large share of samples are wide).
+pub const TAGGED_BYTE_PLANES_MAX_SHARE: f64 = 0.35;
 
 /// Chunk size (in bytes) for inner non-zero-byte summation when measuring plane density.
 /// Keeping each inner sum bounded by 4096 allows auto-vectorization in `u32` lanes without overflow.
@@ -43,8 +54,10 @@ impl ResidualLayout {
 
 /// Computes byte offsets in `body` where zstd blocks should be flushed.
 ///
-/// Returns an empty vector when `shape.num_plane_bytes == 0`. Otherwise places a flush right after
-/// the metadata/time prefix, plus a flush after every residual plane whose non-zero byte density
+/// Returns an empty vector when `shape.num_plane_bytes == 0` or when a single residual plane is
+/// shorter than `FLUSH_MIN_PLANE_BYTES`. Otherwise places a flush right after the metadata/time
+/// prefix, flushes at series boundaries inside each residual plane when both sides are at least
+/// `SERIES_FLUSH_MIN_BYTES`, and flushes after every residual plane whose non-zero byte density
 /// exceeds `1 / FLUSH_MIN_DENSITY`.
 fn flush_points(body: &[u8], shape: &GroupShape, byte_planes: bool) -> Vec<usize> {
     // Flushing after metadata and after each dense residual plane lets zstd build separate
@@ -60,17 +73,37 @@ fn flush_points(body: &[u8], shape: &GroupShape, byte_planes: bool) -> Vec<usize
     } else {
         (num_plane_bytes, BIT_PLANES)
     };
+    if plane_bytes < FLUSH_MIN_PLANE_BYTES {
+        return vec![];
+    }
     let mut points = vec![start];
+    let unit = if byte_planes {
+        SAMPLES_PER_PLANE_BYTE
+    } else {
+        1
+    };
     for plane_idx in 0..num_planes {
         let plane_start = start + plane_idx * plane_bytes;
+        let plane_end = plane_start + plane_bytes;
+        if !shape.series_plane_starts.is_empty() && plane_bytes >= 2 * SERIES_FLUSH_MIN_BYTES {
+            let mut last = plane_start;
+            for &offset in &shape.series_plane_starts {
+                let cut = plane_start + unit * offset;
+                if cut - last >= SERIES_FLUSH_MIN_BYTES && plane_end - cut >= SERIES_FLUSH_MIN_BYTES
+                {
+                    points.push(cut);
+                    last = cut;
+                }
+            }
+        }
         // Sum non-zero bytes in 4096-byte chunks so LLVM auto-vectorizes the inner loop in u32
         // lanes without widening every byte to usize.
-        let nonzero_bytes = body[plane_start..plane_start + plane_bytes]
+        let nonzero_bytes = body[plane_start..plane_end]
             .chunks(DENSITY_CHUNK_BYTES)
             .map(|chunk| chunk.iter().map(|&byte| (byte != 0) as u32).sum::<u32>() as usize)
             .sum::<usize>();
         if nonzero_bytes * FLUSH_MIN_DENSITY > plane_bytes {
-            points.push(plane_start + plane_bytes);
+            points.push(plane_end);
         }
     }
     points
@@ -161,6 +194,7 @@ impl<'a> FrameWriter<'a> {
 /// When `max_len` is `Some(limit)`, aborts early and returns `Ok(None)` as soon as the bytes
 /// flushed so far exceed `limit` (since subsequent blocks can only grow the output). With no
 /// `cuts`, emits a single `ZSTD_e_end` call matching `python-zstandard`'s one-shot `compress`.
+#[cfg(test)]
 fn compress_with_header(
     header: &[u8],
     body: &[u8],
@@ -168,11 +202,37 @@ fn compress_with_header(
     level: i32,
     max_len: Option<usize>,
 ) -> Result<Option<Vec<u8>>, String> {
-    // Borrow the thread-local CCtx, flush each non-empty interior slice between consecutive cuts
-    // (checking `max_len` after every flush), and finalize the tail with `ZSTD_e_end`.
+    compress_frame(header, &[], body, cuts, level, max_len)
+}
+
+/// Like `compress_with_header`, with an optional `prefix` (a series table) written ahead of `body`
+/// in the same zstd frame and always followed by a block flush. `cuts` are offsets into `body`.
+fn compress_frame(
+    header: &[u8],
+    prefix: &[u8],
+    body: &[u8],
+    cuts: &[usize],
+    level: i32,
+    max_len: Option<usize>,
+) -> Result<Option<Vec<u8>>, String> {
+    // Borrow the thread-local CCtx, flush any series-table prefix and each non-empty interior
+    // slice between consecutive cuts (checking `max_len` after every flush), and finalize the tail
+    // with `ZSTD_e_end`.
     CCTX.with(|cell| {
         let mut cctx = cell.borrow_mut();
-        let mut writer = FrameWriter::new(&mut cctx, header, body.len(), level, cuts.len())?;
+        let mut writer = FrameWriter::new(
+            &mut cctx,
+            header,
+            prefix.len() + body.len(),
+            level,
+            cuts.len() + usize::from(!prefix.is_empty()),
+        )?;
+        if !prefix.is_empty() {
+            let written = writer.write(prefix, ZSTD_e_flush)?;
+            if max_len.is_some_and(|limit| written > limit) {
+                return Ok(None);
+            }
+        }
         let mut previous_cut = 0;
         for &cut in cuts {
             if previous_cut < cut && cut < body.len() {
@@ -234,7 +294,9 @@ fn select_smallest_group(
                     group.len() - 1
                 }
             });
-            if let Some(group) = compress_with_header(header, body, cuts, level, max_len)? {
+            if let Some(group) =
+                compress_frame(header, &shape.series_table, body, cuts, level, max_len)?
+            {
                 if max_len.is_none_or(|limit| group.len() <= limit) {
                     best = Some((group, rank));
                 }
@@ -265,6 +327,11 @@ pub fn pack(
     if byte_body.len() < shape.residual_start() + BIT_PLANES * num_plane_bytes {
         return Err("body too short for its residual planes".to_string());
     }
+    let max_share = if shape.num_series > 1 {
+        TAGGED_BYTE_PLANES_MAX_SHARE
+    } else {
+        BYTE_PLANES_MAX_SHARE
+    };
     let predict_byte_planes = || {
         wide_residual_fraction(
             byte_body,
@@ -272,7 +339,7 @@ pub fn pack(
             num_plane_bytes,
             has_time,
             BYTE_PLANES_BIT,
-        ) < BYTE_PLANES_MAX_SHARE
+        ) < max_share
     };
     let build_bit_body = || to_bit_planes(byte_body, num_blocks, num_plane_bytes, has_time);
 
@@ -345,8 +412,11 @@ mod tests {
 
     #[test]
     fn flush_points_placement_and_skips_sparse_planes() {
-        let sine: Vec<f64> = (0..4000).map(|i| 100.0 * (i as f64 * 0.07).sin()).collect();
-        let (shape, byte_body) = make_byte_body(&sine, &[1000, 1000, 1000, 1000]);
+        // 10,000 samples -> 1,250 plane bytes (>= FLUSH_MIN_PLANE_BYTES = 1024 for bit planes).
+        let sine: Vec<f64> = (0..10_000)
+            .map(|i| 100.0 * (i as f64 * 0.07).sin())
+            .collect();
+        let (shape, byte_body) = make_byte_body(&sine, &[2500, 2500, 2500, 2500]);
         let bit_body = to_bit_planes(
             &byte_body,
             shape.num_blocks,
@@ -378,8 +448,8 @@ mod tests {
         }
 
         // Linear ramp has near-zero residuals -> skips empty high bit planes.
-        let linear: Vec<f64> = (0..4000).map(|i| i as f64 * 0.25).collect();
-        let (lin_shape, lin_byte) = make_byte_body(&linear, &[1000, 1000, 1000, 1000]);
+        let linear: Vec<f64> = (0..10_000).map(|i| i as f64 * 0.25).collect();
+        let (lin_shape, lin_byte) = make_byte_body(&linear, &[2500, 2500, 2500, 2500]);
         let lin_bit = to_bit_planes(
             &lin_byte,
             lin_shape.num_blocks,
@@ -391,6 +461,18 @@ mod tests {
             lin_cuts.len() < 17,
             "expected empty planes skipped, got {lin_cuts:?}"
         );
+
+        // Planes shorter than FLUSH_MIN_PLANE_BYTES skip plane flushes entirely.
+        let tiny: Vec<f64> = (0..64).map(|i| i as f64).collect();
+        let (tiny_shape, tiny_byte) = make_byte_body(&tiny, &[64]);
+        let tiny_bit = to_bit_planes(
+            &tiny_byte,
+            tiny_shape.num_blocks,
+            tiny_shape.num_plane_bytes,
+            tiny_shape.has_time(),
+        );
+        assert!(flush_points(&tiny_byte, &tiny_shape, true).is_empty());
+        assert!(flush_points(&tiny_bit, &tiny_shape, false).is_empty());
     }
 
     #[test]

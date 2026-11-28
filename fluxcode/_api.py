@@ -21,6 +21,7 @@ arguments and call _group (groups and blocks) or _time_blocks (time division).
 """
 
 from collections.abc import Iterable, Mapping, Sequence
+from typing import Literal
 
 import numpy.typing as npt
 
@@ -48,6 +49,7 @@ def encode_group(
     block_len: int,
     times: npt.ArrayLike | None = None,
     time_unit: TimeUnit | None = None,
+    tag: str | None = None,
 ) -> EncodedGroup:
     """Encodes a time series into a single compressed block group (one storage row).
 
@@ -91,7 +93,7 @@ def encode_group(
     series_arr = _args.as_series(samples)
     sizes = _args.fixed_sizes(series_arr.shape[0], block_len)
     ticks, time_unit_code = _args.series_ticks(times, time_unit, series_arr.shape[0])
-    return _group.encode(series_arr, sizes, params, ticks, time_unit_code)
+    return _group.encode(series_arr, sizes, params, ticks, time_unit_code, tag=tag)
 
 
 def encode_blocks(
@@ -101,6 +103,7 @@ def encode_blocks(
     *,
     times: npt.ArrayLike | None = None,
     time_unit: TimeUnit | None = None,
+    tag: str | None = None,
 ) -> EncodedGroup:
     """Encodes a series divided into blocks of the given sizes into a single group.
 
@@ -138,7 +141,68 @@ def encode_blocks(
             f"not the {series_arr.shape[0]} samples of input"
         )
     ticks, time_unit_code = _args.series_ticks(times, time_unit, series_arr.shape[0])
-    return _group.encode(series_arr, sizes, params, ticks, time_unit_code)
+    return _group.encode(series_arr, sizes, params, ticks, time_unit_code, tag=tag)
+
+
+def encode_tagged(
+    series: Mapping[str, npt.ArrayLike],
+    params: Params = DEFAULT_PARAMS,
+    *,
+    block_sizes: Mapping[str, npt.ArrayLike],
+    times: Mapping[str, npt.ArrayLike] | None = None,
+    time_unit: TimeUnit | None = None,
+    order: Literal["shape", "tag", "input"] = "shape",
+) -> EncodedGroup:
+    """Encodes several tagged series into one block group.
+
+    Each series is divided into blocks as in encode_blocks. The group stores every tag;
+    decode_group returns them with ``DecodedGroup.series()``. Series are stored in
+    ``order``: ``"shape"`` (by residual width, the default), ``"tag"`` (bytewise by
+    tag), or ``"input"`` (caller order).
+
+    Args:
+        series: Tag -> 1D array-like of float64 samples. Tags are unique, 1 to 255
+            UTF-8 bytes, without NUL.
+        params: Encoder configuration parameters.
+        block_sizes: Tag -> that series' block sizes (see encode_blocks).
+        times: Optional tag -> that series' timestamps (all series or none; see
+            encode_group). Each series' times are non-decreasing; series may overlap.
+        time_unit: Unit of integer times (see encode_group).
+        order: Storage order of the series (``"shape"``, ``"tag"``, or ``"input"``).
+
+    Returns:
+        ``EncodedGroup`` with per-block statistics in stored block order, and the
+        stored ``tags`` and ``series_block_counts``.
+    """
+    tags = list(series)
+    if set(block_sizes) != set(tags) or (times is not None and set(times) != set(tags)):
+        raise ValueError("series, block_sizes and times must have the same tags")
+    arrays, sizes_list, ticks_list = [], [], []
+    unit_code = None
+    for tag in tags:
+        arr = _args.as_series(series[tag], allow_empty=True)
+        sizes = _args.as_block_sizes(block_sizes[tag])
+        if int(sizes.sum()) != arr.shape[0]:
+            raise ValueError(f"series {tag!r}: block_sizes don't add up to its samples")
+        ticks, code = _args.series_ticks(
+            None if times is None else times[tag], time_unit, arr.shape[0]
+        )
+        if unit_code is not None and code != unit_code:
+            raise ValueError("all series must have times of the same unit")
+        unit_code = code
+        arrays.append(arr)
+        sizes_list.append(sizes)
+        if ticks is not None:
+            ticks_list.append(ticks)
+    return _group.encode_tagged(
+        tags,
+        arrays,
+        sizes_list,
+        params,
+        None if times is None else ticks_list,
+        unit_code or 0,
+        order,
+    )
 
 
 def encode_time_blocks(
@@ -149,6 +213,7 @@ def encode_time_blocks(
     start_time: TimeLike,
     block_duration: DurationLike,
     time_unit: TimeUnit | None = None,
+    tag: str | None = None,
 ) -> EncodedGroup:
     """Encodes a timed series into a single block group of blocks of a fixed duration.
 
@@ -184,7 +249,7 @@ def encode_time_blocks(
             or the times or time arguments are invalid.
     """
     return _time_blocks.encode_time_blocks(
-        samples, times, params, start_time, block_duration, time_unit
+        samples, times, params, start_time, block_duration, time_unit, tag=tag
     )
 
 

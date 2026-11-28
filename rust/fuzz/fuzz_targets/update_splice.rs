@@ -251,6 +251,11 @@ fuzz_target!(|data: &[u8]| {
             }
         }
         let init_time_error = if (mode_byte & 8) != 0 { 2.0 } else { 0.0 };
+        let init_tag = if (mode_byte & 16) != 0 {
+            Some("S0")
+        } else {
+            None
+        };
         let enc = encode_time_blocks(
             &samples,
             &ticks,
@@ -262,6 +267,7 @@ fuzz_target!(|data: &[u8]| {
             init_layout,
             init_flush,
             &[1],
+            init_tag,
         )
         .expect("initial encode_time_blocks must succeed");
         let dec = decode_group(&enc.payload).expect("initial timed decode_group must succeed");

@@ -7,7 +7,7 @@ How the `fluxcode` package encodes. The format it writes is specified in [SPEC.m
 - **Not format rules:** any writer of valid block groups conforms. This encoder's choices (the step,
   the anchor, the order, the time reference) are its own.
 - **API:**
-  - encoding: `encode_group`, `encode_blocks`, `encode_time_blocks`, bulk `encode`;
+  - encoding: `encode_group`, `encode_blocks`, `encode_time_blocks`, `encode_tagged`, bulk `encode`;
   - decoding: `decode_group`, bulk `decode`;
   - updating: `update`, `update_time_blocks`, `replace_time_blocks`;
   - parameters: `Params`.
@@ -92,29 +92,42 @@ With both the noise floor and the target on, each block takes the coarser step.
 
 **Effort.** Each effort picks:
 - the residual layout: 16 bit planes or 2 byte planes (SPEC.md §1, §5; the header records which);
-- whether the zstd frame is **flushed**: it ends a zstd block after the per-block columns and
-  after each dense residual plane (more than 1/16 of its bytes non-zero).
-  - Every zstd block has its own literal Huffman table.
-  - The frame is an ordinary one either way.
+- **zstd block flushing** (enabled at every effort level, gated by size):
+  1. **Series table flush:** in a tagged group, always end a zstd block immediately after the series
+     table so tag text gets its own entropy tables.
+  2. **Plane flushes:** when a single residual plane is at least `FLUSH_MIN_PLANE_BYTES` (1 KiB),
+     end a zstd block after the per-block metadata columns and after each dense residual plane
+     (more than 1/16 of its bytes non-zero). Shorter planes are left unflushed so block headers
+     don't outweigh tiny payloads.
+  3. **Series-boundary flushes:** in a tagged group, inside each residual plane, also end a zstd
+     block at a series boundary whenever both the segment since the previous cut and the remainder
+     of the plane are at least `SERIES_FLUSH_MIN_BYTES` (16 KiB). Large unlike channels then get
+     their own entropy tables with no format change.
+  - Every zstd block has its own literal Huffman table; the frame is an ordinary one either way.
 - the zstd levels.
 
 | effort | layout | frame | zstd |
 |---|---|---|---|
-| 1 | heuristic | one run | 1 |
-| 2 | heuristic | one run | 3 |
-| 3–4 | best | one run | 3 |
-| 5–8 | best | flushed | 3 |
-| 9 | best | flushed | 3 and 9 |
+| 1 | heuristic | flushed (≥ 1 KiB planes) | 1 |
+| 2 | heuristic | flushed (≥ 1 KiB planes) | 3 |
+| 3–8 | best | flushed (≥ 1 KiB planes) | 3 |
+| 9 | best | flushed (≥ 1 KiB planes) | 3 and 9 |
 
-- **Heuristic layout:** byte planes if fewer than 1% of the block group's zigzagged residuals reach
-  128, else bit planes. One compression.
+- **Heuristic layout:** byte planes if fewer than `BYTE_PLANES_MAX_SHARE` (1%) of a single-series
+  group's zigzagged residuals reach 128 — or fewer than `TAGGED_BYTE_PLANES_MAX_SHARE` (35%) in a
+  multi-series tagged group, where shape ordering and series-boundary flushes let byte planes keep
+  winning until a large share of samples are wide — else bit planes. One compression.
 - **Best layout:** both layouts, the smaller kept. Ties go to byte planes (they decode faster).
+  The heuristic's predicted winner runs first so it establishes a tight early-abort bound.
 - **Effort 9** compresses at both zstd levels and keeps the smaller (zstd 9 alone is larger on
   about a fifth of block groups).
+- **Tagged multi-series ordering (`encode_tagged`):** each series' blocks are encoded independently
+  (so every series decodes bit-for-bit as it would alone). Before packing, series are ordered by
+  `order`: `"shape"` (default: O(n) 17-bin histogram of zigzagged residual bit widths, sorted by
+  `(p95, mean, tag)`), `"tag"` (bytewise UTF-8), or `"input"` (caller order).
 - **Ordering of sizes:**
-  - no block group grows from effort 5 to 9;
-  - the other steps are ordered only on average: a flushed frame is larger than one run on tiny
-    block groups, and effort 1 uses another zstd level.
+  - no block group grows from effort 3 to 9;
+  - effort 1 uses zstd level 1 and efforts 1–2 compress one layout only.
 - **Efforts sharing settings** leave room for later strategies; their output may change when
   they get one.
 - Measured size and speed per effort are in [TUNING.md](TUNING.md#effort).

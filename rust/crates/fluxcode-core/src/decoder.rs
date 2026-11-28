@@ -18,11 +18,11 @@ use crate::extreme_magnitudes::{dequantize_pow2_wide_exponent, pow2_exact, E_WID
 use crate::format::{
     block_anchors_start, body_byte_size, body_size_bounds, get_int16, get_int64, get_uint32,
     grid_exponents_start, grid_scales_start, parse_header, read_body_layout, residual_start,
-    sample_code_planes_start, scale_time_columns, scale_valid, BodyLayout, BLOCK_FLAG_DECIMAL,
-    BLOCK_FLAG_IRREGULAR_TIME, BLOCK_FLAG_ORDER, BLOCK_FLAG_RESERVED, BLOCK_FLAG_SAMPLE_CODES,
-    BLOCK_FLAG_SCALED, BLOCK_FLAG_WIDE_TIME, BYTES_PER_ESCAPED_VALUE, E_MAX, E_MIN,
-    GROUP_TIME_STEP_BYTES, HEADER_BYTES, INDEX_LIMIT, P_MAX, P_MIN, RESIDUAL_BYTES_PER_PLANE_BYTE,
-    SAMPLES_PER_PLANE_BYTE, SCALE_MASK, SCALE_SHIFT,
+    sample_code_planes_start, scale_time_columns, scale_valid, BodyLayout, SeriesTable,
+    BLOCK_FLAG_DECIMAL, BLOCK_FLAG_IRREGULAR_TIME, BLOCK_FLAG_ORDER, BLOCK_FLAG_RESERVED,
+    BLOCK_FLAG_SAMPLE_CODES, BLOCK_FLAG_SCALED, BLOCK_FLAG_WIDE_TIME, BYTES_PER_ESCAPED_VALUE,
+    BYTES_PER_FLAGS, BYTES_PER_SIZE, E_MAX, E_MIN, GROUP_TIME_STEP_BYTES, INDEX_LIMIT, P_MAX,
+    P_MIN, RESIDUAL_BYTES_PER_PLANE_BYTE, SAMPLES_PER_PLANE_BYTE, SCALE_MASK, SCALE_SHIFT,
 };
 use crate::time::{expand_times, read_time_columns, read_time_residuals};
 
@@ -68,6 +68,8 @@ pub struct DecodedGroup {
     pub time_unit: u8,
     /// Per-block sample counts (`i64`, summing to `values.len()`).
     pub block_sizes: Vec<i64>,
+    /// Series tags and block counts of a tagged group (`None` if untagged).
+    pub series: Option<SeriesTable>,
 }
 
 /// Per-block metadata validation failure.
@@ -408,6 +410,9 @@ pub struct ParsedGroup {
     pub escaped_values: Vec<f64>,
     /// Cumulative per-block offset array into `escaped_values` (length `num_blocks + 1`).
     pub escape_offsets: Vec<usize>,
+    /// Series tags and block counts of a tagged group (`None` if untagged); the table itself is
+    /// stripped from `body`.
+    pub series: Option<SeriesTable>,
 }
 
 impl ParsedGroup {
@@ -432,7 +437,7 @@ pub fn decompress_body(payload: &[u8]) -> Result<ParsedGroup, DecodeError> {
     let num_samples = header.num_samples;
     let has_time = header.has_time();
 
-    let frame = &payload[HEADER_BYTES..];
+    let frame = &payload[header.header_len()..];
     let content_size = match zstd_safe::get_frame_content_size(frame) {
         Ok(Some(size)) => size,
         Ok(None) => {
@@ -447,7 +452,8 @@ pub fn decompress_body(payload: &[u8]) -> Result<ParsedGroup, DecodeError> {
         }
     };
 
-    let (smallest, largest) = body_size_bounds(num_blocks, num_samples, has_time);
+    let (smallest, largest) =
+        body_size_bounds(num_blocks, num_samples, has_time, header.num_series);
     if content_size < smallest as u64 || content_size > largest as u64 {
         return Err(DecodeError::InvalidFormat(format!(
             "block group body of {content_size} bytes doesn't fit {num_blocks} blocks of {num_samples} samples"
@@ -467,7 +473,23 @@ pub fn decompress_body(payload: &[u8]) -> Result<ParsedGroup, DecodeError> {
         )));
     }
 
-    let (block_sizes, layout) = read_body_layout(&body, num_blocks);
+    let series = if header.num_series > 0 {
+        let (table, table_len) = SeriesTable::parse(&body, header.num_series, num_blocks)
+            .map_err(DecodeError::InvalidFormat)?;
+        body.drain(..table_len);
+        Some(table)
+    } else {
+        None
+    };
+    if body.len() < num_blocks * (BYTES_PER_FLAGS + BYTES_PER_SIZE) {
+        return Err(DecodeError::InvalidFormat(
+            "block group body is shorter than its block metadata".to_string(),
+        ));
+    }
+    let (block_sizes, mut layout) = read_body_layout(&body, num_blocks);
+    if let Some(table) = &series {
+        layout.set_series(&table.block_counts);
+    }
 
     if header.group_time_step {
         let min_size = body_byte_size(num_blocks, &layout, has_time) + GROUP_TIME_STEP_BYTES;
@@ -482,7 +504,7 @@ pub fn decompress_body(payload: &[u8]) -> Result<ParsedGroup, DecodeError> {
         };
         let truncated_len = body.len().saturating_sub(GROUP_TIME_STEP_BYTES);
         body.truncate(truncated_len);
-        if step < 2 || !scale_time_columns(&mut body, &layout.sample_offsets, step, false) {
+        if step < 2 || !scale_time_columns(&mut body, &layout, step, false) {
             return Err(DecodeError::InvalidFormat(
                 "block group's group_time_step is under 2 or overflows its time columns (corrupt block group)"
                     .to_string(),
@@ -541,6 +563,7 @@ pub fn decompress_body(payload: &[u8]) -> Result<ParsedGroup, DecodeError> {
         layout,
         escaped_values,
         escape_offsets,
+        series,
     })
 }
 
@@ -608,5 +631,6 @@ pub fn decode_group(payload: &[u8]) -> Result<DecodedGroup, DecodeError> {
         times,
         time_unit: parsed.header.time_unit,
         block_sizes: parsed.block_sizes,
+        series: parsed.series,
     })
 }

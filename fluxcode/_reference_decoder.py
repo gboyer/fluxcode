@@ -34,6 +34,8 @@ class DecodedWithMetadata(NamedTuple):
     ticks: np.ndarray | None
     escaped: np.ndarray
     escaped_samples: np.ndarray
+    tags: tuple[str, ...] | None = None
+    series_block_counts: np.ndarray | None = None
 
     @property
     def num_blocks(self) -> int:
@@ -43,9 +45,11 @@ class DecodedWithMetadata(NamedTuple):
 # Wire-format constants (SPEC.md §1–§6).
 _FORMAT_VERSION, _MAX_GROUP_SAMPLES, _MAX_BLOCK_LEN = 1, 1 << 26, 0xFFFF
 _HEADER = struct.Struct("<BBHI")  # version, flags, num_blocks, num_samples
-# Header flags (§1): bit 0 byte_planes, bits 1–3 time_unit, bit 4 group_time_step.
+# Header flags (§1): bit 0 byte_planes, bits 1–3 time_unit, bit 4 group_time_step,
+# bit 5 tagged (uint16 num_series follows the 8-byte header, series table opens body).
 _HDR_BYTE_PLANES, _HDR_TIME_UNIT_SHIFT, _HDR_TIME_UNIT_MASK = 0x01, 1, 0x0E
-_HDR_GROUP_TIME_STEP, _HDR_RESERVED = 0x10, 0xE0
+_HDR_GROUP_TIME_STEP, _HDR_SERIES, _HDR_RESERVED = 0x10, 0x20, 0xC0
+_MAX_TAG_BYTES = 255
 # Block flags (§3): 0–1 order, 2 decimal, 3 codes, 4 irregular, 5 wide, 6 scaled.
 _BLK_ORDER_MASK, _BLK_DECIMAL, _BLK_SAMPLE_CODES = 0x03, 0x04, 0x08
 _BLK_IRREGULAR_TIME, _BLK_WIDE_TIME, _BLK_SCALED, _BLK_RESERVED = 0x10, 0x20, 0x40, 0x80
@@ -96,10 +100,37 @@ def _unpack_planes(
     return out
 
 
+def _parse_series_table(
+    body: np.ndarray, num_series: int, num_blocks: int
+) -> tuple[tuple[str, ...], np.ndarray, int]:
+    """Parses the series table (§6.3): uint16 block counts (byte-planed), then each
+    tag's UTF-8 bytes and a NUL. Returns (tags, block_counts, table_bytes)."""
+    counts_len = 2 * num_series
+    if body.shape[0] < counts_len:
+        raise ValueError("body shorter than its series table")
+    counts = _read_col(body, 0, num_series, 2).astype(np.int64)
+    if int(counts.sum()) != num_blocks:
+        raise ValueError("series block counts don't add up to num_blocks")
+    raw = body[: counts_len + num_series * (_MAX_TAG_BYTES + 1)].tobytes()
+    pos, tags = counts_len, []
+    for _ in range(num_series):
+        end = raw.find(b"\0", pos, pos + _MAX_TAG_BYTES + 1)
+        if end <= pos:
+            raise ValueError("series tag empty, unterminated or over 255 bytes")
+        try:
+            tags.append(raw[pos:end].decode("utf-8"))
+        except UnicodeDecodeError as exc:
+            raise ValueError("series tag is not valid UTF-8") from exc
+        pos = end + 1
+    if len(set(tags)) != num_series:
+        raise ValueError("series tags are not unique")
+    return tuple(tags), counts, pos
+
+
 def _parse_header_and_decompress(
     payload: bytes,
-) -> tuple[int, int, bool, int, bool, np.ndarray]:
-    """Validates the 8-byte header and zstd content-size bounds, then decompresses."""
+) -> tuple[int, int, bool, int, bool, int, np.ndarray]:
+    """Validates the header and zstd content-size bounds, then decompresses."""
     if len(payload) < _HEADER.size:
         raise ValueError("block group shorter than 8-byte header")
     version, flags, num_blocks, num_samples = _HEADER.unpack_from(payload)
@@ -111,17 +142,26 @@ def _parse_header_and_decompress(
         raise ValueError("header sets group_time_step without a time axis")
     if num_samples > min(_MAX_GROUP_SAMPLES, num_blocks * _MAX_BLOCK_LEN):
         raise ValueError("header sample count exceeds format limit")
+    num_series, header_len = 0, _HEADER.size
+    if flags & _HDR_SERIES:
+        if len(payload) < header_len + 2:
+            raise ValueError("tagged block group shorter than its 10-byte header")
+        num_series = int.from_bytes(payload[header_len : header_len + 2], "little")
+        header_len += 2
+        if not num_series:
+            raise ValueError("tagged block group header has no series")
 
     has_time = time_unit != 0
-    frame = memoryview(payload)[_HEADER.size :]
+    frame = memoryview(payload)[header_len:]
     content_size = zstandard.frame_content_size(frame)
     if content_size < 0:
         raise ValueError("zstd frame missing uncompressed content size")
     cols = num_blocks * (17 + (24 if has_time else 0))
-    min_size = cols + 16 * ((num_samples + 7) // 8)
+    min_size = num_series * 4 + cols + 16 * ((num_samples + 7) // 8)
     max_p = min(num_samples, (num_samples + 7 * num_blocks) // 8)
     max_size = (
-        cols
+        num_series * (2 + _MAX_TAG_BYTES + 1)
+        + cols
         + max_p * (18 + (64 if has_time else 0))
         + 8 * num_samples
         + (8 if has_time else 0)
@@ -142,6 +182,7 @@ def _parse_header_and_decompress(
         bool(flags & _HDR_BYTE_PLANES),
         time_unit,
         has_group_step,
+        num_series,
         np.frombuffer(raw, dtype=np.uint8),
     )
 
@@ -244,8 +285,10 @@ def _decode_times(
     total_irreg_p: int,
     total_wide_p: int,
     group_step: int,
+    chain_restarts: set[int],
 ) -> np.ndarray:
-    """Validates and reconstructs exact int64 timestamps for all blocks (§6, §7)."""
+    """Validates and reconstructs exact int64 timestamps for all blocks (§6, §7). The
+    time_starts chain restarts at the first block of every series."""
     raw_starts = _read_col(body, 17 * num_blocks, num_blocks, 8).tolist()
     raw_steps = _read_col(body, 25 * num_blocks, num_blocks, 8).tolist()
     refs = _read_col(body, 33 * num_blocks, num_blocks, 8).tolist()
@@ -259,6 +302,8 @@ def _decode_times(
     prev_start = irreg_off = wide_off = sample_off = 0
     u64_max = np.uint64(_U64_MAX)
     for b, n_b in enumerate(block_sizes):
+        if b in chain_restarts:
+            seen_nonempty = False
         flags = block_flags[b]
         raw_start, raw_step, ref = raw_starts[b], raw_steps[b], refs[b]
         if n_b == 0:
@@ -337,10 +382,28 @@ def _decode_times(
 
 def decode_detailed(payload: bytes) -> DecodedWithMetadata:
     """Decodes a self-describing fluxcode block group with wire-format metadata."""
-    num_blocks, num_samples, byte_planes, time_unit, has_group_step, body = (
-        _parse_header_and_decompress(payload)
-    )
+    (
+        num_blocks,
+        num_samples,
+        byte_planes,
+        time_unit,
+        has_group_step,
+        num_series,
+        body,
+    ) = _parse_header_and_decompress(payload)
     has_time = time_unit != 0
+    tags: tuple[str, ...] | None = None
+    series_counts: np.ndarray | None = None
+    chain_restarts: set[int] = set()
+    if num_series:
+        tags, series_counts, table_len = _parse_series_table(
+            body, num_series, num_blocks
+        )
+        body = body[table_len:]
+        firsts = np.concatenate([[0], np.cumsum(series_counts)[:-1]])
+        chain_restarts = {int(b) for b in firsts if int(b) < num_blocks}
+    if body.shape[0] < 3 * num_blocks:
+        raise ValueError("decompressed body shorter than declared block metadata")
 
     # 1. Read per-block metadata columns (§2, §3).
     flags_arr = body[:num_blocks]
@@ -465,6 +528,7 @@ def decode_detailed(payload: bytes) -> DecodedWithMetadata:
             total_irreg_p,
             total_wide_p,
             group_step,
+            chain_restarts,
         )
 
     offsets_arr = np.zeros(num_blocks + 1, dtype=np.int64)
@@ -482,6 +546,8 @@ def decode_detailed(payload: bytes) -> DecodedWithMetadata:
         ticks=ticks_arr,
         escaped=escaped_blocks,
         escaped_samples=escaped_samples,
+        tags=tags,
+        series_block_counts=series_counts,
     )
 
 
@@ -497,4 +563,6 @@ def decode_group(payload: bytes) -> DecodedGroup:
         values=decoded.values,
         times=times,
         block_sizes=decoded.sizes,
+        tags=decoded.tags,
+        series_block_counts=decoded.series_block_counts,
     )

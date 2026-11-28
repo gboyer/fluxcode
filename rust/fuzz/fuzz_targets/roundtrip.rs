@@ -17,7 +17,7 @@ use fluxcode_core::encoder::EncodeParams;
 use fluxcode_core::grids::{
     tolerance_exponent, tolerance_step, GRIDS_BINARY, GRIDS_DECIMAL, GRIDS_RATIONAL, NO_FLOOR_EXP,
 };
-use fluxcode_core::group::encode_group;
+use fluxcode_core::group::{encode_group, encode_tagged_group, SeriesOrder, TaggedSeries};
 use libfuzzer_sys::fuzz_target;
 
 const MAX_FUZZ_BLOCKS: usize = 8;
@@ -220,6 +220,57 @@ fuzz_target!(|data: &[u8]| {
     } else {
         None
     };
+
+    let tagged = (flags & 0x80) != 0;
+    if tagged {
+        let num_series = usize::from((cur.next_u8() % 4) + 1);
+        let order = match cur.next_u8() % 3 {
+            0 => SeriesOrder::Shape,
+            1 => SeriesOrder::Tag,
+            _ => SeriesOrder::Input,
+        };
+        let mut counts = vec![0usize; num_series];
+        for b in 0..num_blocks {
+            counts[b % num_series] += 1;
+        }
+        let tags: Vec<String> = (0..num_series).map(|i| format!("S{i}")).collect();
+        let mut series = Vec::with_capacity(num_series);
+        let (mut b_off, mut s_off) = (0usize, 0usize);
+        for (i, &c) in counts.iter().enumerate() {
+            let sz = &block_sizes[b_off..b_off + c];
+            let n: usize = sz.iter().map(|&v| v as usize).sum();
+            series.push(TaggedSeries {
+                tag: &tags[i],
+                samples: &samples[s_off..s_off + n],
+                block_sizes: sz,
+                ticks: ticks_vec.as_deref().map(|t| &t[s_off..s_off + n]),
+            });
+            b_off += c;
+            s_off += n;
+        }
+        let enc = encode_tagged_group(
+            &series,
+            time_unit,
+            if snap { time_error } else { 0.0 },
+            &params,
+            residual_layout,
+            flush,
+            &[1],
+            order,
+        )
+        .expect("encode_tagged_group must succeed on valid fuzz inputs");
+        let dec =
+            decode_group(&enc.group.payload).expect("decode_group must succeed on tagged payload");
+        let table = dec.series.as_ref().expect("tagged group must decode series");
+        assert_eq!(table.tags.len(), num_series);
+        assert_eq!(
+            table.block_counts.iter().sum::<usize>(),
+            dec.block_sizes.len()
+        );
+        assert_eq!(dec.values.len(), samples.len());
+        assert_eq!(dec.time_unit, time_unit);
+        return;
+    }
 
     let enc = encode_group(
         &samples,

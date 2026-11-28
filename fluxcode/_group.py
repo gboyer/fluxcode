@@ -44,8 +44,11 @@ def encode(
     time_unit: int = 0,
     *,
     snap: bool = True,
+    tag: str | None = None,
 ) -> EncodedGroup:
-    """Encodes blocks of samples (and optional ticks) into a compressed block group."""
+    """Encodes blocks of samples (and optional ticks) into a compressed block group,
+    tagged when ``tag`` is given.
+    """
     _args.check_group_counts(block_sizes.shape[0], samples.shape[0], block_sizes)
     effort = _compress.EFFORTS[params.effort]
     payload, block_min, block_max, block_mean, starts = _compress._rust.encode_group(
@@ -59,9 +62,58 @@ def encode(
         effort.layout,
         effort.flush,
         list(effort.zstd_levels),
+        tag,
     )
     start_times = None if starts is None else starts.view(time_dtype(time_unit))
-    return EncodedGroup(payload, block_min, block_max, block_mean, start_times)
+    if tag is None:
+        return EncodedGroup(payload, block_min, block_max, block_mean, start_times)
+    counts = np.array([block_sizes.shape[0]], np.int64)
+    return EncodedGroup(
+        payload, block_min, block_max, block_mean, start_times, (tag,), counts
+    )
+
+
+def encode_tagged(
+    tags: list[str],
+    samples: list[np.ndarray],
+    block_sizes: list[np.ndarray],
+    params: Params,
+    ticks: list[np.ndarray] | None,
+    time_unit: int,
+    order: str,
+) -> EncodedGroup:
+    """Encodes several tagged series into one block group, stored in ``order``."""
+    if not tags:
+        raise ValueError("a tagged block group holds 1 to 65535 series, got 0")
+    effort = _compress.EFFORTS[params.effort]
+    flat_ticks = None if ticks is None else np.concatenate(ticks).astype(np.int64)
+    (payload, block_min, block_max, block_mean, starts), stored = (
+        _compress._rust.encode_tagged_group(
+            tags,
+            np.ascontiguousarray(np.concatenate(samples), np.float64),
+            np.ascontiguousarray(np.concatenate(block_sizes), np.int64),
+            np.array([s.shape[0] for s in block_sizes], np.int64),
+            flat_ticks,
+            time_unit,
+            float(params.time_error),
+            *kernel_args(params),
+            effort.layout,
+            effort.flush,
+            list(effort.zstd_levels),
+            order,
+        )
+    )
+    start_times = None if starts is None else starts.view(time_dtype(time_unit))
+    stored_list = stored.tolist()
+    return EncodedGroup(
+        payload,
+        block_min,
+        block_max,
+        block_mean,
+        start_times,
+        tuple(tags[i] for i in stored_list),
+        np.array([block_sizes[i].shape[0] for i in stored_list], np.int64),
+    )
 
 
 def encode_series(
@@ -108,9 +160,11 @@ def encode_series(
 
 def decode(group: bytes) -> DecodedGroup:
     """Decompresses and decodes all blocks of a block group."""
-    values, ticks, time_unit, block_sizes = _compress._rust.decode_group(group)
+    values, ticks, time_unit, block_sizes, series = _compress._rust.decode_group(group)
     times = None if ticks is None else ticks.view(time_dtype(time_unit))
-    return DecodedGroup(values, times, block_sizes)
+    if series is None:
+        return DecodedGroup(values, times, block_sizes)
+    return DecodedGroup(values, times, block_sizes, tuple(series[0]), series[1])
 
 
 def update(

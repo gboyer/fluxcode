@@ -19,8 +19,11 @@ def encode_time_blocks(
     start_time: TimeLike,
     block_duration: DurationLike,
     time_unit: str | None,
+    tag: str | None = None,
 ) -> EncodedGroup:
-    """Encodes a timed series into fixed-duration blocks within a single block group."""
+    """Encodes a timed series into fixed-duration blocks within a single block group,
+    tagged when ``tag`` is given.
+    """
     series_arr = _args.as_series(samples, allow_empty=True)
     ticks, unit_code = _args.series_ticks(times, time_unit, series_arr.shape[0])
     assert ticks is not None
@@ -41,10 +44,16 @@ def encode_time_blocks(
             effort.layout,
             effort.flush,
             list(effort.zstd_levels),
+            tag,
         )
     )
     start_times = None if starts is None else starts.view(_group.time_dtype(unit_code))
-    return EncodedGroup(payload, block_min, block_max, block_mean, start_times)
+    if tag is None:
+        return EncodedGroup(payload, block_min, block_max, block_mean, start_times)
+    counts = np.array([block_min.shape[0]], np.int64)
+    return EncodedGroup(
+        payload, block_min, block_max, block_mean, start_times, (tag,), counts
+    )
 
 
 def update_time_blocks(
