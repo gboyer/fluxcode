@@ -38,12 +38,11 @@ import time
 os.environ.setdefault("NUMBA_NUM_THREADS", "1")
 
 import numpy as np
-
-import tests._fresh_numba_cache  # noqa: F401  (before fluxcode: a cache keyed on its sources)
+import zstandard
 
 # isort: split
 import fluxcode
-from fluxcode import Params, _bitpacking, _body, _compress, _decoder, _format, _group
+from fluxcode import Params, _format
 from tests._signals import (
     CLOCKS,
     DISCRETE,
@@ -441,30 +440,14 @@ def run(a, wl):
 # --- single-thread stage breakdown of one block group (where the time goes) ---
 
 
-def compress_both(compressor, byte_body, bit_body):
-    """The two candidate frames of a default-effort block group."""
-    compressor.compress(byte_body.data)
-    compressor.compress(bit_body.data)
-
-
 def breakdown(wl, reps=200):
     p = wl.params
+    dz = zstandard.ZstdDecompressor()
     rows = []
     for k, xs in zip(wl.kinds, wl.pool, strict=True):
         x = xs[1]
-        sizes = np.full(BLOCKS, BLOCK)
-        cz, dz = _compress.get_zstd_codecs()
-        group_rows, _ = _group.encode_columns(x, sizes, p)
-        offsets = _format.compute_body_layout(group_rows.block_flags, sizes)
-        num_plane_bytes = int(offsets.plane_byte_offsets[-1])
-        # As _compress.pack_body builds them: the byte-plane body, the bit-plane body derived from it
-        byte_body = _body.write_body(*group_rows[:7], group_rows.time_columns, offsets)
-        bit_body = _bitpacking.to_bit_planes(byte_body, BLOCKS, num_plane_bytes, False)
-        frame = cz.compress(bit_body.data)
-        group = _format.pack_header(BLOCKS, x.size, False, 0) + frame
-        out = np.empty(x.size)
-        block_ids = np.arange(BLOCKS)
-        escape_offsets = np.zeros(BLOCKS + 1, np.int64)
+        group = fluxcode.encode_group(x, p, block_len=BLOCK).payload
+        frame = group[_format.HEADER_BYTES :]
 
         def t(f, *args):
             best = np.inf
@@ -475,30 +458,12 @@ def breakdown(wl, reps=200):
                 best = min(best, (time.perf_counter() - t0) / reps)
             return 1e6 * best
 
-        rawd = np.frombuffer(dz.decompress(frame), np.uint8)
         rows.append(
             (
                 k,
                 len(group) * 8 / x.size,
-                t(_group.encode_columns, x, sizes, p),
-                t(_body.write_body, *group_rows[:7], group_rows.time_columns, offsets),
-                t(_bitpacking.to_bit_planes, byte_body, BLOCKS, num_plane_bytes, False),
-                t(compress_both, cz, byte_body, bit_body),
-                t(fluxcode.encode_group, x, p),
+                t(lambda x=x: fluxcode.encode_group(x, p, block_len=BLOCK)),
                 t(dz.decompress, frame),
-                t(
-                    _decoder.decode_blocks,
-                    rawd,
-                    offsets.sample_offsets,
-                    offsets.plane_byte_offsets,
-                    offsets.code_plane_offsets,
-                    block_ids,
-                    out,
-                    False,
-                    False,
-                    group_rows.escaped_values,
-                    escape_offsets,
-                ),
                 t(fluxcode.decode_group, group),
             )
         )
@@ -630,11 +595,8 @@ def main():
 
     if a.breakdown:
         print("## Single thread, one block group, µs (best of 5 x 200)\n")
-        print(
-            "| kind | bits/sample | kernels | write_group | to_bit_planes | zstd (both layouts) | encode_group | unzstd "
-            "| decode kernel | decode_group |"
-        )
-        print("|---|---|---|---|---|---|---|---|---|---|")
+        print("| kind | bits/sample | encode_group | unzstd | decode_group |")
+        print("|---|---|---|---|---|")
         for r in breakdown(wl):
             print(
                 f"| {r[0]} | {r[1]:.2f} | "

@@ -5,7 +5,6 @@
 """
 
 import numpy as np
-from numba import njit
 
 from ._format import BLOCK_FLAG_DECIMAL, BLOCK_FLAG_SCALED
 from ._types import EncodedGroup, Params, UpdatedGroup
@@ -182,7 +181,6 @@ def _split_errors(
     return bulk, escaped
 
 
-@njit(nogil=True, cache=True)
 def _value_stats(
     given: np.ndarray, got: np.ndarray, offsets: np.ndarray
 ) -> tuple[
@@ -198,8 +196,6 @@ def _value_stats(
     """Computes per-block half-scale max error, finite min/max/magnitude/count/mean, and
     non-finite mismatches.
     """
-    # Run a fast branch-free pass first; fall back to _careful only on blocks containing
-    # non-finite values or overflowing sums.
     num_blocks = offsets.shape[0] - 1
     half_error = np.zeros(num_blocks)
     lo = np.full(num_blocks, np.inf)
@@ -209,110 +205,80 @@ def _value_stats(
     mean = np.zeros(num_blocks)
     bad = np.zeros(num_blocks, np.int64)
     first_bad = np.full(num_blocks, -1, np.int64)
+    if num_blocks == 0:
+        return half_error, lo, hi, magnitude, count, mean, bad, first_bad
+
+    # Fast vectorized path when all given and decoded values are finite.
+    if bool(np.isfinite(given).all()) and bool(np.isfinite(got).all()):
+        sizes = np.diff(offsets)
+        nonempty = sizes > 0
+        starts = offsets[:-1][nonempty]
+        if starts.size:
+            half_err_all = np.abs(0.5 * got - 0.5 * given)
+            half_error[nonempty] = np.maximum.reduceat(half_err_all, starts)
+            lo[nonempty] = np.minimum.reduceat(given, starts)
+            hi[nonempty] = np.maximum.reduceat(given, starts)
+            count[nonempty] = sizes[nonempty]
+            magnitude[nonempty] = np.maximum(-lo[nonempty], hi[nonempty])
+            with np.errstate(over="ignore"):
+                mean[nonempty] = np.add.reduceat(given, starts) / sizes[nonempty]
+            overflowed = nonempty & ~np.isfinite(mean)
+            for block_idx in np.flatnonzero(overflowed).tolist():
+                first, end = int(offsets[block_idx]), int(offsets[block_idx + 1])
+                mean[block_idx] = float(np.sum(given[first:end] / (end - first)))
+        return half_error, lo, hi, magnitude, count, mean, bad, first_bad
+
     for block_idx in range(num_blocks):
-        first, end = offsets[block_idx], offsets[block_idx + 1]
+        first, end = int(offsets[block_idx]), int(offsets[block_idx + 1])
         if first == end:
             continue
-        _all_finite(given, got, first, end, block_idx, half_error, lo, hi, mean)
-        if np.isfinite(half_error[block_idx]) and np.isfinite(mean[block_idx]):
-            count[block_idx] = end - first
-        else:
-            _careful(
-                given,
-                got,
-                first,
-                end,
-                block_idx,
-                half_error,
-                lo,
-                hi,
-                count,
-                mean,
-                bad,
-                first_bad,
+        x = given[first:end]
+        y = got[first:end]
+        x_fin = np.isfinite(x)
+        y_fin = np.isfinite(y)
+        if bool(x_fin.all()) and bool(y_fin.all()):
+            half_error[block_idx] = float(np.max(np.abs(0.5 * y - 0.5 * x)))
+            lo_val = float(x.min())
+            hi_val = float(x.max())
+            lo[block_idx] = lo_val
+            hi[block_idx] = hi_val
+            n = end - first
+            count[block_idx] = n
+            magnitude[block_idx] = max(-lo_val, hi_val)
+            with np.errstate(over="ignore"):
+                block_mean = float(x.mean())
+            if not np.isfinite(block_mean):
+                block_mean = float(np.sum(x / n))
+            mean[block_idx] = block_mean
+            continue
+        both_fin = x_fin & y_fin
+        if bool(both_fin.any()):
+            half_error[block_idx] = float(
+                np.max(np.abs(0.5 * y[both_fin] - 0.5 * x[both_fin]))
             )
-        if count[block_idx]:
-            magnitude[block_idx] = max(-lo[block_idx], hi[block_idx])
+        with np.errstate(invalid="ignore"):
+            mismatch = (x_fin & ~y_fin) | (
+                ~x_fin & ~((x == y) | (np.isnan(x) & np.isnan(y)))
+            )
+        bad_count = int(np.count_nonzero(mismatch))
+        if bad_count:
+            bad[block_idx] = bad_count
+            first_bad[block_idx] = first + int(np.flatnonzero(mismatch)[0])
+        xf = x[x_fin]
+        n_fin = xf.shape[0]
+        count[block_idx] = n_fin
+        if n_fin > 0:
+            lo_val = float(xf.min())
+            hi_val = float(xf.max())
+            lo[block_idx] = lo_val
+            hi[block_idx] = hi_val
+            magnitude[block_idx] = max(-lo_val, hi_val)
+            with np.errstate(over="ignore"):
+                block_mean = float(xf.mean())
+            if not np.isfinite(block_mean):
+                block_mean = float(np.sum(xf / n_fin))
+            mean[block_idx] = block_mean
     return half_error, lo, hi, magnitude, count, mean, bad, first_bad
-
-
-@njit(nogil=True, cache=True, fastmath={"reassoc", "nsz"})
-def _all_finite(
-    given: np.ndarray,
-    got: np.ndarray,
-    first: int,
-    end: int,
-    block_idx: int,
-    half_error: np.ndarray,
-    lo: np.ndarray,
-    hi: np.ndarray,
-    mean: np.ndarray,
-) -> None:
-    """Fast branch-free pass assuming all samples are finite; poisons ``half_error``
-    with NaN if not.
-    """
-    error, low, high, total, poison = 0.0, np.inf, -np.inf, 0.0, 0.0
-    for sample_idx in range(first, end):
-        x, y = given[sample_idx], got[sample_idx]
-        error = max(error, abs(0.5 * y - 0.5 * x))
-        low = min(low, x)
-        high = max(high, x)
-        total += x
-        poison += (x - x) + (y - y)
-    half_error[block_idx] = error + poison
-    lo[block_idx], hi[block_idx] = low, high
-    mean[block_idx] = total / (end - first)
-
-
-@njit(nogil=True, cache=True)
-def _careful(
-    given: np.ndarray,
-    got: np.ndarray,
-    first: int,
-    end: int,
-    block_idx: int,
-    half_error: np.ndarray,
-    lo: np.ndarray,
-    hi: np.ndarray,
-    count: np.ndarray,
-    mean: np.ndarray,
-    bad: np.ndarray,
-    first_bad: np.ndarray,
-) -> None:
-    """Fallback statistics pass for non-finite samples and overflowing finite sums."""
-    half_error[block_idx], lo[block_idx], hi[block_idx], count[block_idx] = (
-        0.0,
-        np.inf,
-        -np.inf,
-        0,
-    )
-    total = 0.0
-    for sample_idx in range(first, end):
-        x, y = given[sample_idx], got[sample_idx]
-        if np.isfinite(x):
-            if np.isfinite(y):
-                half_error[block_idx] = max(
-                    half_error[block_idx], abs(0.5 * y - 0.5 * x)
-                )
-            else:
-                bad[block_idx] += 1
-                if first_bad[block_idx] < 0:
-                    first_bad[block_idx] = sample_idx
-            lo[block_idx] = min(lo[block_idx], x)
-            hi[block_idx] = max(hi[block_idx], x)
-            count[block_idx] += 1
-            total += x
-        elif not (x == y or (np.isnan(x) and np.isnan(y))):
-            bad[block_idx] += 1
-            if first_bad[block_idx] < 0:
-                first_bad[block_idx] = sample_idx
-    mean[block_idx] = total / max(count[block_idx], 1)
-    if not np.isfinite(mean[block_idx]):
-        # Avoid overflow by dividing each finite sample before summing.
-        mean[block_idx] = 0.0
-        for sample_idx in range(first, end):
-            if np.isfinite(given[sample_idx]):
-                mean[block_idx] += given[sample_idx] / count[block_idx]
 
 
 def _check_stats(

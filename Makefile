@@ -1,4 +1,4 @@
-.PHONY: help init datasets public-bench public-report test test-public check check-rust
+.PHONY: help init datasets public-bench public-report test test-public check check-rust fuzz-smoke
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-15s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -33,6 +33,9 @@ check: ## Run CI-equivalent checks (ruff, experimental smoke, mypy, ty, offline 
 	uv run ty check
 	uv run pytest
 
-check-rust: ## Run Rust formatting, clippy, and SIMD bit-plane tests
-	cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings
-	rustc --edition 2021 --test -O rust/src/planes.rs -o /tmp/fluxcode_planes_test && /tmp/fluxcode_planes_test && rm -f /tmp/fluxcode_planes_test
+check-rust: ## Run Rust formatting, clippy, and pure-Rust core tests
+	cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test -p fluxcode_core
+
+fuzz-smoke: ## Run time-boxed Rust core and Python differential fuzzing smoke pass
+	cd rust && FLUXCODE_FUZZ_ITERS=1000 cargo test --release -p fluxcode_core --test roundtrip_and_fuzz
+	FLUXCODE_FUZZ_ITERS=400 uv run pytest tests/test_fuzz_diff.py -q

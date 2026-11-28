@@ -5,13 +5,11 @@ step (or lattice) for which at least 95% of them move by at most time_error time
 and none more than time_error mean intervals; in order, onto the clock's own grid, within each time
 block's range; and whole blocks re-encoded by replace_time_blocks."""
 
-from itertools import pairwise
-
 import numpy as np
 import pytest
 
 import fluxcode
-from fluxcode import Params, _time, _time_rounding, verify
+from fluxcode import Params, verify
 from fluxcode._format import BLOCK_FLAG_IRREGULAR_TIME
 from tests._series import group_rows
 
@@ -56,9 +54,11 @@ def assert_keeps_to_the_time_error(given, decoded, block_sizes, time_error):
             continue
         moves = np.abs(got - raw)
         mean = (raw[-1] - raw[0]) / (raw.size - 1)
-        assert (
-            moves.max() <= time_error * _time_rounding.TIME_ERROR_SLACK * mean + 1e-6
-        ), (first, moves.max(), mean)
+        assert moves.max() <= time_error * verify.TIME_SLACK * mean + 1e-6, (
+            first,
+            moves.max(),
+            mean,
+        )
         gaps = np.diff(raw).astype(np.float64)
         own = np.minimum(np.append(np.inf, gaps), np.append(gaps, np.inf))
         assert np.count_nonzero(moves > time_error * own) <= raw.size // 20, first
@@ -70,26 +70,6 @@ def assert_keeps_to_the_time_error(given, decoded, block_sizes, time_error):
 def test_invalid_time_error_is_rejected(time_error):
     with pytest.raises(ValueError, match="time_error"):
         Params(time_error=time_error)
-
-
-@pytest.mark.parametrize(
-    "interval,time_error,quantum",
-    [
-        (MS, 0.05, 100_000),
-        (MS, 0.1, 200_000),
-        (
-            999_990,
-            0.1,
-            200_000,
-        ),  # the slack: a slightly fast clock keeps the round step
-        (16_666_667, 0.02, 500_000),
-        (MS, 0.5, MS),
-        (10, 0.01, 1),
-        (1e18, 0.5, 1_000_000_000_000_000_000),
-    ],
-)
-def test_time_quantum(interval, time_error, quantum):
-    assert _time_rounding.choose_125_step(float(interval), time_error) == quantum
 
 
 @pytest.mark.parametrize("jitter", [0.005, 0.02, 0.1])
@@ -388,31 +368,6 @@ def test_a_non_decimal_clock_goes_onto_its_own_lattice(hz, jitter, time_error):
     if jitter:
         exact, _ = encoded_ticks(np.zeros(ticks.size), ticks, 0)
         assert len(group) < len(exact) / 10
-
-
-def test_fit_lattice_puts_a_clock_on_its_own_period():
-    ticks = non_decimal_clock(1000, 1024, 0)
-    max_move = 0.05 * 1e9 / 1024
-    out = np.empty_like(ticks)
-    origin, period = _time_rounding.fit_clock_lattice(
-        ticks, 1e9 / 1024, np.int64(50_000), max_move
-    )
-    assert _time_rounding.snap_to_lattice_exact(
-        ticks, origin, period, np.int64(_time.INT64_MIN), out
-    )
-    assert (
-        np.diff(out) == np.diff(out)[0]
-    ).all() and _time_rounding.check_within_time_error(ticks, out, 0.05, max_move) >= 0
-    # A tick further than the largest move fails the check
-    late = ticks.copy()
-    late[500] += int(2 * max_move)
-    origin, period = _time_rounding.fit_clock_lattice(
-        late, 1e9 / 1024, np.int64(50_000), max_move
-    )
-    assert _time_rounding.snap_to_lattice_exact(
-        late, origin, period, np.int64(_time.INT64_MIN), out
-    )
-    assert _time_rounding.check_within_time_error(late, out, 0.05, max_move) == -1
 
 
 def test_a_regular_block_keeps_its_times():
@@ -791,191 +746,6 @@ def test_a_slow_block_after_a_fast_regular_one_still_rounds():
         decoded[20:], fluxcode.decode_group(alone).times.view(np.int64)
     )
     assert not np.array_equal(decoded[20:], slow)
-
-
-def test_clamp_boundaries_never_moves_a_tick_further():
-    rng = np.random.default_rng(3)
-    for _ in range(200):
-        sizes = rng.integers(1, 6, 8)
-        offsets = np.concatenate([[0], np.cumsum(sizes)]).astype(np.int64)
-        ticks = np.sort(rng.integers(0, 100, offsets[-1])).astype(np.int64)
-        rounded = ticks + rng.integers(-20, 21, ticks.size)
-        for first, end in pairwise(offsets):
-            rounded[first:end] = np.sort(rounded[first:end])
-        moves = np.array(
-            [np.abs(rounded[f:e] - ticks[f:e]).max() for f, e in pairwise(offsets)]
-        )
-        before = np.abs(rounded - ticks)
-        out = rounded.copy()
-        _time_rounding.clamp_block_boundaries(ticks, offsets, moves, out)
-        assert (np.diff(out) >= 0).all() and (np.abs(out - ticks) <= before).all()
-
-
-def test_grid_fails_only_on_grids_no_phase_keeps_to_the_error():
-    rng = np.random.default_rng(11)
-    ruled_out = 0
-    for _ in range(300):
-        block_len = int(rng.integers(3, 300))
-        d = int(rng.choice([7, 100, 1000, 16667, MS]))
-        kind = rng.choice(["poisson", "jitter", "deadband", "repeats"])
-        if kind == "poisson":
-            gaps = np.round(rng.exponential(d, block_len))
-        elif kind == "jitter":
-            gaps = np.maximum(0, np.round(rng.normal(d, 0.05 * d, block_len)))
-        elif kind == "deadband":
-            gaps = d * np.where(
-                rng.random(block_len) < 0.05,
-                rng.integers(1, 1000, block_len),
-                rng.integers(1, 20, block_len),
-            )
-        else:
-            gaps = d * rng.integers(0, 3, block_len)
-        ticks = (START + np.cumsum(gaps)).astype(np.int64)
-        if ticks[-1] == ticks[0]:
-            continue
-        time_error = float(rng.choice([0.01, 0.05, 0.2, 0.45]))
-        mean = (ticks[-1] - ticks[0]) / (block_len - 1)
-        max_move = time_error * _time_rounding.TIME_ERROR_SLACK * mean
-        quantum = np.int64(_time_rounding.choose_125_step(mean, time_error))
-        out = np.empty_like(ticks)
-        while quantum > 1:
-            if _time_rounding.grid_cannot_meet_error(
-                ticks, block_len, quantum, time_error
-            ):
-                ruled_out += 1
-                step = max(quantum // _time_rounding.PHASE_STEPS, 1)
-                for phase in range(0, quantum, step):
-                    _time_rounding.snap_to_grid_exact(
-                        ticks, quantum, np.int64(phase), out
-                    )
-                    assert (
-                        _time_rounding.check_within_time_error(
-                            ticks, out, time_error, max_move
-                        )
-                        == -1
-                    )
-            quantum = _time_rounding._finer_step(quantum)
-    assert ruled_out > 100
-
-
-def test_clamp_raises_and_lowers_only_the_ends():
-    rng = np.random.default_rng(5)
-    for _ in range(200):
-        ticks = np.sort(rng.integers(0, 100, int(rng.integers(1, 20)))).astype(np.int64)
-        low, high = np.int64(rng.integers(0, 50)), np.int64(rng.integers(50, 100))
-        out = ticks.copy()
-        _time_rounding._clamp(out, low, high)
-        np.testing.assert_array_equal(out, np.clip(ticks, low, high))
-
-
-def test_lattice_error_matches_rounding_then_checking():
-    """snap_and_check_lattice rounds and checks in one pass, chunk by chunk, in float64: the same move and
-    ticks as rounding in integers (snap_to_grid_exact for a grid, snap_to_lattice_exact), _clamp and
-    check_within_time_error, across bounds, ties, a smallest multiple, failing chunks and ticks near the int64 limits."""
-    rng = np.random.default_rng(6)
-    big = np.iinfo(np.int64).max
-    checked = 0
-    for _ in range(600):
-        block_len = int(rng.integers(3, 300))
-        start = int(rng.choice([START, 0, -big + 10**9, big - 10**9]))
-        step = np.int64(
-            rng.choice([2, 5, 100, 2000, 10**4, 5 * 10**4, 976_563, 16_666_667])
-        )
-        # Half steps make ties
-        unit = int(step // 2) if rng.random() < 0.3 and step % 2 == 0 else 1
-        ticks = start + unit * np.sort(
-            rng.integers(0, 2 * block_len * max(10**4 // unit, 4), block_len)
-        ).astype(np.int64)
-        time_error = float(rng.choice([0.01, 0.05, 0.2, 0.5]))
-        low = (
-            ticks[0] - np.int64(rng.integers(0, 2 * step))
-            if rng.random() < 0.5
-            else np.int64(_time.INT64_MIN)
-        )
-        high = (
-            ticks[-1] + np.int64(rng.integers(0, 2 * step))
-            if rng.random() < 0.5
-            else np.int64(big)
-        )
-        max_move = time_error * float(ticks[-1] - ticks[0]) / (block_len - 1)
-        expected = np.empty_like(ticks)
-        if rng.random() < 0.5:  # a grid: the lattice through the rounded first tick
-            phase = np.int64(rng.integers(0, step))
-            origin, min_multiple = (
-                _time_rounding._round_tick(ticks[0], step, phase),
-                np.int64(_time.INT64_MIN),
-            )
-            _time_rounding.snap_to_grid_exact(ticks, step, phase, expected)
-        else:  # a lattice continuing a block that ended before these ticks
-            origin, min_multiple = (
-                ticks[0] - np.int64(rng.integers(0, 3 * step)),
-                np.int64(1),
-            )
-            assert _time_rounding.snap_to_lattice_exact(
-                ticks, origin, step, min_multiple, expected
-            )
-        _time_rounding._clamp(expected, low, high)
-        expected_move = _time_rounding.check_within_time_error(
-            ticks, expected, time_error, max_move
-        )
-        allowed = np.empty(block_len)
-        _time_rounding.compute_tick_allowances(ticks, time_error, allowed)
-        out = np.empty_like(ticks)
-        move = _time_rounding.snap_and_check_lattice(
-            ticks, origin, step, min_multiple, low, high, allowed, max_move, out
-        )
-        if (
-            move == -2
-        ):  # outside the float64 range: the caller rounds in integers and checks
-            continue
-        checked += 1
-        assert move == expected_move
-        if move >= 0:
-            np.testing.assert_array_equal(out, expected)
-    assert checked > 400
-
-
-def test_block_phase_scores_residues_exactly():
-    """choose_grid_phase takes the sampled ticks' residues in float64 from the first one's: the same
-    phase as scoring every candidate on integer residues, ticks near the int64 limits included."""
-    rng = np.random.default_rng(7)
-    big = np.iinfo(np.int64).max
-    scratch, sampled = (
-        np.empty(_time_rounding.PHASE_SAMPLES, np.int64),
-        np.empty(_time_rounding.PHASE_SAMPLES, np.int64),
-    )
-    for _ in range(500):
-        block_len = int(rng.integers(1, 2000))
-        start = int(rng.choice([START, 0, -big + 10**16, big - 10**16]))
-        ticks = start + np.sort(
-            rng.integers(0, int(rng.choice([10, 10**6, 10**12])) * block_len, block_len)
-        ).astype(np.int64)
-        quantum = np.int64(
-            rng.choice([2, 5, 10, 20, 100, 5000, 10**5, 2 * 10**6, 10**9])
-        )
-        previous = (
-            np.int64(_time.INT64_MIN)
-            if rng.random() < 0.3
-            else np.int64(ticks[0] - rng.integers(0, 10 * quantum))
-        )
-        samples = _time_rounding.sample_phase_ticks(ticks, sampled)
-        # The oracle: integer residues, every candidate scored, ties to the first
-        residues = [int(t) % int(quantum) for t in samples]
-        step = max(int(quantum) // _time_rounding.PHASE_STEPS, 1)
-        costs = {
-            phase: sum(
-                min(abs(r - phase), int(quantum) - abs(r - phase)) for r in residues
-            )
-            for phase in range(0, int(quantum) // step * step, step)
-        }
-        best = min(costs, key=lambda phase: (costs[phase], phase))
-        kept = 0 if previous == _time.INT64_MIN else int(previous) % int(quantum)
-        if kept in costs and costs[kept] <= costs[best] + len(residues) * step // 2:
-            best = kept
-        assert (
-            _time_rounding.choose_grid_phase(samples, quantum, previous, scratch)
-            == best
-        )
 
 
 def multi_rate_blocks(rng, block_len):

@@ -3,9 +3,8 @@
 """Time-axis and time-block verification checks for ``fluxcode.verify``."""
 
 import numpy as np
-from numba import njit
 
-from . import _group, _time
+from . import _format
 from ._verify_common import (
     MAX_REPORTED,
     TIME_SLACK,
@@ -171,7 +170,9 @@ def check_block_start_times(
         )
         return
     blocks = np.flatnonzero(encoded)
-    want_dtype = _group.time_dtype(unit)
+    want_dtype: np.dtype[np.datetime64] = np.dtype(
+        f"datetime64[{_format.TIME_UNIT_NAMES[unit]}]"
+    )
     if start_times.dtype != want_dtype or start_times.shape != blocks.shape:
         found.append(
             Violation(
@@ -184,23 +185,25 @@ def check_block_start_times(
         return
     assert decoded_ticks is not None
     got_ticks = start_times.view(np.int64)
-    for pos, block_idx in enumerate(blocks.tolist()):
-        want = (
-            int(decoded_ticks[offsets[block_idx]])
-            if sizes[block_idx] > 0
-            else _time.INT64_MIN
+    block_sizes = sizes[blocks]
+    if decoded_ticks.shape[0]:
+        safe_off = np.minimum(offsets[blocks], decoded_ticks.shape[0] - 1)
+        want_ticks = np.where(
+            block_sizes > 0, decoded_ticks[safe_off], _format.INT64_MIN
         )
-        if int(got_ticks[pos]) != want:
-            found.append(
-                Violation(
-                    "stats",
-                    block_idx,
-                    f"block_start_times {int(got_ticks[pos])}, not {want}",
-                )
+    else:
+        want_ticks = np.full(blocks.shape[0], _format.INT64_MIN, dtype=np.int64)
+    for pos in np.flatnonzero(got_ticks != want_ticks).tolist():
+        block_idx = int(blocks[pos])
+        found.append(
+            Violation(
+                "stats",
+                block_idx,
+                f"block_start_times {int(got_ticks[pos])}, not {int(want_ticks[pos])}",
             )
+        )
 
 
-@njit(nogil=True, cache=True)
 def _time_stats(
     given: np.ndarray,
     got: np.ndarray,
@@ -221,34 +224,48 @@ def _time_stats(
     largest = np.zeros(num_blocks)
     far = np.zeros(num_blocks, np.int64)
     mean_interval = np.zeros(num_blocks)
+    if num_blocks == 0:
+        return rounded, wrong, first_wrong, largest, far, mean_interval
+
+    # Fast vectorized path when timestamps must decode bit-for-bit identically.
+    if time_error <= 0:
+        mismatch = got != given
+        if bool(mismatch.any()):
+            bad_pos = np.flatnonzero(mismatch)
+            bad_blocks = np.searchsorted(offsets[1:], bad_pos, side="right")
+            counts = np.bincount(bad_blocks, minlength=num_blocks)
+            wrong[:] = counts
+            first_seen = np.r_[True, bad_blocks[1:] != bad_blocks[:-1]]
+            first_wrong[bad_blocks[first_seen]] = bad_pos[first_seen]
+        return rounded, wrong, first_wrong, largest, far, mean_interval
+
+    u_given = given.view(np.uint64)
     for block_idx in range(num_blocks):
-        first, end = offsets[block_idx], offsets[block_idx + 1]
-        if encoded[block_idx] and time_error > 0 and end - first >= 3:
-            gap = np.uint64(given[first + 1] - given[first])
-            for sample_idx in range(first + 2, end):
-                if np.uint64(given[sample_idx] - given[sample_idx - 1]) != gap:
-                    rounded[block_idx] = True
-                    break
-        if not rounded[block_idx]:
-            for sample_idx in range(first, end):
-                if got[sample_idx] != given[sample_idx]:
-                    wrong[block_idx] += 1
-                    if first_wrong[block_idx] < 0:
-                        first_wrong[block_idx] = sample_idx
+        first, end = int(offsets[block_idx]), int(offsets[block_idx + 1])
+        if first == end:
             continue
-        mean_interval[block_idx] = float(np.uint64(given[end - 1] - given[first])) / (
-            end - first - 1
-        )
-        for sample_idx in range(first, end):
-            move = abs(float(got[sample_idx] - given[sample_idx]))
-            largest[block_idx] = max(largest[block_idx], move)
-            own = np.inf
-            if sample_idx > first:
-                own = float(np.uint64(given[sample_idx] - given[sample_idx - 1]))
-            if sample_idx + 1 < end:
-                own = min(
-                    own, float(np.uint64(given[sample_idx + 1] - given[sample_idx]))
-                )
-            if move > time_error * own:
-                far[block_idx] += 1
+        g = given[first:end]
+        d = got[first:end]
+        ug = u_given[first:end]
+        if encoded[block_idx] and time_error > 0 and end - first >= 3:
+            gaps = ug[1:] - ug[:-1]
+            if bool(np.any(gaps != gaps[0])):
+                rounded[block_idx] = True
+        if not rounded[block_idx]:
+            mismatch = d != g
+            cnt = int(np.count_nonzero(mismatch))
+            if cnt:
+                wrong[block_idx] = cnt
+                first_wrong[block_idx] = first + int(np.flatnonzero(mismatch)[0])
+            continue
+        mean_interval[block_idx] = float(ug[-1] - ug[0]) / (end - first - 1)
+        hi = np.maximum(d, g).view(np.uint64)
+        lo = np.minimum(d, g).view(np.uint64)
+        moves = (hi - lo).astype(np.float64)
+        largest[block_idx] = float(moves.max())
+        gaps_f = (ug[1:] - ug[:-1]).astype(np.float64)
+        own = np.full(end - first, np.inf)
+        own[1:] = gaps_f
+        own[:-1] = np.minimum(own[:-1], gaps_f)
+        far[block_idx] = int(np.count_nonzero(moves > time_error * own))
     return rounded, wrong, first_wrong, largest, far, mean_interval

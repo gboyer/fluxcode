@@ -7,9 +7,8 @@ import pytest
 import zstandard
 
 import fluxcode
-from fluxcode import Params, _bitpacking, _format
-from tests import _oracle
-from tests._series import encode_series, group_rows
+from fluxcode import Params, _format
+from tests._series import encode_series, group_rows, write_body
 from tests._signals import minute
 
 L = 1000
@@ -23,10 +22,11 @@ def encoded(kind="random-walk", seed=41, n=60_000, params=Params()):
 
 def rebuilt(group, edit):
     """block group with its body rows changed by edit(flags, sizes, param, scale, anchor, resid, codes, time_rows), same
-    header."""
+    header.
+    """
     rows = group_rows(group)
     edit(*rows)
-    body = _oracle.write_group(*rows[:7], time_columns=rows.time_columns)
+    body = write_body(*rows[:7], time_columns=rows.time_columns)
     return group[: _format.HEADER_BYTES] + zstandard.ZstdCompressor(level=3).compress(
         body.tobytes()
     )
@@ -67,29 +67,6 @@ def test_untouched_blocks_identical():
     keep = np.setdiff1d(np.arange(60), idx)
     np.testing.assert_array_equal(after[keep], before[keep])
     np.testing.assert_array_equal(after[idx], [np.full(L, 1.5), np.full(L, -2.0)])
-
-
-def test_update_copies_carried_blocks_without_unpacking(monkeypatch):
-    """Carried blocks' bytes are copied: update never unpacks every block's residuals, codes or
-    time residuals."""
-    t = np.datetime64("2026-01-01", "ms") + np.arange(60 * L) * np.timedelta64(
-        100, "ms"
-    )
-    t[5] += np.timedelta64(1, "ms")  # block 0 irregular: it has time residual planes
-    x, _, _, _, _ = encoded()
-    group = fluxcode.encode_group(x, times=t, block_len=1000).payload
-    expected = fluxcode.update(
-        group, {1: x[L : 2 * L] + 1}, times={1: t[L : 2 * L]}
-    ).payload
-
-    def unpack_everything(*args, **kwargs):
-        raise AssertionError("unpacked every block")
-
-    monkeypatch.setattr(_bitpacking, "unshuffle_residual_block", unpack_everything)
-    assert (
-        fluxcode.update(group, {1: x[L : 2 * L] + 1}, times={1: t[L : 2 * L]}).payload
-        == expected
-    )
 
 
 def test_untouched_blocks_identical_with_target():
@@ -218,7 +195,7 @@ def test_update_refuses_groups_it_cannot_read(head_bits):
     """A block group with reserved flags bits (a future feature), or the irregular time bit (0x10) without a
     time axis, isn't rewritten: that could drop what they mean."""
     _, group, _, _, _ = encoded()
-    raw_body = _oracle.write_group(*group_rows(group)[:7])
+    raw_body = write_body(*group_rows(group)[:7])
     raw_body[5] |= head_bits  # block_flags are the body's first bytes
     bad = group[: _format.HEADER_BYTES] + zstandard.ZstdCompressor(level=3).compress(
         raw_body.tobytes()

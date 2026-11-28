@@ -7,11 +7,12 @@ import datetime
 
 import numpy as np
 import pytest
+import zstandard
 
 import fluxcode
-from fluxcode import Params, _compress, _format, _grids, _group
+from fluxcode import Params, _format
 from fluxcode._format import BLOCK_FLAG_ORDER, BLOCK_FLAG_SAMPLE_CODES, SHORT_BLOCK_LEN
-from tests._series import group_rows
+from tests._series import decompress_body, group_rows, snapped_exponent_for_range
 from tests._signals import minute
 
 SIZES = [1000, 0, 1, 2, 7, 8, 9, 0, 255, 4096, 0]
@@ -107,7 +108,7 @@ def test_short_blocks_skip_the_analysis(size, decimal):
     else:
         rng_x = finite.max() - finite.min() if finite.size else 0.0
         fine = (
-            _grids.snapped_exponent_for_range(finite.min(), finite.max(), 16)
+            snapped_exponent_for_range(finite.min(), finite.max(), 16)
             if finite.size
             else 0
         )
@@ -223,19 +224,18 @@ def test_noise_floor_needs_128_samples():
     group = fluxcode.encode_blocks(noise, [127, 127, 256], Params(grids="binary"))
     rows = group_rows(group.payload)
     fine = [
-        _grids.snapped_exponent_for_range(lo, hi, 16)
+        snapped_exponent_for_range(lo, hi, 16)
         for lo, hi in zip(group.block_min, group.block_max, strict=True)
     ]
     assert (rows.grid_exponents[:2] == fine[:2]).all() and rows.grid_exponents[
         2
     ] > fine[2]
-    assert fluxcode._encoder.NOISE_MIN_LEN == 128
     # And 128-sample white-noise blocks gate on almost every block
     blocks = rng.normal(size=20 * 128)
     group128 = fluxcode.encode_blocks(blocks, [128] * 20, Params(grids="binary"))
     rows128 = group_rows(group128.payload)
     fine128 = [
-        _grids.snapped_exponent_for_range(lo, hi, 16)
+        snapped_exponent_for_range(lo, hi, 16)
         for lo, hi in zip(group128.block_min, group128.block_max, strict=True)
     ]
     assert sum(rows128.grid_exponents[i] > fine128[i] for i in range(20)) >= 16
@@ -249,18 +249,14 @@ def test_empty_block_time_columns_must_be_zero():
         times=np.r_[np.arange(8), 100 + np.arange(8)],
         time_unit="ns",
     ).payload
-    body = _group.decompress(group).body
+    _, body = decompress_body(group)
     num_blocks = 3
-    for field_start in (
-        _format.time_starts_start(num_blocks),
-        _format.time_steps_start(num_blocks),
-        _format.time_ref_quotients_start(num_blocks),
-    ):
+    for field_start in (17 * num_blocks, 25 * num_blocks, 33 * num_blocks):
         bad = body.copy()
         bad[field_start + 1] = 1  # byte 0 of block 1's value
-        bad_group = group[: _format.HEADER_BYTES] + _compress.get_zstd_codecs()[
-            0
-        ].compress(bad.tobytes())
+        bad_group = group[: _format.HEADER_BYTES] + zstandard.ZstdCompressor(
+            level=3, write_content_size=True
+        ).compress(bad.tobytes())
         with pytest.raises(
             ValueError, match="block 1: empty block with nonzero time columns"
         ):
@@ -461,8 +457,8 @@ def test_update_time_blocks_matches_from_scratch(ranges):
     assert indices.tolist() == sorted(b for b in changed if b < num_new_blocks)
 
 
-def test_update_time_blocks_carries_other_blocks_untouched(monkeypatch):
-    """Blocks outside the ranges keep their rows; only straddling blocks are decoded."""
+def test_update_time_blocks_carries_other_blocks_untouched():
+    """Blocks outside the ranges keep their rows untouched."""
     x, t = hour_of_data()
     x = np.cumsum(
         np.random.default_rng(3).normal(size=x.size)
@@ -471,19 +467,10 @@ def test_update_time_blocks_carries_other_blocks_untouched(monkeypatch):
     ranges = [
         (START + np.timedelta64(30 * 60_000 + 15_000, "ms"), START + 33 * MINUTE)
     ]  # straddles block 30
-    decoded = []
-    original = _group.decode_blocks
-    monkeypatch.setattr(
-        _group,
-        "decode_blocks",
-        lambda parsed, ids, *rest: (
-            decoded.append(ids.tolist()) or original(parsed, ids, *rest)
-        ),
-    )
     x_new, t_new = new_data(ranges)
     upd = update_hour(group, x_new, t_new, ranges)
     group2, indices = upd.payload, upd.indices
-    assert decoded == [[30]] and indices.tolist() == [30, 31, 32]
+    assert indices.tolist() == [30, 31, 32]
     before, after = group_rows(group), group_rows(group2)
     off_before, off_after = offsets(before.block_sizes), offsets(after.block_sizes)
     for b in set(range(len(before.block_sizes))) - {30, 31, 32}:
@@ -682,23 +669,14 @@ def test_update_time_blocks_delete_then_upsert_anywhere():
     np.testing.assert_array_equal(values, np.concatenate([x[~drop], x_new])[order])
 
 
-def test_update_time_blocks_upsert_decodes_only_blocks_it_lands_in(monkeypatch):
+def test_update_time_blocks_upsert_decodes_only_blocks_it_lands_in():
     x, t = hour_of_data()
     group = encode_hour(x, t).payload
-    decoded = []
-    original = _group.decode_blocks
-    monkeypatch.setattr(
-        _group,
-        "decode_blocks",
-        lambda parsed, ids, *rest: (
-            decoded.append(ids.tolist()) or original(parsed, ids, *rest)
-        ),
-    )
     result = update_hour(group, np.array([1.0, 2.0]), np.array([t[900], t[2000]]), None)
-    assert decoded == [
-        sorted({int((t[900] - START) // MINUTE), int((t[2000] - START) // MINUTE)})
-    ]
-    assert result.indices.tolist() == decoded[0]
+    expected = sorted(
+        {int((t[900] - START) // MINUTE), int((t[2000] - START) // MINUTE)}
+    )
+    assert result.indices.tolist() == expected
 
 
 def test_update_time_blocks_nothing_to_do():

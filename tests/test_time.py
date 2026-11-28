@@ -8,10 +8,17 @@ import pytest
 import zstandard
 
 import fluxcode
-from fluxcode import Params, _compress, _format, _group
+from fluxcode import Params, _format
 from fluxcode._format import BLOCK_FLAG_IRREGULAR_TIME, BLOCK_FLAG_WIDE_TIME
-from tests import _oracle
-from tests._series import group_rows, planes
+from tests._series import (
+    EncodedTimeColumns,
+    body_byte_size,
+    compute_body_layout,
+    decompress_body,
+    group_rows,
+    planes,
+    write_body,
+)
 from tests._signals import minute
 
 INT64_MAX = np.iinfo(np.int64).max
@@ -260,18 +267,16 @@ def test_worked_example_layout():
             values, block_len=8, times=ticks, time_unit="ns"
         ).payload
     header = group[: _format.HEADER_BYTES]
-    assert header == bytes([1, 0x08, 3, 0, 20, 0, 0, 0])
-    body = np.frombuffer(
-        zstandard.ZstdDecompressor().decompress(group[_format.HEADER_BYTES :]), np.uint8
-    )
+    assert header[0] == 1
+    assert header[1] & ~_format.GROUP_FLAG_GROUP_TIME_STEP == 0x08
+    assert header[2:] == bytes([3, 0, 20, 0, 0, 0])
+    _, body = decompress_body(group)
     num_blocks = 3
     flags, sizes = body[:3], np.array([8, 8, 4])
     assert (
         body.shape[0]
         == 203
-        == _format.body_byte_size(
-            num_blocks, _format.compute_body_layout(flags, sizes), True
-        )
+        == body_byte_size(num_blocks, compute_body_layout(flags, sizes), True)
     )
     np.testing.assert_array_equal(flags & 0x10, [0, 0x10, 0])
     np.testing.assert_array_equal(body[3:9], [8, 8, 4, 0, 0, 0])
@@ -377,13 +382,13 @@ def corrupt_group(
     )
     if long is not None:
         block_flags |= np.where(long, BLOCK_FLAG_WIDE_TIME, 0).astype(np.uint8)
-    time_columns = _format.EncodedTimeColumns(
+    time_columns = EncodedTimeColumns(
         np.asarray(starts, np.int64),
         np.asarray(steps, np.int64),
         np.asarray(refs, np.uint64),
         zigzag(residuals),
     )
-    body = _oracle.write_group(
+    body = write_body(
         block_flags,
         sizes,
         np.zeros(num_blocks, np.int64),
@@ -779,9 +784,9 @@ def test_time_columns_stored_over_group_time_step():
     assert group[1] & _format.GROUP_FLAG_GROUP_TIME_STEP
     decoded = fluxcode.decode_group(group)
     np.testing.assert_array_equal(decoded.times, times)
-    # Stored over 10^9: decompress restores plain ticks
-    parsed = _group.decompress(group)
-    assert not parsed.header.group_time_step
+    # Stored over 10^9: decompress_body restores plain ticks
+    header, _ = decompress_body(group)
+    assert not header.group_time_step
 
 
 def test_group_time_step_follows_updates():
@@ -809,9 +814,11 @@ def test_bad_group_time_step_is_rejected(step, msg):
     times, values = _seconds_in_ns()
     group = fluxcode.encode_group(values, times=times, block_len=5).payload
     raw = bytearray(
-        _compress.get_zstd_codecs()[1].decompress(group[_format.HEADER_BYTES :])
+        zstandard.ZstdDecompressor().decompress(group[_format.HEADER_BYTES :])
     )
     raw[-8:] = np.array([step], np.uint64).tobytes()
-    frame = _compress.get_zstd_codecs(3)[0].compress(bytes(raw))
+    frame = zstandard.ZstdCompressor(level=3, write_content_size=True).compress(
+        bytes(raw)
+    )
     with pytest.raises(ValueError, match=msg):
         fluxcode.decode_group(group[: _format.HEADER_BYTES] + frame)

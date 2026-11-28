@@ -18,7 +18,7 @@ from fractions import Fraction
 import numpy as np
 import numpy.typing as npt
 
-from . import _format, _time
+from . import _format
 from ._types import is_int
 
 TimeLike = np.datetime64 | datetime.datetime | int
@@ -123,7 +123,7 @@ def as_ticks(
         if (
             times_array.dtype.kind == "u"
             and times_array.size
-            and int(times_array.max()) > _time.INT64_MAX
+            and int(times_array.max()) > _format.INT64_MAX
         ):
             raise ValueError("integer times must fit in int64")
         ticks = times_array.astype(np.int64, copy=False)
@@ -274,7 +274,7 @@ def decrease_error(ticks: np.ndarray, sample_idx: int) -> ValueError:
     Returns:
         ValueError with a descriptive explanation of the error.
     """
-    if (ticks == _time.INT64_MIN).any():
+    if (ticks == _format.INT64_MIN).any():
         return ValueError("times contain NaT")
     return ValueError(
         f"times must be non-decreasing: sample {sample_idx} is "
@@ -372,7 +372,7 @@ def to_ticks(value: object, time_unit: int, name: str, duration: bool = False) -
                 f"{_format.TIME_UNIT_NAMES[time_unit]}"
             )
         ticks = int(exact)
-    if not _time.INT64_MIN < ticks <= _time.INT64_MAX:
+    if not _format.INT64_MIN < ticks <= _format.INT64_MAX:
         raise ValueError(f"{name} doesn't fit int64 ticks")
     return ticks
 

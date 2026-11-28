@@ -152,6 +152,28 @@ fn pack_bit_planes_scalar(
     }
 }
 
+/// Runs the 3-stage 8×8 bit transpose independently on both 64-bit lanes of a NEON register.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+unsafe fn transpose_bits_neon(regs: uint8x16_t) -> uint8x16_t {
+    let words = vreinterpretq_u64_u8(regs);
+    let delta = vandq_u64(
+        veorq_u64(words, vshrq_n_u64::<7>(words)),
+        vdupq_n_u64(0x00AA00AA00AA00AA),
+    );
+    let words = veorq_u64(veorq_u64(words, delta), vshlq_n_u64::<7>(delta));
+    let delta = vandq_u64(
+        veorq_u64(words, vshrq_n_u64::<14>(words)),
+        vdupq_n_u64(0x0000CCCC0000CCCC),
+    );
+    let words = veorq_u64(veorq_u64(words, delta), vshlq_n_u64::<14>(delta));
+    let delta = vandq_u64(
+        veorq_u64(words, vshrq_n_u64::<28>(words)),
+        vdupq_n_u64(0x00000000F0F0F0F0),
+    );
+    vreinterpretq_u8_u64(veorq_u64(veorq_u64(words, delta), vshlq_n_u64::<28>(delta)))
+}
+
 /// Transposes 16 consecutive 8-sample groups (128 bytes of one byte plane) into 8 bit planes of
 /// 16 bytes each using AArch64 NEON intrinsics.
 #[cfg(target_arch = "aarch64")]
@@ -162,28 +184,6 @@ fn transpose_16_groups_simd(src: &[u8; 128]) -> [[u8; 16]; 8] {
     // (8-, 16-, and 32-bit) to transpose the 8×8 byte matrices of even and odd groups in parallel.
     // Finally, zip the low (even) and high (odd) 8-byte halves of each register into 16 contiguous
     // bytes per bit plane.
-
-    /// Runs the 3-stage 8×8 bit transpose independently on both 64-bit lanes of a NEON register.
-    #[inline(always)]
-    unsafe fn transpose_bits_neon(regs: uint8x16_t) -> uint8x16_t {
-        let words = vreinterpretq_u64_u8(regs);
-        let delta = vandq_u64(
-            veorq_u64(words, vshrq_n_u64::<7>(words)),
-            vdupq_n_u64(0x00AA00AA00AA00AA),
-        );
-        let words = veorq_u64(veorq_u64(words, delta), vshlq_n_u64::<7>(delta));
-        let delta = vandq_u64(
-            veorq_u64(words, vshrq_n_u64::<14>(words)),
-            vdupq_n_u64(0x0000CCCC0000CCCC),
-        );
-        let words = veorq_u64(veorq_u64(words, delta), vshlq_n_u64::<14>(delta));
-        let delta = vandq_u64(
-            veorq_u64(words, vshrq_n_u64::<28>(words)),
-            vdupq_n_u64(0x00000000F0F0F0F0),
-        );
-        vreinterpretq_u8_u64(veorq_u64(veorq_u64(words, delta), vshlq_n_u64::<28>(delta)))
-    }
-
     unsafe {
         // Load two 8-sample groups per register and bit-transpose each group in place.
         let mut regs: [uint8x16_t; 8] =
@@ -225,6 +225,65 @@ fn transpose_16_groups_simd(src: &[u8; 128]) -> [[u8; 16]; 8] {
     }
 }
 
+/// Inverse of `transpose_16_groups_simd` using AArch64 NEON intrinsics: unpacks 8 bit planes of
+/// 16 bytes each into 16 consecutive 8-sample groups (128 bytes of one byte plane).
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn untranspose_16_groups_simd(planes: &[[u8; 16]; 8], dst: &mut [u8; 128]) {
+    // Load each bit plane's 16 group bytes (`[g0..g7 | g8..g15]`). Three rounds of `vtrn`
+    // (8-, 16-, and 32-bit) transpose the two 8×8 byte matrices in parallel so `regs[j]` holds
+    // `[planes 0..7 of group j | planes 0..7 of group j+8]`. Bit-transposing both 64-bit lanes
+    // restores the 16 byte-plane groups.
+    unsafe {
+        let mut regs: [uint8x16_t; 8] = std::array::from_fn(|p| vld1q_u8(planes[p].as_ptr()));
+
+        for (i, j) in [(0, 1), (2, 3), (4, 5), (6, 7)] {
+            (regs[i], regs[j]) = (vtrn1q_u8(regs[i], regs[j]), vtrn2q_u8(regs[i], regs[j]));
+        }
+        for (i, j) in [(0, 2), (1, 3), (4, 6), (5, 7)] {
+            let (a, b) = (vreinterpretq_u16_u8(regs[i]), vreinterpretq_u16_u8(regs[j]));
+            (regs[i], regs[j]) = (
+                vreinterpretq_u8_u16(vtrn1q_u16(a, b)),
+                vreinterpretq_u8_u16(vtrn2q_u16(a, b)),
+            );
+        }
+        for (i, j) in [(0, 4), (1, 5), (2, 6), (3, 7)] {
+            let (a, b) = (vreinterpretq_u32_u8(regs[i]), vreinterpretq_u32_u8(regs[j]));
+            (regs[i], regs[j]) = (
+                vreinterpretq_u8_u32(vtrn1q_u32(a, b)),
+                vreinterpretq_u8_u32(vtrn2q_u32(a, b)),
+            );
+        }
+
+        for (j, &reg) in regs.iter().enumerate() {
+            let transposed = transpose_bits_neon(reg);
+            vst1_u8(dst.as_mut_ptr().add(8 * j), vget_low_u8(transposed));
+            vst1_u8(dst.as_mut_ptr().add(64 + 8 * j), vget_high_u8(transposed));
+        }
+    }
+}
+
+/// Runs the 3-stage 8×8 bit transpose independently on both 64-bit lanes of an SSE2 register.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn transpose_bits_sse2(regs: __m128i) -> __m128i {
+    let delta = _mm_and_si128(
+        _mm_xor_si128(regs, _mm_srli_epi64::<7>(regs)),
+        _mm_set1_epi64x(0x00AA00AA00AA00AA),
+    );
+    let regs = _mm_xor_si128(_mm_xor_si128(regs, delta), _mm_slli_epi64::<7>(delta));
+    let delta = _mm_and_si128(
+        _mm_xor_si128(regs, _mm_srli_epi64::<14>(regs)),
+        _mm_set1_epi64x(0x0000CCCC0000CCCC),
+    );
+    let regs = _mm_xor_si128(_mm_xor_si128(regs, delta), _mm_slli_epi64::<14>(delta));
+    let delta = _mm_and_si128(
+        _mm_xor_si128(regs, _mm_srli_epi64::<28>(regs)),
+        _mm_set1_epi64x(0x00000000F0F0F0F0),
+    );
+    _mm_xor_si128(_mm_xor_si128(regs, delta), _mm_slli_epi64::<28>(delta))
+}
+
 /// Transposes 16 consecutive 8-sample groups (128 bytes of one byte plane) into 8 bit planes of
 /// 16 bytes each using x86_64 SSE2 intrinsics.
 #[cfg(target_arch = "x86_64")]
@@ -235,27 +294,6 @@ fn transpose_16_groups_simd(src: &[u8; 128]) -> [[u8; 16]; 8] {
     // rounds of low/high unpacks (at 8, 16, and 32 bits) keeping even and odd groups in separate
     // register sets, then interleave even and odd groups in a final 8-bit unpack to emit 4 planes
     // per half.
-
-    /// Runs the 3-stage 8×8 bit transpose independently on both 64-bit lanes of an SSE2 register.
-    #[inline(always)]
-    unsafe fn transpose_bits_sse2(regs: __m128i) -> __m128i {
-        let delta = _mm_and_si128(
-            _mm_xor_si128(regs, _mm_srli_epi64::<7>(regs)),
-            _mm_set1_epi64x(0x00AA00AA00AA00AA),
-        );
-        let regs = _mm_xor_si128(_mm_xor_si128(regs, delta), _mm_slli_epi64::<7>(delta));
-        let delta = _mm_and_si128(
-            _mm_xor_si128(regs, _mm_srli_epi64::<14>(regs)),
-            _mm_set1_epi64x(0x0000CCCC0000CCCC),
-        );
-        let regs = _mm_xor_si128(_mm_xor_si128(regs, delta), _mm_slli_epi64::<14>(delta));
-        let delta = _mm_and_si128(
-            _mm_xor_si128(regs, _mm_srli_epi64::<28>(regs)),
-            _mm_set1_epi64x(0x00000000F0F0F0F0),
-        );
-        _mm_xor_si128(_mm_xor_si128(regs, delta), _mm_slli_epi64::<28>(delta))
-    }
-
     unsafe {
         // Register `j` holds groups `2j` (low 64 bits) and `2j + 1` (high 64 bits), bit-transposed.
         let regs: [__m128i; 8] = std::array::from_fn(|j| {
@@ -299,6 +337,45 @@ fn transpose_16_groups_simd(src: &[u8; 128]) -> [[u8; 16]; 8] {
             }
         }
         planes
+    }
+}
+
+/// Inverse of `transpose_16_groups_simd` using x86_64 SSE2 intrinsics: unpacks 8 bit planes of
+/// 16 bytes each into 16 consecutive 8-sample groups (128 bytes of one byte plane).
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn untranspose_16_groups_simd(planes: &[[u8; 16]; 8], dst: &mut [u8; 128]) {
+    unsafe {
+        let regs: [__m128i; 8] =
+            std::array::from_fn(|p| _mm_loadu_si128(planes[p].as_ptr() as *const __m128i));
+
+        // Round 1 (8-bit unpack): separate groups 0..7 (`unpacklo`) and groups 8..15 (`unpackhi`).
+        let lo_bytes: [__m128i; 4] =
+            std::array::from_fn(|j| _mm_unpacklo_epi8(regs[2 * j], regs[2 * j + 1]));
+        let hi_bytes: [__m128i; 4] =
+            std::array::from_fn(|j| _mm_unpackhi_epi8(regs[2 * j], regs[2 * j + 1]));
+
+        // Round 2 (16-bit unpack): combine planes 0..3 and planes 4..7 for each group half.
+        let lo_first = unpack_pair_16(lo_bytes[0], lo_bytes[1]);
+        let lo_second = unpack_pair_16(lo_bytes[2], lo_bytes[3]);
+        let hi_first = unpack_pair_16(hi_bytes[0], hi_bytes[1]);
+        let hi_second = unpack_pair_16(hi_bytes[2], hi_bytes[3]);
+
+        // Round 3 (32-bit unpack): assemble complete 8-byte groups in sequential pairs `[2k | 2k+1]`.
+        let (g01, g23) = unpack_pair_32(lo_first[0], lo_second[0]);
+        let (g45, g67) = unpack_pair_32(lo_first[1], lo_second[1]);
+        let (g89, g1011) = unpack_pair_32(hi_first[0], hi_second[0]);
+        let (g1213, g1415) = unpack_pair_32(hi_first[1], hi_second[1]);
+
+        for (pair_idx, pair) in [g01, g23, g45, g67, g89, g1011, g1213, g1415]
+            .into_iter()
+            .enumerate()
+        {
+            _mm_storeu_si128(
+                dst.as_mut_ptr().add(16 * pair_idx) as *mut __m128i,
+                transpose_bits_sse2(pair),
+            );
+        }
     }
 }
 
@@ -368,6 +445,137 @@ pub fn pack_bit_planes(
     );
 }
 
+/// Scalar fallback that unpacks `count - first_group` 8-sample groups from 16 bit planes
+/// (with row stride `stride` starting at column `offset`) into `low_plane` and `high_plane`.
+fn unpack_bit_planes_scalar(
+    bit_planes: &[u8],
+    stride: usize,
+    offset: usize,
+    count: usize,
+    low_plane: &mut [u8],
+    high_plane: &mut [u8],
+    first_group: usize,
+) {
+    // Process full batches of 8 groups by loading 8 contiguous bytes from each bit plane,
+    // byte-transposing the 8×8 byte matrix, and bit-transposing each resulting group word.
+    let mut group = first_group;
+    while group + 8 <= count {
+        let col = offset + group;
+        let mut low_words: [u64; 8] = std::array::from_fn(|plane| {
+            let start = plane * stride + col;
+            u64::from_le_bytes(bit_planes[start..start + 8].try_into().unwrap())
+        });
+        let mut high_words: [u64; 8] = std::array::from_fn(|plane| {
+            let start = (8 + plane) * stride + col;
+            u64::from_le_bytes(bit_planes[start..start + 8].try_into().unwrap())
+        });
+        transpose_8x8_bytes(&mut low_words);
+        transpose_8x8_bytes(&mut high_words);
+        for j in 0..8 {
+            let out = 8 * (group + j);
+            low_plane[out..out + 8]
+                .copy_from_slice(&transpose_8x8_bits(low_words[j]).to_le_bytes());
+            high_plane[out..out + 8]
+                .copy_from_slice(&transpose_8x8_bits(high_words[j]).to_le_bytes());
+        }
+        group += 8;
+    }
+
+    // Tail loop: gather the remaining 0..7 groups one byte per plane.
+    while group < count {
+        let col = offset + group;
+        let mut low_bytes = [0u8; 8];
+        let mut high_bytes = [0u8; 8];
+        for plane in 0..8 {
+            low_bytes[plane] = bit_planes[plane * stride + col];
+            high_bytes[plane] = bit_planes[(8 + plane) * stride + col];
+        }
+        let out = 8 * group;
+        low_plane[out..out + 8]
+            .copy_from_slice(&transpose_8x8_bits(u64::from_le_bytes(low_bytes)).to_le_bytes());
+        high_plane[out..out + 8]
+            .copy_from_slice(&transpose_8x8_bits(u64::from_le_bytes(high_bytes)).to_le_bytes());
+        group += 1;
+    }
+}
+
+/// Unpacks `count` consecutive 8-sample groups starting at column `offset` from 16 bit planes
+/// (stored with row stride `stride`) into `low_plane` and `high_plane`.
+///
+/// Preconditions:
+/// - `bit_planes.len() >= 16 * stride`
+/// - `offset + count <= stride`
+/// - `low_plane.len() >= 8 * count`
+/// - `high_plane.len() >= 8 * count`
+pub fn unpack_bit_planes_range(
+    bit_planes: &[u8],
+    stride: usize,
+    offset: usize,
+    count: usize,
+    low_plane: &mut [u8],
+    high_plane: &mut [u8],
+    use_vector: bool,
+) {
+    let mut vectorized_groups = 0;
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    if use_vector {
+        let (low_batches, _) = low_plane[..8 * count].as_chunks_mut::<128>();
+        let (high_batches, _) = high_plane[..8 * count].as_chunks_mut::<128>();
+        for (low_batch, high_batch) in low_batches.iter_mut().zip(high_batches) {
+            let col = offset + vectorized_groups;
+            let low_planes: [[u8; 16]; 8] = std::array::from_fn(|plane| {
+                let start = plane * stride + col;
+                bit_planes[start..start + 16].try_into().unwrap()
+            });
+            let high_planes: [[u8; 16]; 8] = std::array::from_fn(|plane| {
+                let start = (8 + plane) * stride + col;
+                bit_planes[start..start + 16].try_into().unwrap()
+            });
+            untranspose_16_groups_simd(&low_planes, low_batch);
+            untranspose_16_groups_simd(&high_planes, high_batch);
+            vectorized_groups += 16;
+        }
+    }
+
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    let _ = use_vector;
+
+    unpack_bit_planes_scalar(
+        bit_planes,
+        stride,
+        offset,
+        count,
+        low_plane,
+        high_plane,
+        vectorized_groups,
+    );
+}
+
+/// Inverse of `pack_bit_planes`: transposes 16 bit planes back into `low_plane` and `high_plane`.
+///
+/// Preconditions:
+/// - `bit_planes.len() == 16 * num_plane_bytes`
+/// - `low_plane.len() == 8 * num_plane_bytes`
+/// - `high_plane.len() == 8 * num_plane_bytes`
+pub fn unpack_bit_planes(
+    bit_planes: &[u8],
+    low_plane: &mut [u8],
+    high_plane: &mut [u8],
+    num_plane_bytes: usize,
+    use_vector: bool,
+) {
+    unpack_bit_planes_range(
+        bit_planes,
+        num_plane_bytes,
+        0,
+        num_plane_bytes,
+        low_plane,
+        high_plane,
+        use_vector,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,8 +622,51 @@ mod tests {
                 pack_bit_planes(low, high, &mut actual, num_groups, use_vector);
                 assert_eq!(
                     actual, expected,
-                    "num_groups {num_groups} use_vector {use_vector}"
+                    "pack num_groups {num_groups} use_vector {use_vector}"
                 );
+                let mut unpacked_low = vec![0u8; 8 * num_groups];
+                let mut unpacked_high = vec![0u8; 8 * num_groups];
+                unpack_bit_planes(
+                    &expected,
+                    &mut unpacked_low,
+                    &mut unpacked_high,
+                    num_groups,
+                    use_vector,
+                );
+                assert_eq!(
+                    unpacked_low, low,
+                    "unpack low num_groups {num_groups} use_vector {use_vector}"
+                );
+                assert_eq!(
+                    unpacked_high, high,
+                    "unpack high num_groups {num_groups} use_vector {use_vector}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unpack_range_matches_sliced_groups() {
+        let num_groups = 97;
+        let data = generate_test_data(num_groups, 42);
+        let (low, high) = data.split_at(8 * num_groups);
+        let mut planes = vec![0u8; 16 * num_groups];
+        pack_bit_planes(low, high, &mut planes, num_groups, true);
+        for (offset, count) in [(0, 1), (3, 17), (16, 32), (19, 35), (80, 17), (97, 0)] {
+            for use_vector in [false, true] {
+                let mut out_low = vec![0u8; 8 * count];
+                let mut out_high = vec![0u8; 8 * count];
+                unpack_bit_planes_range(
+                    &planes,
+                    num_groups,
+                    offset,
+                    count,
+                    &mut out_low,
+                    &mut out_high,
+                    use_vector,
+                );
+                assert_eq!(out_low, &low[8 * offset..8 * (offset + count)]);
+                assert_eq!(out_high, &high[8 * offset..8 * (offset + count)]);
             }
         }
     }

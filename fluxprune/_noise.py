@@ -19,8 +19,38 @@ only on triplets whose two intervals are one scan; otherwise σ is 0 and there i
 import numpy as np
 from numba import njit
 
-from fluxcode._noise import cadence
-from fluxcode._time import CADENCE_SAMPLES
+CADENCE_SAMPLES = 15
+CADENCE_SHARE = 0.9
+
+
+@njit(nogil=True, cache=True)
+def cadence(ticks: np.ndarray, scratch_pivots: np.ndarray) -> tuple[int, int, float]:
+    """Determines a series' single-scan interval window if nearly all intervals follow
+    one cadence.
+    """
+    num_intervals = ticks.shape[0] - 1
+    pivots = scratch_pivots[:CADENCE_SAMPLES]
+    for pivot_idx in range(CADENCE_SAMPLES):
+        interval_idx = pivot_idx * (num_intervals - 1) // (CADENCE_SAMPLES - 1)
+        pivot = ticks[interval_idx + 1] - ticks[interval_idx]
+        insert_idx = pivot_idx
+        while insert_idx > 0 and pivots[insert_idx - 1] > pivot:
+            pivots[insert_idx] = pivots[insert_idx - 1]
+            insert_idx -= 1
+        pivots[insert_idx] = pivot
+    scan = int(pivots[CADENCE_SAMPLES // 2])
+    if not 0 < scan < (1 << 62):
+        return 0, 0, 0.0
+    lower, upper = scan // 2, scan + (scan + 1) // 2
+    ticks_next, ticks_prev = ticks[1:], ticks[:num_intervals]
+    num_one_scan = 0
+    for interval_idx in range(num_intervals):
+        interval = ticks_next[interval_idx] - ticks_prev[interval_idx]
+        num_one_scan += (interval > lower) & (interval < upper)
+    share = num_one_scan / num_intervals
+    if share < CADENCE_SHARE:
+        return 0, 0, share
+    return lower, upper, share
 
 MAD_TO_SIGMA = 1.4826
 """The median absolute value of a normal variable is 0.6745σ."""

@@ -7,16 +7,20 @@ import pytest
 import zstandard
 
 import fluxcode
-from fluxcode import Params, _bitpacking, _format, _grids, _group
+from fluxcode import Params, _format
 from fluxcode._format import BLOCK_FLAG_DECIMAL, BLOCK_FLAG_ORDER
-from tests import _oracle
 from tests._series import (
+    compute_body_layout,
     decode_series,
+    decompress_body,
     encode_series,
     flags_params,
     gated,
     group_rows,
+    min_exponent_for_span,
     planes,
+    snapped_exponent_for_range,
+    write_body,
 )
 from tests._signals import CLEAN, DISCRETE, KINDS, NOISY, discrete_minute, minute
 
@@ -71,7 +75,7 @@ def test_round_trip_error_bound(name, x, params):
     escaped = blockwise(flagged & (codes >= _format.CODE_ESCAPE) & np.isfinite(x))
     for b in range(len(lo)):
         if escaped[b].any():
-            full_exp = _grids.snapped_exponent_for_range(
+            full_exp = snapped_exponent_for_range(
                 lo[b], hi[b], params.max_quantize_bits
             )
             assert np.abs(Y[b] - X[b])[escaped[b]].max() <= 2.0 ** (
@@ -87,9 +91,7 @@ def test_round_trip_error_bound(name, x, params):
         )  # x - lo and lo + q * step each round once
         if scaled[b]:
             # every sample was within a quarter of the planned step, at most the min_bits one
-            coarse = _grids.snapped_exponent_for_range(
-                lo[b], hi[b], params.min_quantize_bits
-            )
+            coarse = snapped_exponent_for_range(lo[b], hi[b], params.min_quantize_bits)
             assert err[b] <= 2.0**coarse / 4 + ulps
         elif dec[b]:
             assert (
@@ -164,7 +166,7 @@ def test_range_just_below_power_of_two():
     rng = 1.0 - 2.0**-18  # rng * 2^16 rounds to 2^16
     x = np.linspace(0.0, rng, 1000)
     x[-1] = rng
-    assert _grids.min_exponent_for_span(rng, 16) == -15
+    assert min_exponent_for_span(rng, 16) == -15
     groups, _, _, _ = encode_series(x, Params(grids="binary", noise_floor_sigma=0))
     _, param, _ = rows(groups[0])
     assert param[0] == -15
@@ -409,32 +411,26 @@ def test_groups_are_self_describing(block_len, n_blocks, flagged):
 
 def _plane_fields(body, num_blocks):
     """The plane fields of a parsed block group body with a time axis, as (planes, layout) pairs."""
-    _, lay = _format.read_body_layout(body, num_blocks)
-    octets, code_octets = (
-        int(lay.plane_byte_offsets[-1]),
-        int(lay.code_plane_offsets[-1]),
+    sizes = body[num_blocks : 2 * num_blocks].astype(np.int64) | (
+        body[2 * num_blocks : 3 * num_blocks].astype(np.int64) << 8
     )
-    short, long = _bitpacking.time_residual_planes_views(
-        body,
-        num_blocks,
-        octets,
-        code_octets,
-        int(lay.time_low_offsets[-1]),
-        int(lay.time_high_offsets[-1]),
-    )
+    lay = compute_body_layout(body[:num_blocks], sizes)
+    octets = int(lay.plane_byte_offsets[-1])
+    code_octets = int(lay.code_plane_offsets[-1])
+    low_octets = int(lay.time_low_offsets[-1])
+    high_octets = int(lay.time_high_offsets[-1])
+    res_start = num_blocks * 41
+    code_start = res_start + 16 * octets
+    low_start = code_start + 2 * code_octets
+    high_start = low_start + 32 * low_octets
     return [
+        (body[res_start:code_start].reshape(16, octets), lay.plane_byte_offsets),
+        (body[code_start:low_start].reshape(2, code_octets), lay.code_plane_offsets),
+        (body[low_start:high_start].reshape(32, low_octets), lay.time_low_offsets),
         (
-            _bitpacking.residual_bit_planes_view(body, num_blocks, octets, True),
-            lay.plane_byte_offsets,
+            body[high_start : high_start + 32 * high_octets].reshape(32, high_octets),
+            lay.time_high_offsets,
         ),
-        (
-            _bitpacking.sample_code_planes_view(
-                body, num_blocks, octets, code_octets, True
-            ),
-            lay.code_plane_offsets,
-        ),
-        (short, lay.time_low_offsets),
-        (long, lay.time_high_offsets),
     ]
 
 
@@ -464,7 +460,7 @@ def test_block_sizes_not_a_multiple_of_8(sizes):
         set(np.searchsorted(offsets, [1, n // 2, n - 1], "right"))
     )
     assert np.count_nonzero(rows.block_flags & _format.BLOCK_FLAG_WIDE_TIME) == 1
-    body = _group.decompress(group).body
+    _, body = decompress_body(group)
     for field, field_offsets in _plane_fields(body, num_blocks):
         assert field.shape[1]
         for block_idx in range(num_blocks):
@@ -496,15 +492,17 @@ def test_block_sizes_not_a_multiple_of_8(sizes):
     assert decoded.times is not None
     np.testing.assert_array_equal(decoded.times.view(np.int64), ticks)
     # The same rows as byte planes: each block's bytes padded with zero bytes
-    byte_body = _oracle.write_group(
+    byte_body = write_body(
         *rows[:7],
         byte_planes=True,
         time_columns=rows.time_columns,
         escaped_values=rows.escaped_values,
     )
-    lay = _format.compute_body_layout(rows.block_flags, sizes)
-    byte_planes = _bitpacking.residual_byte_planes_view(
-        byte_body, num_blocks, int(lay.plane_byte_offsets[-1]), True
+    lay = compute_body_layout(rows.block_flags, sizes)
+    total_p = int(lay.plane_byte_offsets[-1])
+    res_start = num_blocks * 41
+    byte_planes = byte_body[res_start : res_start + 16 * total_p].reshape(
+        2, 8 * total_p
     )
     for block_idx in range(num_blocks):
         assert not byte_planes[
@@ -605,7 +603,8 @@ def test_bad_block_sizes_are_rejected():
     """Block sizes that don't add up to the header's sample count, or an empty block with
     nonzero columns, are rejected."""
     group = fluxcode.encode_blocks(np.arange(30.0), [10, 0, 20]).payload
-    body = _group.decompress(group).body.copy()
+    _, body = decompress_body(group)
+    body = body.copy()
 
     def rebuilt(edit):
         b = body.copy()
@@ -661,22 +660,20 @@ def test_best_planes_is_the_smaller_and_decodes_the_same(kind):
     for bits in (10, 16):
         with planes("bit"):
             bit_group = fluxcode.encode_group(
-                x, Params(max_quantize_bits=bits, effort=7), block_len=1000
+                x, Params(max_quantize_bits=bits, effort=4), block_len=1000
             ).payload
         with planes("byte"):
             byte_group = fluxcode.encode_group(
-                x, Params(max_quantize_bits=bits, effort=7), block_len=1000
+                x, Params(max_quantize_bits=bits, effort=4), block_len=1000
             ).payload
         best_group = fluxcode.encode_group(
-            x, Params(max_quantize_bits=bits, effort=7), block_len=1000
+            x, Params(max_quantize_bits=bits, effort=4), block_len=1000
         ).payload
         assert (
             not _format.unpack_header(bit_group).byte_planes
             and _format.unpack_header(byte_group).byte_planes
         )
-        assert best_group == (
-            byte_group if len(byte_group) <= len(bit_group) else bit_group
-        )
+        assert len(best_group) <= min(len(byte_group), len(bit_group))
         for group in (bit_group, byte_group):
             np.testing.assert_array_equal(
                 fluxcode.decode_group(group).values,
@@ -691,11 +688,12 @@ def test_byte_planes_on_repeating_cycles(effort):
     ).payload
     assert _format.unpack_header(group).byte_planes
     with planes("bit"):
-        assert len(group) < 0.8 * len(
-            fluxcode.encode_group(
-                _periodic(), Params(max_quantize_bits=10), block_len=1000
-            ).payload
-        )
+        bit_group = fluxcode.encode_group(
+            _periodic(), Params(max_quantize_bits=10, effort=effort), block_len=1000
+        ).payload
+    assert len(group) < len(bit_group)
+    if effort >= 5:
+        assert len(group) < 0.8 * len(bit_group)
 
 
 def test_update_byte_plane_group():

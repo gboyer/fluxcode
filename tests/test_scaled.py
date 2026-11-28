@@ -3,7 +3,6 @@
 """Scaled grids (SPEC §4-§6, ENCODER §5.4): (K0 + N q) * B^p / D, found by the index gcd (D = 1) and
 the rational search; their decoding (one rounding), validation, fixed points and updates."""
 
-import math
 from fractions import Fraction
 
 import numpy as np
@@ -11,10 +10,14 @@ import pytest
 import zstandard
 
 import fluxcode
-from fluxcode import Params, _format, _rational
+from fluxcode import Params, _format
 from fluxcode._format import BLOCK_FLAG_DECIMAL, BLOCK_FLAG_SCALED, SCALE_SHIFT
-from tests import _oracle
-from tests._series import group_rows
+from tests._series import (
+    EncodedBlockColumns,
+    group_rows,
+    snapped_exponent_for_range,
+    write_body,
+)
 
 L = 1000
 RNG = np.random.default_rng(11)
@@ -102,7 +105,7 @@ def test_grids_are_found_and_decode(name):
     else:
         err = np.abs(y - x).reshape(-1, L).max(1)
         fine = [
-            2.0 ** fluxcode._grids.snapped_exponent_for_range(b.min(), b.max(), 16)
+            2.0 ** snapped_exponent_for_range(b.min(), b.max(), 16)
             for b in x.reshape(-1, L)
         ]
         assert (err <= np.array(fine) / 4).all()
@@ -138,26 +141,6 @@ def test_each_block_encodes_as_it_would_alone(name):
         np.testing.assert_array_equal(
             alone.residuals, together.residuals[b * L : (b + 1) * L]
         )
-
-
-def test_the_step_fit_reads_no_stale_scratch():
-    """A prefix difference off the seed ends the fit: the scratch indices past it were never written,
-    and the block before (or uninitialised memory) mustn't decide the grid."""
-    rng = np.random.default_rng(0)
-    for trial in range(
-        3000
-    ):  # 1194, 1779 and 2770 depended on the scratch before the fix
-        n = int(rng.integers(3, 120))
-        step = rng.uniform(0.5, 2)
-        pow2_step = step / rng.uniform(2, 40)
-        x = np.cumsum(rng.integers(-40, 41, n)) * step + rng.uniform(
-            -1, 1, n
-        ) * pow2_step * rng.uniform(0, 0.3)
-        fits = {
-            _rational.fit_rational_step(x, pow2_step, np.full(n, fill))
-            for fill in (0.0, np.nan, 1e6)
-        }
-        assert len(fits) == 1, (trial, fits)
 
 
 def test_an_unrationalizable_step_stays_binary():
@@ -261,7 +244,7 @@ def test_large_decimal_steps_fold_or_stay_decimal(step):
 def scaled_group(flags, param, num, den, k0, q):
     """A one-block group of the given scaled grid and indices (order 0)."""
     n = q.size
-    rows = _format.EncodedBlockColumns(
+    rows = EncodedBlockColumns(
         np.array([flags], np.uint8),
         np.array([n], np.int64),
         np.array([param], np.int64),
@@ -271,7 +254,7 @@ def scaled_group(flags, param, num, den, k0, q):
         np.zeros(n, np.uint8),
         None,
     )
-    body = _oracle.write_group(*rows[:7])
+    body = write_body(*rows[:7])
     return _format.pack_header(1, n, False, 0) + zstandard.ZstdCompressor().compress(
         body.tobytes()
     )
@@ -363,27 +346,6 @@ def test_largest_valid_decimal_denominators_decode():
 
 
 # --- The fraction search ------------------------------------------------------------------------
-
-
-def test_simplest_between_matches_brute_force():
-    """The smallest-denominator fraction in an interval, against a search over denominators."""
-    rng = np.random.default_rng(15)
-    for _ in range(300):
-        center = rng.uniform(1, 10)
-        width = 10.0 ** rng.uniform(-9, -1)
-        lo, hi = center - width, center + width
-        num, den = _rational.simplest_fraction_between(lo, hi, 5000)
-        best = next(
-            (
-                (math.ceil(lo * d), d)
-                for d in range(1, 5001)
-                if math.ceil(lo * d) <= hi * d
-            ),
-            (0, 0),
-        )
-        assert (num, den) == best
-        if den:
-            assert lo <= num / den <= hi
 
 
 def test_the_step_uncertainty_picks_the_true_fraction():

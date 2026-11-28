@@ -280,7 +280,7 @@ What to measure per tag before settling `noise_floor_sigma` (and `target_bits_pe
 
 ## Time axis
 
-The format is in [SPEC.md §3](SPEC.md#3-time-axis). Measured on one-minute block groups
+The format is in [SPEC.md §6](SPEC.md#6-time-axis-and-group_time_step). Measured on one-minute block groups
 (`bench/time_axis.py`, Apple M3, AC power, single thread); the first three rows are the common
 shapes, and [experimental/report/time.html](../experimental/report/time.html) shows them in detail:
 

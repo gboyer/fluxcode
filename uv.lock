@@ -98,16 +98,12 @@ name = "fluxcode"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "fluxcode-rs" },
     { name = "numba" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "zstandard" },
-]
-
-[package.optional-dependencies]
-rust = [
-    { name = "fluxcode-rs" },
 ]
 
 [package.dev-dependencies]
@@ -120,12 +116,11 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fluxcode-rs", marker = "extra == 'rust'", directory = "rust" },
+    { name = "fluxcode-rs", directory = "rust" },
     { name = "numba", specifier = ">=0.59" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "zstandard", specifier = ">=0.22" },
 ]
-provides-extras = ["rust"]
 
 [package.metadata.requires-dev]
 dev = [

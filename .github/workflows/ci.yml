@@ -19,17 +19,10 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked
-      - run: uv run pytest
-      # the optional Rust accelerator (the rust extra, built from rust/): run the suite with it, which must
-      # include its tests (a plain `uv run` would sync it away again), and with it switched off
-      - run: uv run --locked --extra rust pytest -rs --junitxml=rust.xml
+      - run: uv run --locked pytest -rs --junitxml=rust.xml
       - run: python3 -c "import sys, xml.etree.ElementTree as t; r = t.parse('rust.xml').getroot().iter('testcase'); sys.exit(sum(1 for c in r if 'test_rust' in c.get('classname', '') and c.find('skipped') is not None))"
-      - run: FLUXCODE_RUST=0 uv run --locked --extra rust pytest
-      # Rust formatting and clippy lints
-      - run: cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings
-      # the bit-plane transposition's vector paths (NEON, SSE2) against its definition, on this runner's architecture
-      # (rustc --test is used directly because pyo3's extension-module feature omits libpython linkage on Linux)
-      - run: rustc --edition 2021 --test -O rust/src/planes.rs -o planes_test && ./planes_test
+      # Rust formatting, clippy lints, and pure-Rust core unit tests (including SIMD vector paths)
+      - run: cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test -p fluxcode_core
       - run: uv run ruff check
       - run: uv run ruff format --check
       # experimental/ is excluded from the lint config: still check it for syntax errors and undefined names

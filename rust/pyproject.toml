@@ -5,11 +5,12 @@ build-backend = "maturin"
 [project]
 name = "fluxcode-rs"
 version = "0.1.0"
-description = "Optional Rust accelerator for fluxcode's encoder: the zstd frame build without the GIL"
+description = "Rust codec core and Python bindings for fluxcode"
 license = "MIT"
 requires-python = ">=3.10"  # abi3-py310: one wheel per platform
 dependencies = ["numpy>=1.24"]
 
 [tool.maturin]
+manifest-path = "crates/fluxcode-py/Cargo.toml"
 module-name = "fluxcode_rs"
 include = [{ path = "fluxcode_rs.pyi", format = "sdist" }]

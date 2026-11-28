@@ -307,3 +307,160 @@ pub fn compress_group(
 ) -> Result<Vec<u8>, String> {
     pack(&columns.shape, &write_body(columns), layout, flush, levels)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bitpacking::to_bit_planes;
+    use crate::encoder::{encode_value_columns, EncodeParams};
+    use crate::format::{parse_header, HEADER_BYTES};
+    use crate::grids::{GRIDS_RATIONAL, NO_FLOOR_EXP};
+
+    fn make_byte_body(samples: &[f64], sizes: &[i64]) -> (GroupShape, Vec<u8>) {
+        let params = EncodeParams {
+            min_bits: 1,
+            max_bits: 16,
+            orders_mask: 0b1111,
+            noise_factor: 0.0,
+            target_bits: 0.0,
+            grids: GRIDS_RATIONAL,
+            tolerance_exp: NO_FLOOR_EXP,
+            tol_step: 0.0,
+        };
+        let enc = encode_value_columns(samples, sizes, &[], &[], &params).unwrap();
+        let cols = BlockColumns::new(
+            &enc.block_flags,
+            &enc.block_sizes,
+            &enc.grid_exponents,
+            &enc.grid_scales,
+            &enc.block_anchors,
+            &enc.residuals,
+            &enc.sample_codes,
+            &enc.escaped_values,
+        )
+        .unwrap();
+        let body = write_body(&cols);
+        (cols.shape, body)
+    }
+
+    #[test]
+    fn flush_points_placement_and_skips_sparse_planes() {
+        let sine: Vec<f64> = (0..4000).map(|i| 100.0 * (i as f64 * 0.07).sin()).collect();
+        let (shape, byte_body) = make_byte_body(&sine, &[1000, 1000, 1000, 1000]);
+        let bit_body = to_bit_planes(
+            &byte_body,
+            shape.num_blocks,
+            shape.num_plane_bytes,
+            shape.has_time(),
+        );
+        let start = shape.residual_start();
+
+        for (byte_planes, body) in [(true, &byte_body), (false, &bit_body)] {
+            let cuts = flush_points(body, &shape, byte_planes);
+            assert!(!cuts.is_empty());
+            assert_eq!(cuts[0], start);
+            assert!(cuts.windows(2).all(|w| w[0] < w[1]));
+            assert!(*cuts.last().unwrap() <= body.len());
+            assert!(cuts.len() <= if byte_planes { 3 } else { 17 });
+            let plane_bytes = if byte_planes {
+                SAMPLES_PER_PLANE_BYTE * shape.num_plane_bytes
+            } else {
+                shape.num_plane_bytes
+            };
+            for &cut in &cuts[1..] {
+                assert_eq!((cut - start) % plane_bytes, 0);
+                let nz = body[cut - plane_bytes..cut]
+                    .iter()
+                    .filter(|&&b| b != 0)
+                    .count();
+                assert!(nz * FLUSH_MIN_DENSITY > plane_bytes);
+            }
+        }
+
+        // Linear ramp has near-zero residuals -> skips empty high bit planes.
+        let linear: Vec<f64> = (0..4000).map(|i| i as f64 * 0.25).collect();
+        let (lin_shape, lin_byte) = make_byte_body(&linear, &[1000, 1000, 1000, 1000]);
+        let lin_bit = to_bit_planes(
+            &lin_byte,
+            lin_shape.num_blocks,
+            lin_shape.num_plane_bytes,
+            lin_shape.has_time(),
+        );
+        let lin_cuts = flush_points(&lin_bit, &lin_shape, false);
+        assert!(
+            lin_cuts.len() < 17,
+            "expected empty planes skipped, got {lin_cuts:?}"
+        );
+    }
+
+    #[test]
+    fn compress_with_header_cuts_and_max_len_abort() {
+        let mut state = 12345u64;
+        let mut next_byte = || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            (z >> 24) as u8
+        };
+        let header = [1u8, 0, 0, 0, 0, 0, 0, 0];
+
+        // Arbitrary cut positions roundtrip with exact content size.
+        let body: Vec<u8> = (0..5000).map(|_| next_byte() & 3).collect();
+        for cuts in [
+            &[][..],
+            &[0][..],
+            &[5000][..],
+            &[10, 4000][..],
+            &[1, 2, 3, 4999][..],
+        ] {
+            let group = compress_with_header(&header, &body, cuts, 3, None)
+                .unwrap()
+                .unwrap();
+            assert_eq!(&group[..HEADER_BYTES], &header);
+            let frame = &group[HEADER_BYTES..];
+            assert_eq!(
+                zstd_safe::get_frame_content_size(frame).unwrap(),
+                Some(5000)
+            );
+            let mut decompressed = vec![0u8; 5000];
+            let n = zstd_safe::decompress(&mut decompressed, frame).unwrap();
+            assert_eq!(n, 5000);
+            assert_eq!(decompressed, body);
+        }
+
+        // Incompressible 20 KiB body with flush cuts aborts early when max_len is below first block.
+        let incompressible: Vec<u8> = (0..20_000).map(|_| next_byte()).collect();
+        let cuts = [5000, 10_000, 15_000];
+        let full = compress_with_header(&header, &incompressible, &cuts, 3, None)
+            .unwrap()
+            .unwrap();
+        let exact_limit =
+            compress_with_header(&header, &incompressible, &cuts, 3, Some(full.len())).unwrap();
+        assert_eq!(exact_limit, Some(full));
+        let aborted = compress_with_header(&header, &incompressible, &cuts, 3, Some(4000)).unwrap();
+        assert!(aborted.is_none());
+    }
+
+    #[test]
+    fn layout_tie_breaking_prefers_byte_planes() {
+        let samples = vec![7.0f64; 64];
+        let (shape, byte_body) = make_byte_body(&samples, &[64]);
+        let bit_body = to_bit_planes(
+            &byte_body,
+            shape.num_blocks,
+            shape.num_plane_bytes,
+            shape.has_time(),
+        );
+        // Constant block -> all residual bytes are 0 in both layouts, so compressed sizes tie.
+        // Pass bit_body BEFORE byte_body to verify tie-breaking is order-independent.
+        let group = select_smallest_group(
+            &shape,
+            &[(false, bit_body.as_slice()), (true, byte_body.as_slice())],
+            false,
+            &[3],
+        )
+        .unwrap();
+        let hdr = parse_header(&group).unwrap();
+        assert!(hdr.byte_planes, "byte planes must beat bit planes on ties");
+    }
+}

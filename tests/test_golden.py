@@ -56,14 +56,18 @@ def _encode_variable(x, params):
     return fluxcode.encode_blocks(x[: sum(VARIABLE_SIZES)], VARIABLE_SIZES, params)
 
 
+def _time_blocks_mask(size: int) -> np.ndarray:
+    idx = np.arange(size)
+    return ((idx < 12_000) | (idx >= 19_500)) & ((idx < 40_200) | (idx >= 40_350))
+
+
 def _encode_time_blocks(x, params):
     """One-second blocks of jittered 1 kHz times (µs) with a missing stretch and a gap mid-block."""
     rng = np.random.default_rng(7)
     ticks = (
         1_790_000_000_000_000 + np.arange(x.size) * 1000 + rng.integers(-20, 21, x.size)
     )
-    keep = (np.arange(x.size) < 12_000) | (np.arange(x.size) >= 19_500)
-    keep &= (np.arange(x.size) < 40_200) | (np.arange(x.size) >= 40_350)
+    keep = _time_blocks_mask(x.size)
     return fluxcode.encode_time_blocks(
         x[keep],
         ticks[keep].view("datetime64[us]"),
@@ -184,7 +188,9 @@ def digest(name):
     make, params, encoder = CASES[name]
     enc = encoder(make(), params)
     h = hashlib.sha256(enc.payload)
-    for col in (enc.block_min, enc.block_max, enc.block_mean):
+    # Hash bit-exact index columns (block_mean uses fastmath/algebraic reassociation,
+    # whose last-ULP rounding varies by compiler/ISA and is checked separately).
+    for col in (enc.block_min, enc.block_max):
         h.update(np.ascontiguousarray(col, np.float64).tobytes())
     return h.hexdigest()
 
@@ -194,6 +200,44 @@ def test_golden(name):
     assert digest(name) == json.loads(GOLDEN.read_text())[name], (
         "encoder output changed; if intended, run: uv run python tests/test_golden.py --update"
     )
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_golden_block_mean(name):
+    """Verify enc.block_mean against the exact finite per-block sample mean across all golden cases."""
+    make, params, encoder = CASES[name]
+    raw = make()
+    enc = encoder(raw, params)
+    if encoder is _encode_variable:
+        values = raw[: sum(VARIABLE_SIZES)]
+    elif encoder is _encode_time_blocks:
+        values = raw[_time_blocks_mask(raw.size)]
+    else:
+        values = raw
+
+    block_sizes = fluxcode.decode_group(enc.payload).block_sizes
+    assert len(enc.block_mean) == len(block_sizes)
+    assert int(np.sum(block_sizes)) == values.size
+
+    offset = 0
+    for idx, size in enumerate(block_sizes):
+        blk = values[offset : offset + int(size)]
+        offset += int(size)
+        finite = blk[np.isfinite(blk)]
+        if finite.size == 0:
+            assert np.isnan(enc.block_mean[idx]), f"{name} block {idx}"
+            continue
+        # Shift by midpoint and divide before summing so ±DBL_MAX never overflows.
+        mid = 0.5 * float(finite.min()) + 0.5 * float(finite.max())
+        expected = mid + float(np.sum((finite - mid) / finite.size))
+        scale = float(np.max(np.abs(finite)))
+        np.testing.assert_allclose(
+            enc.block_mean[idx],
+            expected,
+            rtol=1e-12,
+            atol=1e-12 * scale + 1e-300,
+            err_msg=f"{name} block {idx}",
+        )
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["--update"]:

@@ -8,7 +8,7 @@ Fluxcode compresses float64 streams into self-describing block groups with a har
 
 ## Key properties
 
-- **Fast**: On a single Apple M3 core, fluxcode decodes at ~4.4 GiB/s and encodes at ~1.5 GiB/s at default effort (~2.2 GiB/s at `effort=1`). Kernels are compiled with Numba and release the GIL across threads.
+- **Fast**: On a single Apple M3 core, fluxcode decodes at ~6.1 GiB/s and encodes at ~1.6 GiB/s at default effort (~2.1 GiB/s at `effort=1`), scaling to ~27 GiB/s decode across 8 threads. The codec is written in Rust (`fluxcode-core` + PyO3 `fluxcode-rs`) and releases the GIL across threads.
 - **Self-describing block groups**: Each block holds 0 to 65,535 samples (fixed-size blocks, explicit sizes, or fixed time durations for late/gapped arrivals). Blocks are grouped into a single zstd frame with bit- or byte-shuffled residuals; decoding needs only the payload bytes.
 - **Per-block quantization & exact grids**: Each block quantizes to up to 2¹⁶ steps across its range. Blocks on exact decimal grids (`10^p`) or rational-step grids (`N / D` times a power of 10 or 2, `N, D ≤ 65,535`, with an offset — e.g. `0.05`, `0.18`, thirds, `10 V / 4095`) are detected automatically and round-trip bit for bit.
 - **Multi-order delta prediction**: Picks raw samples or 1st, 2nd, or 3rd differences per block by residual variance.
@@ -21,7 +21,7 @@ Fluxcode compresses float64 streams into self-describing block groups with a har
 - **Absolute tolerance** (`absolute_tolerance=0.0`): Optional per-series absolute error allowance in the data's own units (e.g. sensor accuracy), letting quiet blocks coarsen up to `2 × absolute_tolerance`.
 - **Time error** (`time_error=0.0`, up to `0.5`): Rounds jittered timestamps to a 1-2-5 step or fitted clock lattice at the clock's own phase so 95% of timestamps move by at most `time_error` of their own interval. Update groups with `time_error` via `replace_time_blocks` from source data.
 - **Target bit rate** (`target_bits_per_sample=None`, `≥ 6.0` when set): Soft per-group size cap guided by an entropy estimator.
-- **Effort** (`effort=4`, range `1–9`): Trades encode time for size without changing decoded values — choosing bit vs. byte planes, per-plane zstd blocks (from effort 5), and zstd level 9 (at effort 9). An optional Rust extension ([rust/](rust/), `uv sync --extra rust`) avoids Python's GIL during zstd block flushes at efforts 5+.
+- **Effort** (`effort=4`, range `1–9`): Trades encode time for size without changing decoded values — choosing bit vs. byte planes, per-plane zstd blocks (from effort 5), and zstd level 9 (at effort 9).
 
 **Status:** `0.1.0` (alpha). The wire format is version 1 ([docs/SPEC.md](docs/SPEC.md)); decoders reject unknown versions. Both API and format may change before 1.0.
 
@@ -33,7 +33,7 @@ pip install git+https://github.com/gboyer/fluxcode
 uv add git+https://github.com/gboyer/fluxcode
 ```
 
-Requires Python 3.10+ (`numpy`, `numba`, `zstandard`).
+Requires Python 3.10+ (`numpy`, `zstandard`, and `fluxcode-rs`, built in Rust from [rust/](rust/)).
 
 ## Quickstart
 
@@ -181,7 +181,7 @@ Per block (details and pseudocode in [docs/ENCODER.md](docs/ENCODER.md)):
 - [Live report & spec site](https://gboyer.github.io/fluxcode/report/): interactive benchmarks, public dataset results, and rendered spec.
 - [docs/SPEC.md](docs/SPEC.md): wire format v1 layout, decoding rules, and conformance tests.
 - [docs/ENCODER.md](docs/ENCODER.md): reference encoder algorithm, parameters, guarantees, and verification.
-- [docs/PERFORMANCE.md](docs/PERFORMANCE.md): throughput, day-scale stress run, and Numba/SIMD notes.
+- [docs/PERFORMANCE.md](docs/PERFORMANCE.md): throughput, day-scale stress run, and Rust/SIMD notes.
 - [docs/TUNING.md](docs/TUNING.md): measurements behind the parameter defaults and timestamp design.
 - [bench/](bench/): benchmark scripts (`bench_gb.py`, `estimate.py`, `decimal_near_miss.py`, `stress.py`, `time_axis.py`, `update.py`, `prune.py`) and saved results.
 - [fluxprune/](fluxprune/README.md): optional lossy prepass that retains only the shape-carrying points of a series.
@@ -199,7 +199,8 @@ Per block (details and pseudocode in [docs/ENCODER.md](docs/ENCODER.md)):
 ```sh
 make init          # install locked root and experimental environments
 make check         # CI checks: ruff check/format, experimental smoke, mypy --strict, ty, offline pytest
-make check-rust    # rustfmt, clippy, and SIMD bit-plane tests
+make check-rust    # rustfmt, clippy, and pure-Rust fluxcode_core unit & fuzz tests
+make fuzz-smoke    # Rust core property/mutation fuzzing + Python differential fuzzing
 make test          # offline unit test suite
 make test-public   # opt-in tests against downloaded public datasets
 make datasets      # download & verify public real-world datasets (honors FLUXCODE_DATA_DIR)
@@ -208,18 +209,14 @@ make public-report # render public dataset HTML/SVG report
 uv run python bench/bench_gb.py --gib 0.05  # quick synthetic benchmark (full run is 1 GiB)
 ```
 
-### Code layout (`fluxcode/`)
+### Code layout
 
-- `_api.py`, `_types.py`, `_args.py`: public functions, `Params` / result dataclasses, argument validation.
-- `_group.py`, `_time_blocks.py`, `_basic_stats.py`: block-group assembly/parsing, fixed-duration time bucketing, summary statistics.
-- `_compress.py`: compression policy (efforts, plane layout, flush points, framing); `rust/src/compress.rs` is its Rust port.
-- `_encoder.py`, `_decoder.py`: per-block Numba kernels (`ENCODER.md §5`, `SPEC.md §5`).
-- `_time.py`, `_time_rounding.py`: exact timestamp coding, cadence detection, and `time_error` rounding / lattice fitting.
-- `_grids.py`, `_rational.py`, `_noise.py`, `_escapes.py`, `_extreme_magnitudes.py`: quantization grids, noise-floor estimation, outlier escapes, extreme magnitudes.
-- `verify.py` (with `_verify_common.py`, `_verify_decode.py`, `_verify_times.py`, `_verify_values.py`): guarantee verifier (`ENCODER.md §6`); not imported on the encode path.
-- `_format.py`, `_body.py`, `_bitpacking.py`: wire-format constants/layout, body serialization & `update` splicing, bit/byte-plane transposition (`rust/src/format.rs`, `bitpacking.rs`, `planes.rs`).
-
-> **Numba cache note:** Kernels use `cache=True`, which tracks only the defining file's mtime, not inlined helpers or constants from other modules. Tests always compile fresh (`tests/conftest.py`), and benchmark scripts import `bench/_fresh_numba_cache.py` to key the cache on a hash of `fluxcode/` sources. If you run standalone scripts after editing internals, clear stale caches with `find fluxcode -name '*.nb[ic]' -delete`.
+- `rust/crates/fluxcode-core/`: pure-Rust codec (zero Python dependencies) — wire format, NEON/SSE2 SIMD bit-plane transpose, noise floor, grid/rational detection, predictor/residuals, timestamps, time rounding, body splicing, encoder, decoder, and time-block updates.
+- `rust/crates/fluxcode-py/`: thin PyO3 + `rust-numpy` extension (`fluxcode_rs`) releasing the GIL across all codec calls.
+- `rust/fuzz/`: `cargo-fuzz` (libFuzzer) targets for raw/recompressed decode, round-trip, and update/splice fuzzing.
+- `fluxcode/_api.py`, `_types.py`, `_args.py`, `_group.py`, `_time_blocks.py`, `_compress.py`, `_format.py`: public Python API, validation, and thin wrappers over `fluxcode_rs`.
+- `fluxcode/_reference_decoder.py`: standalone pure-Python/NumPy reference decoder ("living spec", companion to [docs/SPEC.md](docs/SPEC.md)).
+- `fluxcode/verify.py` (with `_verify_common.py`, `_verify_decode.py`, `_verify_times.py`, `_verify_values.py`): independent guarantee verifier (`ENCODER.md §6`) backed by `_reference_decoder.py`.
 
 ## License
 

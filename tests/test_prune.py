@@ -7,7 +7,6 @@ import warnings
 import numpy as np
 import pytest
 
-import fluxcode._noise
 import fluxprune
 import fluxprune._noise
 from fluxprune._api import rank
@@ -387,9 +386,7 @@ def test_noise_estimate(times):
 
 
 def test_no_noise_floor_without_a_cadence():
-    """Irregular times (an archive: points kept for their values) get no noise floor; the cadence test is
-    fluxcode's own."""
-    assert fluxprune._noise.cadence is fluxcode._noise.cadence
+    """Irregular times (an archive: points kept for their values) get no noise floor."""
     rng = np.random.default_rng(8)
     t = np.arange(36_000.0)
     x = np.cumsum(rng.normal(0, 0.05, 36_000)) + rng.normal(0, 0.1, 36_000)

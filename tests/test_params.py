@@ -6,8 +6,14 @@ import numpy as np
 import pytest
 
 import fluxcode
-from fluxcode import Params, _grids, verify
-from tests._series import decode_series, encode_series, encode_unchecked, group_rows
+from fluxcode import Params, verify
+from tests._series import (
+    decode_series,
+    encode_series,
+    encode_unchecked,
+    group_rows,
+    min_exponent_for_span,
+)
 from tests._signals import KINDS, minute
 
 
@@ -86,9 +92,9 @@ def test_min_max_bits_never_violated(kind, target):
     exact = (decode_series(encode_series(x, p)[0]) == x).reshape(len(e), -1).all(1)
     for b in range(len(e)):
         if rng[b] > 0:
-            assert _grids.min_exponent_for_span(rng[b], 12) <= e[b]
+            assert min_exponent_for_span(rng[b], 12) <= e[b]
             # Only an exact coarse grid (the index gcd: a +-100 square on 2^3) is coarser
-            assert e[b] <= _grids.min_exponent_for_span(rng[b], 8) or exact[b]
+            assert e[b] <= min_exponent_for_span(rng[b], 8) or exact[b]
 
 
 def size(x, p):
@@ -223,12 +229,3 @@ def test_constant_bulk_with_glitches_escapes_and_fixed_point():
                 assert np.abs(y[:995] - bulk).max() <= max(0.01, tol) + 1e-12
                 assert verify.encode_group(res, x, params, block_len=1000) == []
                 assert verify.fixed_point(res.payload, params) == []
-
-
-def test_decayed_masked_rejects_zero_energy():
-    """Regression: _masked_autocorr_decays_at_long_lags must return False when no valid lag pairs have energy."""
-    from fluxcode._noise import _masked_autocorr_decays_at_long_lags
-
-    clipped = np.zeros(200, np.float64)
-    weights = np.ones(200, np.float64)
-    assert not _masked_autocorr_decays_at_long_lags(clipped, weights, 200.0)

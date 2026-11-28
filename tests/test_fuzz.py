@@ -92,6 +92,11 @@ def make_case(seed: int, case: int) -> tuple[np.ndarray, int]:
         x[glitches] = rng.choice([-9999.0, 1e6, -1e6, 32767.0], glitches.shape[0])
     if rng.random() < 0.1:
         params_idx = len(PARAMS) - 1
+    if rng.random() < 0.05:
+        # Extreme values: ±DBL_MAX mixed with zeros, subnormals, and small values.
+        dbl_max = float(np.finfo(np.float64).max)
+        pool = np.array([dbl_max, -dbl_max, 0.0, -0.0, 5e-324, -5e-324, 1.0, -1.0])
+        x = rng.choice(pool, size=n)
     return x, params_idx
 
 

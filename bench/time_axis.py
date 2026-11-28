@@ -19,7 +19,7 @@ import tests._fresh_numba_cache  # noqa: F401  (before fluxcode: a cache keyed o
 
 # isort: split
 import fluxcode
-from fluxcode import _format, _group
+from fluxcode import _format, _reference_decoder
 from tests._signals import MINUTE, clock_minute, minute
 
 START_NS = 1_790_000_000_000_000_000  # 2026-09-21, in ns since 1970
@@ -121,9 +121,9 @@ def main():
         assert decoded.times is not None and np.array_equal(decoded.times, times)
         # The values mustn't depend on the time axis (fails on a stale numba cache: see README)
         assert np.array_equal(decoded.values, fluxcode.decode_group(plain_group).values)
-        parsed = _group.decompress(group)
+        parsed = _reference_decoder.decode_detailed(group)
         num_irregular = int(
-            np.count_nonzero(parsed.block_flags & _format.BLOCK_FLAG_IRREGULAR_TIME)
+            np.count_nonzero(parsed.flags & _format.BLOCK_FLAG_IRREGULAR_TIME)
         )
         extra_bytes = len(group) - len(plain_group)
         encode_time = (
@@ -221,9 +221,9 @@ def compare_time_errors(time_errors, reps):
                 best(lambda group=group: fluxcode.decode_group(group), reps)
                 - plain_decode
             )
-            parsed = _group.decompress(group)
+            parsed = _reference_decoder.decode_detailed(group)
             irregular = int(
-                np.count_nonzero(parsed.block_flags & _format.BLOCK_FLAG_IRREGULAR_TIME)
+                np.count_nonzero(parsed.flags & _format.BLOCK_FLAG_IRREGULAR_TIME)
             )
             cell = (
                 f"{len(group) - plain_bytes} B, +{encode_time:.0f}/+{decode_time:.0f} µs "

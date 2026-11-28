@@ -127,7 +127,7 @@ about 31 µs for the bit-plane shuffle, and 8-87 µs of zstd per pass depending 
 
 ### Timestamps (`--times`)
 
-The same day with an exact timestamp per sample (datetime64[ns]; docs/SPEC.md §3). Each tag gets
+The same day with an exact timestamp per sample (datetime64[ns]; docs/SPEC.md §6). Each tag gets
 one clock kind, from a pool like the values: `clock-mix` is 60% a perfect 1 kHz grid, 30% a grid
 with a few gaps (Poisson, mean 2 per minute, each 5 ms to 3 s) and 10% a noisy host clock
 (σ = 20 µs jitter at µs resolution). Full day, 4 threads, AC power:
@@ -318,6 +318,53 @@ separate memory pass to remove. An earlier estimate of ~15% of encode for fusion
 time (27.3 to 24.2 µs per block group, about 1.5% of encode), and also skipping the high-byte planes
 of blocks whose residuals are all small (21.5 µs on smooth data, but 28.3 to 32.4 µs on a random
 walk). At most ~3% of encode, with a regression on noisy data. Not worth the code.
+
+## Full Rust backend (`fluxcode-rs`)
+
+2026-11-27, AC power, Apple M3 (MacBook Air, Mac15,13), Python 3.11.13, numpy 2.4.6. Head-to-head
+comparison of the full Rust backend (`FLUXCODE_RUST=1`, `fluxcode_core` + `fluxcode_rs`) against
+the Python/Numba fallback (`FLUXCODE_RUST=0`) run back-to-back in the same session. Compressed
+sizes are identical across every workload.
+
+### Single-thread 1 GiB (`bench/bench_gb.py`, 15 signal types, best of 3)
+
+| config | Python encode (decode) | Rust encode (decode) | speedup encode / decode |
+|---|---|---|---|
+| default (effort 4) | 1,398 MB/s (4,762 MB/s) | **1,609 MB/s (6,107 MB/s)** | **1.15× / 1.28×** |
+| noise floor off | 1,275 MB/s (4,563 MB/s) | **1,506 MB/s (6,442 MB/s)** | **1.18× / 1.41×** |
+| target 6 bits/sample | 1,173 MB/s (4,780 MB/s) | **1,381 MB/s (6,024 MB/s)** | **1.18× / 1.26×** |
+| effort 1 | 1,908 MB/s (4,749 MB/s) | **2,121 MB/s (5,991 MB/s)** | **1.11× / 1.26×** |
+| effort 5 | 1,243 MB/s (4,804 MB/s) | **1,390 MB/s (6,421 MB/s)** | **1.12× / 1.34×** |
+| effort 9 | 387 MB/s (4,827 MB/s) | **405 MB/s (6,343 MB/s)** | **1.05× / 1.31×** |
+
+### Thread scaling (`bench/bench_gb.py`, default params, 1 GiB)
+
+| threads | Python encode (decode) | Rust encode (decode) | speedup encode / decode |
+|---|---|---|---|
+| 1 | 1,397 MB/s (4,359 MB/s) | **1,605 MB/s (5,859 MB/s)** | **1.15× / 1.34×** |
+| 4 | 4,701 MB/s (14,973 MB/s) | **5,605 MB/s (20,447 MB/s)** | **1.19× / 1.37×** |
+| 8 | 4,863 MB/s (11,953 MB/s) | **7,555 MB/s (27,041 MB/s)** | **1.55× / 2.26×** |
+
+### Quarter-day stress test (`bench/stress.py --scale 0.25`, 4 threads, 172.8 GB float64)
+
+| workload | phase | Python (`FLUXCODE_RUST=0`) | Rust (`FLUXCODE_RUST=1`) | speedup |
+|---|---|---|---|---|
+| untimed `sensor-mix` | encode | 5.39 GB/s (5.93 µs/blk) | **6.47 GB/s (4.95 µs/blk)** | **1.20×** |
+| untimed `sensor-mix` | decode | 19.86 GB/s (1.61 µs/blk) | **27.12 GB/s (1.18 µs/blk)** | **1.37×** |
+| `--times clock-mix` | encode | 4.03 GB/s (7.94 µs/blk) | **5.00 GB/s (6.40 µs/blk)** | **1.24×** |
+| `--times clock-mix` | decode | 11.72 GB/s (2.73 µs/blk) | **16.71 GB/s (1.92 µs/blk)** | **1.43×** |
+
+### Updates (`bench/update.py`, single thread, median µs)
+
+| signal | operation | Python (`FLUXCODE_RUST=0`) | Rust (`FLUXCODE_RUST=1`) | speedup |
+|---|---|---|---|---|
+| random-walk | `update`, 1 of 60 blocks | 226 µs | **180 µs** | **1.26×** |
+| random-walk | `update` with times, 1 of 60 | 252 µs | **186 µs** | **1.35×** |
+| random-walk | `update_time_blocks`, 2 s straddling 3 of 60 | 390 µs | **260 µs** | **1.50×** |
+| random-walk | `update_time_blocks` upsert, 1/block in 3,600 | 3,056 µs | **1,869 µs** | **1.64×** |
+| noisy-sine | `update_time_blocks`, 2 s straddling 3 of 60 | 361 µs | **235 µs** | **1.54×** |
+| sensor-0.1 | `encode`, 3,600 blocks of 10 | 1,371 µs | **842 µs** | **1.63×** |
+| sensor-0.1 | `update_time_blocks` upsert, 1/block in 3,600 | 2,567 µs | **1,408 µs** | **1.82×** |
 
 ## Reproducing
 

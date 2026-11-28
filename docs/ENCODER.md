@@ -91,7 +91,7 @@ How the `fluxcode` package encodes. The format it writes is specified in [SPEC.m
 With both the noise floor and the target on, each block takes the coarser step.
 
 **Effort.** Each effort picks:
-- the residual layout: 16 bit planes or 2 byte planes (SPEC.md §6; the header records which);
+- the residual layout: 16 bit planes or 2 byte planes (SPEC.md §1, §5; the header records which);
 - whether the zstd frame is **flushed**: it ends a zstd block after the per-block columns and
   after each dense residual plane (more than 1/16 of its bytes non-zero).
   - Every zstd block has its own literal Huffman table.
@@ -121,7 +121,7 @@ With both the noise floor and the target on, each block takes the coarser step.
 
 ## 2. Dividing a series into blocks
 
-Every block records its size (SPEC.md §1), so a series can be divided in whatever way suits it:
+Every block records its size (SPEC.md §2), so a series can be divided in whatever way suits it:
 - **Fixed size** (`encode_group`, `encode`): dense, regularly sampled data.
   - Blocks of `block_len` samples; the last block holds the rest.
   - The bulk `encode` splits a long series into block groups of `blocks_per_group` blocks (60 of
@@ -155,7 +155,7 @@ where `hi − lo` itself overflows (§5.1, §5.5, SPEC.md §5).
 
 ## 3. Non-finite values
 
-The format stores a 2-bit code per non-finite sample (SPEC.md §2). The encoder:
+The format stores a 2-bit code per non-finite sample (SPEC.md §4). The encoder:
 - **Holds values.** Before the block goes through §5, each non-finite sample is replaced by the
   previous finite value (the first finite value, for a leading run).
   - The analysis stages never see NaN or inf.
@@ -182,7 +182,7 @@ The format stores a 2-bit code per non-finite sample (SPEC.md §2). The encoder:
 
 - **Ordering.** The encoder requires the whole series to be **non-decreasing** and rejects any
   decrease. Equal consecutive timestamps are allowed.
-- **The time reference** of an irregular block (SPEC.md §3), with σ² the quotients' variance:
+- **The time reference** of an irregular block (SPEC.md §6), with σ² the quotients' variance:
   - the **rounded mean** of the quotients when 3σ² < (mean − min)²: they spread around a center
     (clock jitter);
   - otherwise their **minimum**: they are skewed (gaps, events, deadband logging), and the mean
@@ -191,7 +191,7 @@ The format stores a 2-bit code per non-finite sample (SPEC.md §2). The encoder:
     non-negative, so zigzag only shifts them up a bit plane (plane 0 all zero), and they are about
     √(σ² + (mean − min)²).
 - **Group time step (`group_time_step`).** On packing, the GCD q of the block group's stored start
-  increases and per-block `time_steps` values (SPEC.md §3); q ≥ 2 stores them divided by q with an
+  increases and per-block `time_steps` values (SPEC.md §6); q ≥ 2 stores them divided by q with an
   8-byte trailer (header flags bit 4). It is computed on the body, so an update recomputes it (a
   new block off the seconds drops it; restoring the block restores it, byte for byte). Measured
   on simulated historian archives (`experimental/value/archive_time.py`, a day per group, hourly
@@ -358,7 +358,7 @@ A glitch (an error code such as −9999, an overrange reading, a 1e6 placeholder
 block's range, and with it every other sample's step: a single −9999 on a 5 ± 0.3 bar signal left
 the rest of its second within 0.125 (42 noise σ), a 1e6 one within 5. After the noise estimate (its
 clipping shrugs off outliers), a block of at least 16 samples stores such samples apart (code 10b,
-SPEC.md §2) when that pays:
+SPEC.md §4) when that pays:
 
 ```
 skip unless the noise floor's exponent is at least 2 under the full range's (else it sets the step)
@@ -643,7 +643,7 @@ for p = min(floor(log10(rng + 2·tol)), 22) down to max(the smallest p with 10^p
 
 ### 5.4 Scaled grids
 
-A **scaled grid** is N fine points of B^p / D (SPEC.md §4): (K0 + N·q)·B^p / D. The encoder finds
+A **scaled grid** is N fine points of B^p / D (SPEC.md §3): (K0 + N·q)·B^p / D. The encoder finds
 one two ways, after the block has its decimal or power-of-two grid (§5.3, §5.5).
 
 **The index gcd** (`grids` rational). N = the gcd of the block's indices q on its own grid:
@@ -747,7 +747,7 @@ decimal:       K0   = floor(lo · 10^-p + 0.5)       anchor = K0
 - **Range:** in both grids 0 ≤ q[i] ≤ L ≤ 65,535 (§5.1), and q = 0 at the minimum.
 - When decimal detection succeeds, its candidate pass has already computed these q; they are reused.
 - A scaled grid (§5.4) divides these q by N, or takes the rational search's own.
-- **An unsnapped anchor from another writer** decodes correctly (SPEC.md §4). Updating such a
+- **An unsnapped anchor from another writer** decodes correctly (SPEC.md §3, §5). Updating such a
   block costs at most half a step on its first straddling update; the bound of §6 holds from then
   on.
 
@@ -775,7 +775,7 @@ order = the k with the smallest v_k; ties go to the lower order
 ### 5.7 Residuals
 
 The block's indices so far run from 0 (its minimum) to m ≤ 65,535. They become signed indices
-around a reference index c, and the anchor moves to c (SPEC.md §4):
+around a reference index c, and the anchor moves to c (SPEC.md §5):
 
 ```
 c = round(mean of q within 3 mean absolute deviations of mean q)  for order 0;   c = q[0]  for orders 1–3
@@ -783,7 +783,7 @@ c = clamp(c, max(0, m − 32767), min(m, 32768))         # every q − c in [−
 q = q − c;  anchor: power of two (k + c)·2^e, k = anchor / 2^e;  decimal K0 + c;  scaled K0 + N·c
 ```
 
-then the residuals of the order picked in §5.6, mod 2^16 and zigzagged, as specified in SPEC.md §4.
+then the residuals of the order picked in §5.6, mod 2^16 and zigzagged, as specified in SPEC.md §5.
 
 - **Why.** An order-0 block's residuals are its indices, and from the minimum they sat at an
   offset of their own in each block, which a block group's zstd Huffman tables see as a mixture:
