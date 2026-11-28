@@ -264,8 +264,8 @@ def write_spec() -> None:
 
 def write_experiments() -> None:
     intro = """<p>Side experiments, synthetic stress tests, and applied case studies that informed the design of
-<code>fluxcode</code> and <code>fluxprune</code>. These sit outside the main value, time, and cardinality benchmarks
-so you can dig into extreme behaviors and design history when you want to.</p>"""
+<code>fluxcode</code> and <code>fluxprune</code>. These sit outside the main value, time, multi-series, and
+cardinality benchmarks so you can dig into extreme behaviors and design history when you want to.</p>"""
 
     cards = """<div class='card-grid'>
 <a class='card' href='codecs.html'>
@@ -314,7 +314,7 @@ either one on its own, or chain them together—pruning a high-volume series fir
   </div>
 </div>"""
 
-    cards = """<h2 id='explore'>Three dimensions, plus spec &amp; experiments</h2>
+    cards = """<h2 id='explore'>Four dimensions, plus spec &amp; experiments</h2>
 <div class='card-grid'>
 <a class='card' href='public.html'>
   <span class='tag'>Value compression</span>
@@ -327,6 +327,12 @@ either one on its own, or chain them together—pruning a high-volume series fir
   <h3>Timestamps</h3>
   <p>Exact and tolerance-rounded (<code>time_error</code>) timestamp storage across regular grids, gapped clocks,
   jittered sensors, and irregular event streams.</p>
+</a>
+<a class='card' href='series.html'>
+  <span class='tag'>Multi-series packing</span>
+  <h3>Multi-Series</h3>
+  <p>Packing tens to thousands of tagged sensors (temperature, pressure, flow, vibration, status) into a single
+  <code>fluxcode</code> block group with shape-based ordering, gated flushes, and lazy per-tag decoding.</p>
 </a>
 <a class='card' href='prune.html'>
   <span class='tag'>Cardinality reduction</span>
@@ -361,6 +367,13 @@ either one on its own, or chain them together—pruning a high-volume series fir
   <figcaption><b>Real-world compression ratios:</b> sample-weighted bits per sample across all 14 public dataset families
   compared against raw zstd and byte-shuffled zstd.
   <a href='public.html#summary'>View all 14 families &rarr;</a></figcaption>
+</figure>
+<figure class='figure-card'>
+  <a href='series.html#compression'><img src='series-size.svg' alt='Tagged multi-series block group size vs separate groups'></a>
+  <figcaption><b>Multi-series packing (<code>encode_tagged</code>):</b> size change of one tagged block group vs.
+  separate flushed block groups across 8 mixed-sensor plant and real-world workloads (shape ordering saves 5–6% on
+  300 plant tags and 71% on 1,000 sparse tags).
+  <a href='series.html'>View multi-series report &rarr;</a></figcaption>
 </figure>
 <figure class='figure-card'>
   <a href='prune.html#curves'><img src='prune-curves.svg' alt='Fluxprune error vs points kept'></a>

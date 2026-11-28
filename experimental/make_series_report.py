@@ -1,0 +1,363 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Garry Boyer
+"""Generate the Multi-Series report (report/series.html + series-*.svg) from bench/MULTISERIES_results.json.
+
+    cd experimental && uv run python make_series_report.py
+"""
+
+from __future__ import annotations
+
+import html
+import json
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+from tslab.report.page import collapsible_table, save_fig, shell
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+OUT = HERE / "report"
+RESULTS_JSON = REPO / "bench" / "MULTISERIES_results.json"
+
+SCENARIO_LABELS = {
+    "sparse-1d": "1,000 sparse tags\n(1–12 pts/day)",
+    "plant-mix-1h-10m": "300 plant tags\n(1 h, 10-min blks)",
+    "plant-mix-1h": "300 plant tags\n(1 h, 1 blk/tag)",
+    "plant-mix-exc-1d": "244 deadband tags\n(1 day, 3.4M pts)",
+    "appliances-8": "UCI Appliances\n(7 smooth + noise)",
+    "plant+waveforms": "Plant + 7 CWRU\nvibration waveforms",
+    "real-mixed": "Real mixed\n(39 sensors, 2.9M)",
+    "hydraulic-10cyc": "UCI Hydraulic rig\n(17 ch, 1–100 Hz)",
+}
+
+
+def pct_delta(val: float, ref: float) -> float:
+    return (val - ref) / ref * 100.0
+
+
+def fmt_pct(p: float) -> str:
+    sign = "+" if p > 0.05 else ("−" if p < -0.05 else "")
+    return f"{sign}{abs(p):.1f}%"
+
+
+def plot_size_comparison(rows: list[dict]) -> str:
+    """Horizontal bar chart: tagged multi-series size delta vs separate flushed groups (effort 4)."""
+    # Show dense/mixed scenarios on the left panel, and 1,000 sparse tags (-71%) as a dedicated
+    # callout panel so the x-axis isn't squashed by -71%.
+    sparse = [r for r in rows if r["scenario"] == "sparse-1d"]
+    others = [r for r in rows if r["scenario"] != "sparse-1d"]
+    # Sort others from biggest saving to largest overhead under shape ordering
+    others.sort(key=lambda r: pct_delta(r["tagged_shape"], r["separate"]))
+
+    fig, (ax_main, ax_sp) = plt.subplots(
+        1, 2, figsize=(10.5, 4.4), gridspec_kw={"width_ratios": [3.2, 1.15]}, constrained_layout=True
+    )
+
+    y = np.arange(len(others))
+    h = 0.25
+    inp = [pct_delta(r["tagged_input"], r["separate"]) for r in others]
+    tag = [pct_delta(r["tagged_tag"], r["separate"]) for r in others]
+    shp = [pct_delta(r["tagged_shape"], r["separate"]) for r in others]
+
+    ax_main.axvline(0.0, color="#555", lw=1.0, zorder=1)
+    ax_main.barh(y + h, inp, height=h, color="#b0bec5", label="input order", zorder=2)
+    ax_main.barh(y, tag, height=h, color="#64b5f6", label="tag order", zorder=2)
+    ax_main.barh(y - h, shp, height=h, color="#2a5bd7", label="shape order (default)", zorder=3)
+
+    for yi, val in zip(y, shp):
+        off = -0.25 if val < 0 else 0.25
+        ha = "right" if val < 0 else "left"
+        ax_main.text(
+            val + off,
+            yi - h,
+            fmt_pct(val),
+            va="center",
+            ha=ha,
+            fontsize=8.5,
+            fontweight="bold",
+            color="#1b3a8a",
+        )
+
+    ax_main.set_yticks(y)
+    ax_main.set_yticklabels([SCENARIO_LABELS.get(r["scenario"], r["scenario"]) for r in others], fontsize=8.5)
+    ax_main.invert_yaxis()
+    ax_main.set_xlabel("Size vs. separate flushed groups + raw tags (%) — lower is smaller", fontsize=9)
+    ax_main.set_title("Dense & mixed-sensor scenarios (effort 4)", fontsize=10, fontweight="bold")
+    ax_main.set_xlim(-8.8, 6.4)
+    ax_main.grid(axis="x", linestyle=":", alpha=0.5)
+    ax_main.legend(loc="lower left", fontsize=8, framealpha=0.9)
+
+    if sparse:
+        r = sparse[0]
+        vals = [
+            pct_delta(r["tagged_input"], r["separate"]),
+            pct_delta(r["tagged_tag"], r["separate"]),
+            pct_delta(r["tagged_shape"], r["separate"]),
+        ]
+        labels = ["input", "tag", "shape\n(default)"]
+        colors = ["#b0bec5", "#64b5f6", "#2a5bd7"]
+        xs = np.arange(3)
+        ax_sp.axhline(0.0, color="#555", lw=1.0)
+        bars = ax_sp.bar(xs, vals, width=0.55, color=colors, zorder=2)
+        for b, v in zip(bars, vals):
+            ax_sp.text(
+                b.get_x() + b.get_width() / 2,
+                v - 2.0,
+                fmt_pct(v),
+                ha="center",
+                va="top",
+                fontsize=8.5,
+                fontweight="bold",
+                color="#1b3a8a",
+            )
+        ax_sp.set_xticks(xs)
+        ax_sp.set_xticklabels(labels, fontsize=8.5)
+        ax_sp.set_ylim(-84, 5)
+        ax_sp.set_ylabel("Size vs. separate (%)", fontsize=9)
+        ax_sp.set_title("1,000 sparse tags\n(1–12 pts/day)", fontsize=10, fontweight="bold")
+        ax_sp.grid(axis="y", linestyle=":", alpha=0.5)
+
+    return save_fig(
+        fig,
+        OUT,
+        "series-size",
+        "Tagged multi-series block group size vs separate flushed groups across 8 workloads",
+    )
+
+
+def plot_decode_speed(rows: list[dict]) -> str:
+    """Decode speedup chart comparing separate groups vs tagged group + lazy .series() + 1-tag lookup."""
+    order = [
+        "sparse-1d",
+        "plant-mix-1h",
+        "plant-mix-1h-10m",
+        "hydraulic-10cyc",
+        "appliances-8",
+        "plant-mix-exc-1d",
+        "plant+waveforms",
+        "real-mixed",
+    ]
+    by_name = {r["scenario"]: r for r in rows}
+    ordered = [by_name[k] for k in order if k in by_name]
+
+    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(10.5, 4.2), constrained_layout=True)
+
+    # Left: Decode speedup (separate_s / tagged_s)
+    y = np.arange(len(ordered))
+    h = 0.26
+    sp_raw = [r["decode_separate_s"] / r["decode_tagged_s"] for r in ordered]
+    sp_one = [r["decode_separate_s"] / r["decode_tagged_one_s"] for r in ordered]
+    sp_all = [r["decode_separate_s"] / r["decode_tagged_all_s"] for r in ordered]
+
+    ax_l.axvline(1.0, color="#555", lw=1.0, linestyle="--")
+    ax_l.barh(y - h, sp_raw, height=h, color="#2a5bd7", label="decode_group + lazy .series()")
+    ax_l.barh(y, sp_one, height=h, color="#2e7d32", label="+ 1 tag lookup")
+    ax_l.barh(y + h, sp_all, height=h, color="#90a4ae", label="+ eager dict(series())")
+    for yi, v in zip(y, sp_raw):
+        ax_l.text(v + 0.12, yi - h, f"{v:.1f}×", va="center", ha="left", fontsize=8.5, fontweight="bold", color="#1b3a8a")
+
+    ax_l.set_yticks(y)
+    ax_l.set_yticklabels([SCENARIO_LABELS.get(r["scenario"], r["scenario"]) for r in ordered], fontsize=8.5)
+    ax_l.invert_yaxis()
+    ax_l.set_xlabel("Decode speedup vs. separate groups (higher is faster)", fontsize=9)
+    ax_l.set_title("Decode speedup (Rust, effort 4)", fontsize=10, fontweight="bold")
+    ax_l.set_xlim(0, max(sp_raw) * 1.18)
+    ax_l.grid(axis="x", linestyle=":", alpha=0.5)
+    ax_l.legend(loc="lower right", fontsize=8, framealpha=0.9)
+
+    # Right: Encode speedup (separate_s / tagged_s) at effort 1 and effort 4
+    enc_e1 = [r["e1_separate_enc_s"] / r["e1_tagged_enc_s"] for r in ordered]
+    enc_e4 = [r["e4_separate_enc_s"] / r["e4_tagged_enc_s"] for r in ordered]
+
+    ax_r.axvline(1.0, color="#555", lw=1.0, linestyle="--")
+    ax_r.barh(y - 0.17, enc_e4, height=0.32, color="#2a5bd7", label="effort 4 (default)")
+    ax_r.barh(y + 0.17, enc_e1, height=0.32, color="#7986cb", label="effort 1")
+    for yi, v in zip(y, enc_e4):
+        ax_r.text(v + 0.05, yi - 0.17, f"{v:.2f}×", va="center", ha="left", fontsize=8.5, color="#1b3a8a")
+
+    ax_r.set_yticks(y)
+    ax_r.set_yticklabels(["" for _ in ordered])
+    ax_r.invert_yaxis()
+    ax_r.set_xlabel("Encode speedup vs. separate groups (>1× faster)", fontsize=9)
+    ax_r.set_title("Encode speedup (Rust)", fontsize=10, fontweight="bold")
+    ax_r.set_xlim(0, max(max(enc_e4), max(enc_e1)) * 1.22)
+    ax_r.grid(axis="x", linestyle=":", alpha=0.5)
+    ax_r.legend(loc="lower right", fontsize=8, framealpha=0.9)
+
+    return save_fig(
+        fig,
+        OUT,
+        "series-speed",
+        "Rust encode and decode speedup of tagged multi-series groups vs separate groups",
+    )
+
+
+def build_size_table(rows: list[dict]) -> str:
+    trs = []
+    for r in rows:
+        sep = r["separate"]
+        inp_p = pct_delta(r["tagged_input"], sep)
+        tag_p = pct_delta(r["tagged_tag"], sep)
+        shp_p = pct_delta(r["tagged_shape"], sep)
+        cls = " class='best'" if shp_p <= 0 else ""
+        trs.append(
+            "<tr>"
+            f"<td><code>{html.escape(r['scenario'])}</code></td>"
+            f"<td>{r['series']:,}</td>"
+            f"<td>{r['samples']:,}</td>"
+            f"<td>{sep:,}</td>"
+            f"<td>{fmt_pct(inp_p)}</td>"
+            f"<td>{fmt_pct(tag_p)}</td>"
+            f"<td{cls}>{fmt_pct(shp_p)}</td>"
+            "</tr>"
+        )
+    return (
+        "<table><tr>"
+        "<th>Scenario</th><th>Series</th><th>Samples</th><th>Separate (B)</th>"
+        "<th>Input order</th><th>Tag order</th><th>Shape order (default)</th>"
+        "</tr>"
+        + "".join(trs)
+        + "</table>"
+    )
+
+
+def build_effort_table(rows: list[dict]) -> str:
+    trs = []
+    for r in rows:
+        e1_p = pct_delta(r["e1_tagged"], r["e1_separate"])
+        e2_p = pct_delta(r["e2_tagged"], r["e2_separate"])
+        e4_p = pct_delta(r["e4_tagged"], r["e4_separate"])
+        trs.append(
+            "<tr>"
+            f"<td><code>{html.escape(r['scenario'])}</code></td>"
+            f"<td>{fmt_pct(e1_p)}</td>"
+            f"<td>{fmt_pct(e2_p)}</td>"
+            f"<td>{fmt_pct(e4_p)}</td>"
+            f"<td>{r['e1_separate_enc_s']*1e3:.2f} / {r['e1_tagged_enc_s']*1e3:.2f} ms</td>"
+            f"<td>{r['e4_separate_enc_s']*1e3:.2f} / {r['e4_tagged_enc_s']*1e3:.2f} ms</td>"
+            "</tr>"
+        )
+    return (
+        "<table><tr>"
+        "<th>Scenario</th><th>e1 size</th><th>e2 size</th><th>e4 size</th>"
+        "<th>e1 encode (sep / tag)</th><th>e4 encode (sep / tag)</th>"
+        "</tr>"
+        + "".join(trs)
+        + "</table>"
+    )
+
+
+def build_decode_table(rows: list[dict]) -> str:
+    trs = []
+    for r in rows:
+        trs.append(
+            "<tr>"
+            f"<td><code>{html.escape(r['scenario'])}</code></td>"
+            f"<td>{r['decode_separate_s']*1e3:.2f} ms</td>"
+            f"<td>{r['decode_tagged_s']*1e3:.2f} ms</td>"
+            f"<td>{r['decode_tagged_view_s']*1e3:.2f} ms</td>"
+            f"<td>{r['decode_tagged_one_s']*1e3:.2f} ms</td>"
+            f"<td>{r['decode_tagged_all_s']*1e3:.2f} ms</td>"
+            "</tr>"
+        )
+    return (
+        "<table><tr>"
+        "<th>Scenario</th><th>Separate</th><th>Tagged</th>"
+        "<th>+ lazy <code>.series()</code></th><th>+ 1 tag lookup</th><th>+ eager <code>dict()</code></th>"
+        "</tr>"
+        + "".join(trs)
+        + "</table>"
+    )
+
+
+def main() -> None:
+    OUT.mkdir(exist_ok=True)
+    rows = json.loads(RESULTS_JSON.read_text(encoding="utf-8"))
+
+    size_img = plot_size_comparison(rows)
+    speed_img = plot_decode_speed(rows)
+
+    intro = """<p>A single <code>fluxcode</code> block group can pack tens to thousands of tagged series
+(e.g. <code>PLANT1.U3.TI-101A.PV</code>, <code>PIC-204B.SP</code>, vibration waveforms, and sparse status tags)
+into one self-describing blob via <code>fluxcode.encode_tagged(...)</code>, or tag a single series with
+<code>tag=...</code> on <code>encode_group</code>, <code>encode_blocks</code>, and <code>encode_time_blocks</code>.</p>
+<p class='muted'>Measured with the Rust codec (<code>fluxcode-rs</code> release build) on Apple M3 (AC power) from
+<a href='https://github.com/gboyer/fluxcode/blob/main/bench/MULTISERIES_RESULTS.md'><code>bench/MULTISERIES_RESULTS.md</code></a>.
+Design rationale in <a href='https://github.com/gboyer/fluxcode/blob/main/docs/design/multi-series.md'><code>docs/design/multi-series.md</code></a>.</p>"""
+
+    toc = [
+        ("compression", "Compression vs. separate groups", []),
+        ("speed", "Encode & decode speed", []),
+        ("design", "How multi-series groups work", []),
+        ("efforts", "Effort levels & open issues", []),
+    ]
+
+    body = f"""
+<h2 id='compression'>Compression vs. separate groups</h2>
+<p>Compared against storing each series in its own flushed block group (plus raw tag bytes), packing mixed plant
+sensors into one tagged group saves <b>5–6%</b> on 300 dense 1&nbsp;s tags, <b>1.2%</b> on a full day of 244
+deadband-archived tags (3.4M samples), and <b>71%</b> on 1,000 sparse status/alarm/setpoint tags (where per-group
+headers and zstd frames dominate). On small sets of large, strongly bimodal channels (such as the 17-channel
+1–100&nbsp;Hz UCI Hydraulic rig), sharing one group-wide byte/bit-plane flag costs up to <b>+4.1%</b>.</p>
+<figure class='figure-card'>
+  {size_img}
+  <figcaption><b>Size delta vs. separate flushed groups (effort 4):</b> shape ordering (dark blue) beats both input
+  order and tag order on mixed-sensor plant workloads with unit-first hierarchical tag names.</figcaption>
+</figure>
+{collapsible_table("Effort 4 size table (all 8 scenarios, input / tag / shape order)", build_size_table(rows))}
+
+<h2 id='speed'>Encode &amp; decode speed</h2>
+<p>Fewer zstd frames and zero-copy body assembly (<code>write_body_from_series</code>) make decoding
+<b>1.7× faster</b> on 300 dense plant tags and <b>6.2× faster</b> on 1,000 sparse tags. Because
+<code>DecodedGroup.series()</code> returns a lazy read-only <code>Mapping[str, DecodedGroup]</code> view that slices
+parent NumPy arrays on demand, reading a single tag out of 1,000 takes <b>0.28&nbsp;ms</b> (vs. 1.15&nbsp;ms for eager
+dict construction and 1.48&nbsp;ms for 1,000 separate groups).</p>
+<figure class='figure-card'>
+  {speed_img}
+  <figcaption><b>Rust encode &amp; decode speedup:</b> tagged multi-series groups vs. separate flushed groups
+  (best of 3–7 runs, single thread).</figcaption>
+</figure>
+{collapsible_table("Decode timing breakdown (effort 4, Rust, ms)", build_decode_table(rows))}
+
+<h2 id='design'>How multi-series groups work</h2>
+<ul>
+  <li><b>Backward-compatible wire format (<a href='spec.html'>SPEC.md</a>):</b> header flags bit 5 (<code>0x20</code>)
+  marks a tagged group and appends <code>num_series</code> (<code>uint16</code>, 1..65,535) for a 10-byte header.
+  Untagged groups remain byte-for-byte unchanged.</li>
+  <li><b>Series table:</b> at the start of the decompressed body, byte-planed <code>uint16</code>
+  <code>series_block_counts</code> followed by unique NUL-terminated UTF-8 tags (1–255 bytes).</li>
+  <li><b>Per-series time chains:</b> <code>time_starts</code> restarts at the first block of every series, so
+  timestamps only need to be non-decreasing <em>within</em> each series and series may overlap freely;
+  <code>group_time_step</code> still factors out common coarse ticks across all within-series increases and steps.</li>
+  <li><b>O(n) shape ordering:</b> the encoder sorts series by <code>(p95, mean)</code> residual bit width (from a
+  17-bin histogram, tie-broken by tag) so narrow and wide sensors cluster cleanly in the residual planes regardless of
+  tag naming convention. Callers can also request <code>order="tag"</code> or <code>order="input"</code>.</li>
+  <li><b>Three-part gated flush policy (efforts 1–9):</b> always flush after the series table; flush dense residual
+  planes ≥ 1&nbsp;KiB; and flush at series boundaries inside residual planes when both sides are ≥ 16&nbsp;KiB so large
+  unlike sensors get independent zstd Huffman tables with no wire-format change.</li>
+</ul>
+
+<h2 id='efforts'>Effort levels &amp; open issues</h2>
+<p>At default <code>effort=4</code>, the encoder compresses both byte-plane and bit-plane layouts and keeps the
+smaller frame. At non-default <code>effort=1</code> and <code>effort=2</code>, the single-pass 1% wide-residual
+heuristic can pick bit planes when a mostly smooth group contains a single high-entropy channel (e.g., UCI Appliances
+is +9.6% / +10.1% larger at efforts 1–2, vs. −0.9% at effort 4). On very large multi-megabyte groups
+(<code>plant-mix-exc-1d</code>, 3.4M samples), encoding one tagged group is ~23% slower than 244 separate groups,
+likely due to zstd's larger <code>windowLog</code>.</p>
+{collapsible_table("Efforts 1, 2, 4 comparison (size vs. separate & encode times)", build_effort_table(rows))}
+"""
+
+    (OUT / "series.html").write_text(
+        shell("Multi-Series Tagged Block Groups", intro, toc, body, active="series"),
+        encoding="utf-8",
+    )
+    print(f"Wrote {OUT / 'series.html'}")
+
+
+if __name__ == "__main__":
+    main()

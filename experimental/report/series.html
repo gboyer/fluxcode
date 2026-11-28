@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Multi-Series Tagged Block Groups</title><style>
+:root{--bg:#fff;--fg:#1a1a1a;--muted:#666;--line:#ddd;--surface:#f7f7f8;--surface-hover:#eeeef0;--accent:#2a5bd7;--accent-bg:#eaf0ff;--hl:#dcefdc;--l1:#e8f3e8;--l2:#fff3cc;--l3:#ffe0cc;--l4:#ffcccc}
+@media (prefers-color-scheme:dark){:root{--bg:#161616;--fg:#e8e8e8;--muted:#999;--line:#333;--surface:#202022;--surface-hover:#2a2a2e;--accent:#7aa2ff;--accent-bg:#1c2740;--hl:#254025;--l1:#1f2e1f;--l2:#3a3418;--l3:#40291a;--l4:#452020}}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,sans-serif;max-width:1200px;margin:0 auto;padding:0 20px 48px}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+header.site-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;margin-bottom:20px;border-bottom:1px solid var(--line)}
+header.site-header .brand{font-weight:700;font-size:16px;color:var(--fg);letter-spacing:-0.01em}
+header.site-header .brand:hover{text-decoration:none}
+nav.site-nav{display:flex;flex-wrap:wrap;gap:4px}
+nav.site-nav a{padding:4px 10px;border-radius:6px;font-size:13.5px;color:var(--muted);font-weight:500}
+nav.site-nav a:hover{background:var(--surface-hover);color:var(--fg);text-decoration:none}
+nav.site-nav a.active{background:var(--accent-bg);color:var(--accent);font-weight:600}
+h1{font-size:28px;line-height:1.2;margin:8px 0 12px;letter-spacing:-0.02em}
+h2{margin-top:36px;border-top:1px solid var(--line);padding-top:16px;font-size:20px}
+h3{margin-top:24px;font-size:16.5px}
+table{border-collapse:collapse;margin:8px 0 12px;font-size:13.5px;font-variant-numeric:tabular-nums;display:block;overflow-x:auto}
+th,td{border:1px solid var(--line);padding:4px 8px;text-align:right;white-space:nowrap}
+th{background:var(--surface)}
+th:first-child,td:first-child,td.l,th.l{text-align:left}
+td.best{background:var(--hl);font-weight:600}
+td.r1{background:var(--l1)}td.r2{background:var(--l2)}td.r3{background:var(--l3)}td.r4{background:var(--l4)}
+tr.fam td:first-child{border-left:4px solid var(--c,var(--line))}
+img{max-width:100%;height:auto;background:#fff;border-radius:4px}
+nav.toc{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:18px 0 24px}
+nav.toc h2{margin:0 0 8px;padding:0;border:0;font-size:14px;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted)}
+nav.toc ul{columns:2;list-style:none;padding-left:0;margin:0;font-size:14px}
+nav.toc li{margin:3px 0;break-inside:avoid}
+nav.toc ul ul{columns:1;padding-left:16px;font-size:13px}
+@media (max-width:640px){nav.toc ul{columns:1}}
+details.data-table{margin:12px 0 18px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+details.data-table>summary{cursor:pointer;padding:8px 12px;font-size:13.5px;font-weight:500;color:var(--muted);user-select:none}
+details.data-table>summary:hover{color:var(--fg)}
+details.data-table[open]>summary{border-bottom:1px solid var(--line);color:var(--fg)}
+details.data-table>.table-wrap{padding:8px 12px;background:var(--bg);border-radius:0 0 6px 6px}
+.two-col{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin:18px 0 20px}
+.pillar{padding:16px 18px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.pillar h3{margin:0 0 6px;font-size:17px}
+.pillar p{margin:0;font-size:14px;color:var(--muted);line-height:1.5}
+.pillar p strong,.pillar p b{color:var(--fg)}
+.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px;margin:20px 0 28px}
+.card{display:block;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);transition:border-color 0.15s}
+.card:hover{border-color:var(--accent);text-decoration:none}
+.card .tag{display:inline-block;font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);margin-bottom:4px}
+.card h3{margin:0 0 6px;font-size:16px;color:var(--accent)}
+.card p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.45}
+.figure-card{margin:18px 0 24px;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.figure-card figcaption{margin-top:8px;font-size:13.5px;color:var(--muted)}
+pre{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto;font-size:13px;line-height:1.45}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.9em}
+pre code{font-size:13px}
+blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--line);color:var(--muted)}
+hr{border:0;border-top:1px solid var(--line);margin:24px 0}
+.muted{color:var(--muted)}
+</style></head><body>
+<header class='site-header'><a class='brand' href='index.html'>fluxcode</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html'>Overview</a><a href='public.html'>Benchmarks</a><a href='time.html'>Timestamps</a><a href='series.html' class='active'>Multi-Series</a><a href='prune.html'>Fluxprune</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
+<h1>Multi-Series Tagged Block Groups</h1>
+<p>A single <code>fluxcode</code> block group can pack tens to thousands of tagged series
+(e.g. <code>PLANT1.U3.TI-101A.PV</code>, <code>PIC-204B.SP</code>, vibration waveforms, and sparse status tags)
+into one self-describing blob via <code>fluxcode.encode_tagged(...)</code>, or tag a single series with
+<code>tag=...</code> on <code>encode_group</code>, <code>encode_blocks</code>, and <code>encode_time_blocks</code>.</p>
+<p class='muted'>Measured with the Rust codec (<code>fluxcode-rs</code> release build) on Apple M3 (AC power) from
+<a href='https://github.com/gboyer/fluxcode/blob/main/bench/MULTISERIES_RESULTS.md'><code>bench/MULTISERIES_RESULTS.md</code></a>.
+Design rationale in <a href='https://github.com/gboyer/fluxcode/blob/main/docs/design/multi-series.md'><code>docs/design/multi-series.md</code></a>.</p>
+<nav class='toc'><h2 id='contents'>Contents</h2><ul><li><a href='#compression'>Compression vs. separate groups</a></li><li><a href='#speed'>Encode &amp; decode speed</a></li><li><a href='#design'>How multi-series groups work</a></li><li><a href='#efforts'>Effort levels &amp; open issues</a></li></ul></nav>
+
+<h2 id='compression'>Compression vs. separate groups</h2>
+<p>Compared against storing each series in its own flushed block group (plus raw tag bytes), packing mixed plant
+sensors into one tagged group saves <b>5–6%</b> on 300 dense 1&nbsp;s tags, <b>1.2%</b> on a full day of 244
+deadband-archived tags (3.4M samples), and <b>71%</b> on 1,000 sparse status/alarm/setpoint tags (where per-group
+headers and zstd frames dominate). On small sets of large, strongly bimodal channels (such as the 17-channel
+1–100&nbsp;Hz UCI Hydraulic rig), sharing one group-wide byte/bit-plane flag costs up to <b>+4.1%</b>.</p>
+<figure class='figure-card'>
+  <img src='series-size.svg' alt='Tagged multi-series block group size vs separate flushed groups across 8 workloads'>
+  <figcaption><b>Size delta vs. separate flushed groups (effort 4):</b> shape ordering (dark blue) beats both input
+  order and tag order on mixed-sensor plant workloads with unit-first hierarchical tag names.</figcaption>
+</figure>
+<details class='data-table'><summary>Effort 4 size table (all 8 scenarios, input / tag / shape order)</summary><div class='table-wrap'><table><tr><th>Scenario</th><th>Series</th><th>Samples</th><th>Separate (B)</th><th>Input order</th><th>Tag order</th><th>Shape order (default)</th></tr><tr><td><code>plant-mix-1h</code></td><td>300</td><td>1,080,000</td><td>588,782</td><td>−3.7%</td><td>−4.1%</td><td class='best'>−5.0%</td></tr><tr><td><code>plant-mix-1h-10m</code></td><td>300</td><td>1,080,000</td><td>599,581</td><td>−4.9%</td><td>−5.1%</td><td class='best'>−6.0%</td></tr><tr><td><code>plant-mix-exc-1d</code></td><td>244</td><td>3,430,657</td><td>4,783,762</td><td>+0.1%</td><td>−0.4%</td><td class='best'>−1.2%</td></tr><tr><td><code>sparse-1d</code></td><td>1,000</td><td>9,958</td><td>105,163</td><td>−67.8%</td><td>−70.6%</td><td class='best'>−71.0%</td></tr><tr><td><code>hydraulic-10cyc</code></td><td>17</td><td>436,800</td><td>240,292</td><td>+4.0%</td><td>+4.6%</td><td>+4.1%</td></tr><tr><td><code>plant+waveforms</code></td><td>307</td><td>3,360,000</td><td>3,395,942</td><td>−0.3%</td><td>−0.3%</td><td class='best'>−0.5%</td></tr><tr><td><code>real-mixed</code></td><td>39</td><td>2,931,800</td><td>3,163,874</td><td>+1.0%</td><td>+1.2%</td><td>+1.0%</td></tr><tr><td><code>appliances-8</code></td><td>8</td><td>152,000</td><td>68,655</td><td>−1.1%</td><td>−1.1%</td><td class='best'>−0.9%</td></tr></table></div></details>
+
+<h2 id='speed'>Encode &amp; decode speed</h2>
+<p>Fewer zstd frames and zero-copy body assembly (<code>write_body_from_series</code>) make decoding
+<b>1.7× faster</b> on 300 dense plant tags and <b>6.2× faster</b> on 1,000 sparse tags. Because
+<code>DecodedGroup.series()</code> returns a lazy read-only <code>Mapping[str, DecodedGroup]</code> view that slices
+parent NumPy arrays on demand, reading a single tag out of 1,000 takes <b>0.28&nbsp;ms</b> (vs. 1.15&nbsp;ms for eager
+dict construction and 1.48&nbsp;ms for 1,000 separate groups).</p>
+<figure class='figure-card'>
+  <img src='series-speed.svg' alt='Rust encode and decode speedup of tagged multi-series groups vs separate groups'>
+  <figcaption><b>Rust encode &amp; decode speedup:</b> tagged multi-series groups vs. separate flushed groups
+  (best of 3–7 runs, single thread).</figcaption>
+</figure>
+<details class='data-table'><summary>Decode timing breakdown (effort 4, Rust, ms)</summary><div class='table-wrap'><table><tr><th>Scenario</th><th>Separate</th><th>Tagged</th><th>+ lazy <code>.series()</code></th><th>+ 1 tag lookup</th><th>+ eager <code>dict()</code></th></tr><tr><td><code>plant-mix-1h</code></td><td>2.31 ms</td><td>1.42 ms</td><td>1.44 ms</td><td>1.38 ms</td><td>1.67 ms</td></tr><tr><td><code>plant-mix-1h-10m</code></td><td>2.33 ms</td><td>1.47 ms</td><td>1.46 ms</td><td>1.47 ms</td><td>1.73 ms</td></tr><tr><td><code>plant-mix-exc-1d</code></td><td>17.44 ms</td><td>15.07 ms</td><td>14.94 ms</td><td>14.99 ms</td><td>15.25 ms</td></tr><tr><td><code>sparse-1d</code></td><td>1.48 ms</td><td>0.24 ms</td><td>0.24 ms</td><td>0.28 ms</td><td>1.15 ms</td></tr><tr><td><code>hydraulic-10cyc</code></td><td>0.75 ms</td><td>0.60 ms</td><td>0.60 ms</td><td>0.61 ms</td><td>0.62 ms</td></tr><tr><td><code>plant+waveforms</code></td><td>9.64 ms</td><td>9.15 ms</td><td>9.13 ms</td><td>9.17 ms</td><td>9.44 ms</td></tr><tr><td><code>real-mixed</code></td><td>8.66 ms</td><td>9.06 ms</td><td>9.06 ms</td><td>9.01 ms</td><td>9.10 ms</td></tr><tr><td><code>appliances-8</code></td><td>0.32 ms</td><td>0.27 ms</td><td>0.27 ms</td><td>0.28 ms</td><td>0.28 ms</td></tr></table></div></details>
+
+<h2 id='design'>How multi-series groups work</h2>
+<ul>
+  <li><b>Backward-compatible wire format (<a href='spec.html'>SPEC.md</a>):</b> header flags bit 5 (<code>0x20</code>)
+  marks a tagged group and appends <code>num_series</code> (<code>uint16</code>, 1..65,535) for a 10-byte header.
+  Untagged groups remain byte-for-byte unchanged.</li>
+  <li><b>Series table:</b> at the start of the decompressed body, byte-planed <code>uint16</code>
+  <code>series_block_counts</code> followed by unique NUL-terminated UTF-8 tags (1–255 bytes).</li>
+  <li><b>Per-series time chains:</b> <code>time_starts</code> restarts at the first block of every series, so
+  timestamps only need to be non-decreasing <em>within</em> each series and series may overlap freely;
+  <code>group_time_step</code> still factors out common coarse ticks across all within-series increases and steps.</li>
+  <li><b>O(n) shape ordering:</b> the encoder sorts series by <code>(p95, mean)</code> residual bit width (from a
+  17-bin histogram, tie-broken by tag) so narrow and wide sensors cluster cleanly in the residual planes regardless of
+  tag naming convention. Callers can also request <code>order="tag"</code> or <code>order="input"</code>.</li>
+  <li><b>Three-part gated flush policy (efforts 1–9):</b> always flush after the series table; flush dense residual
+  planes ≥ 1&nbsp;KiB; and flush at series boundaries inside residual planes when both sides are ≥ 16&nbsp;KiB so large
+  unlike sensors get independent zstd Huffman tables with no wire-format change.</li>
+</ul>
+
+<h2 id='efforts'>Effort levels &amp; open issues</h2>
+<p>At default <code>effort=4</code>, the encoder compresses both byte-plane and bit-plane layouts and keeps the
+smaller frame. At non-default <code>effort=1</code> and <code>effort=2</code>, the single-pass 1% wide-residual
+heuristic can pick bit planes when a mostly smooth group contains a single high-entropy channel (e.g., UCI Appliances
+is +9.6% / +10.1% larger at efforts 1–2, vs. −0.9% at effort 4). On very large multi-megabyte groups
+(<code>plant-mix-exc-1d</code>, 3.4M samples), encoding one tagged group is ~23% slower than 244 separate groups,
+likely due to zstd's larger <code>windowLog</code>.</p>
+<details class='data-table'><summary>Efforts 1, 2, 4 comparison (size vs. separate &amp; encode times)</summary><div class='table-wrap'><table><tr><th>Scenario</th><th>e1 size</th><th>e2 size</th><th>e4 size</th><th>e1 encode (sep / tag)</th><th>e4 encode (sep / tag)</th></tr><tr><td><code>plant-mix-1h</code></td><td>−5.3%</td><td>−5.2%</td><td>−5.0%</td><td>7.98 / 8.06 ms</td><td>10.86 / 10.26 ms</td></tr><tr><td><code>plant-mix-1h-10m</code></td><td>−6.4%</td><td>−6.3%</td><td>−6.0%</td><td>8.43 / 8.89 ms</td><td>11.35 / 10.81 ms</td></tr><tr><td><code>plant-mix-exc-1d</code></td><td>+1.3%</td><td>+1.3%</td><td>−1.2%</td><td>29.45 / 36.18 ms</td><td>49.42 / 60.93 ms</td></tr><tr><td><code>sparse-1d</code></td><td>−71.6%</td><td>−71.5%</td><td>−71.0%</td><td>8.15 / 4.27 ms</td><td>9.38 / 4.38 ms</td></tr><tr><td><code>hydraulic-10cyc</code></td><td>+2.6%</td><td>+1.3%</td><td>+4.1%</td><td>4.46 / 5.14 ms</td><td>5.33 / 5.86 ms</td></tr><tr><td><code>plant+waveforms</code></td><td>−0.6%</td><td>−0.6%</td><td>−0.5%</td><td>31.90 / 35.71 ms</td><td>43.10 / 46.15 ms</td></tr><tr><td><code>real-mixed</code></td><td>+0.5%</td><td>+0.4%</td><td>+1.0%</td><td>30.67 / 35.06 ms</td><td>40.68 / 46.07 ms</td></tr><tr><td><code>appliances-8</code></td><td>+9.6%</td><td>+10.1%</td><td>−0.9%</td><td>1.34 / 1.46 ms</td><td>1.76 / 1.90 ms</td></tr></table></div></details>
+
+</body></html>

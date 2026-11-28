@@ -14,6 +14,7 @@ SITE_NAV = [
     ("overview", "Overview", "index.html"),
     ("benchmarks", "Benchmarks", "public.html"),
     ("time", "Timestamps", "time.html"),
+    ("series", "Multi-Series", "series.html"),
     ("prune", "Fluxprune", "prune.html"),
     ("spec", "Spec", "spec.html"),
     ("experiments", "Experiments", "experiments.html"),
