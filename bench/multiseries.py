@@ -30,9 +30,12 @@ from fluxcode import _compress
 
 NS = 1_000_000_000
 T0 = 1_790_035_200 * NS  # 2026-09-22 00:00 UTC
+REPO = Path(__file__).resolve().parents[1]
+_LOCAL_DATA = REPO / "experimental" / "public_datasets" / "data"
+_HOME_DATA = Path.home() / "fluxcode" / "experimental" / "public_datasets" / "data"
 DATA = Path(
     os.environ.get("FLUXCODE_DATA_DIR")
-    or Path.home() / "fluxcode/experimental/public_datasets/data"
+    or (_LOCAL_DATA if _LOCAL_DATA.exists() else _HOME_DATA)
 )
 
 
@@ -273,7 +276,11 @@ def hydraulic(cycles: int = 10) -> list[Series]:
 def _public(loader: str) -> list:
     import importlib
 
-    sys.path.insert(0, str(Path.home() / "fluxcode/experimental/public_datasets"))
+    pub_dir = REPO / "experimental" / "public_datasets"
+    if not pub_dir.exists():
+        pub_dir = Path.home() / "fluxcode" / "experimental" / "public_datasets"
+    if str(pub_dir) not in sys.path:
+        sys.path.insert(0, str(pub_dir))
     os.environ.setdefault("FLUXCODE_DATA_DIR", str(DATA))
     analyze = importlib.import_module("analyze")
 
@@ -372,39 +379,50 @@ def scenarios(quick: bool) -> list[Scenario]:
 # ---------------------------------------------------------------------------
 
 
-def best_time(fn, reps: int) -> float:
+def best_time(fn, min_reps: int = 5, min_seconds: float = 0.05) -> float:
     fn()
     best = float("inf")
-    for _ in range(reps):
+    total = 0.0
+    count = 0
+    while count < min_reps or total < min_seconds:
         t0 = time.perf_counter()
         fn()
-        best = min(best, time.perf_counter() - t0)
+        dt = time.perf_counter() - t0
+        best = min(best, dt)
+        total += dt
+        count += 1
     return best
 
 
-def encode_tagged(
-    sc: Scenario, params: fluxcode.Params, order: Literal["shape", "tag", "input"]
-) -> fluxcode.EncodedGroup:
-    return fluxcode.encode_tagged(
-        {s.tag: s.values for s in sc.series},
-        params,
-        block_sizes={s.tag: s.sizes for s in sc.series},
-        times={s.tag: s.ticks.view("datetime64[ns]") for s in sc.series},
-        order=order,
-    )
+def _prep_inputs(sc: Scenario):
+    values_map = {s.tag: s.values for s in sc.series}
+    sizes_map = {s.tag: s.sizes for s in sc.series}
+    times_map = {s.tag: s.ticks.view("datetime64[ns]") for s in sc.series}
+    sep_items = [(s.values, s.sizes, s.ticks.view("datetime64[ns]")) for s in sc.series]
+    return values_map, sizes_map, times_map, sep_items
 
 
-def encode_separate(sc: Scenario, params: fluxcode.Params) -> list[bytes]:
-    return [
-        fluxcode.encode_blocks(
-            s.values, s.sizes, params, times=s.ticks.view("datetime64[ns]")
-        ).payload
-        for s in sc.series
-    ]
-
-
-def run(sc: Scenario, reps: int) -> dict:
+def run(sc: Scenario, min_reps: int) -> dict:
     tag_bytes = sum(len(s.tag.encode()) + 1 for s in sc.series)
+    values_map, sizes_map, times_map, sep_items = _prep_inputs(sc)
+
+    def enc_tagged(
+        params: fluxcode.Params, order: Literal["shape", "tag", "input"]
+    ) -> fluxcode.EncodedGroup:
+        return fluxcode.encode_tagged(
+            values_map,
+            params,
+            block_sizes=sizes_map,
+            times=times_map,
+            order=order,
+        )
+
+    def enc_separate(params: fluxcode.Params) -> list[bytes]:
+        return [
+            fluxcode.encode_blocks(v, sz, params, times=t).payload
+            for v, sz, t in sep_items
+        ]
+
     row: dict = {
         "scenario": sc.name,
         "note": sc.note,
@@ -414,42 +432,42 @@ def run(sc: Scenario, reps: int) -> dict:
         "tag_bytes": tag_bytes,
     }
     p4 = fluxcode.Params(effort=4)
-    sep4 = encode_separate(sc, p4)
+    sep4 = enc_separate(p4)
     row["separate"] = sum(len(g) for g in sep4) + tag_bytes
     for order in ("input", "tag", "shape"):
-        g = encode_tagged(sc, p4, order).payload
+        g = enc_tagged(p4, order).payload
         row[f"tagged_{order}"] = len(g)
         row[f"tagged_{order}_byte_planes"] = bool(g[1] & 1)
 
     for effort in (1, 2, 4):
         params = fluxcode.Params(effort=effort)
         key = f"e{effort}"
-        g = encode_tagged(sc, params, "shape").payload
+        g = enc_tagged(params, "shape").payload
         row[f"{key}_tagged"] = len(g)
         row[f"{key}_tagged_enc_s"] = best_time(
-            lambda p=params: encode_tagged(sc, p, "shape"), reps
+            lambda p=params: enc_tagged(p, "shape"), min_reps
         )
-        sep = sep4 if effort == 4 else encode_separate(sc, params)
+        sep = sep4 if effort == 4 else enc_separate(params)
         row[f"{key}_separate"] = sum(len(x) for x in sep) + tag_bytes
         row[f"{key}_separate_enc_s"] = best_time(
-            lambda p=params: encode_separate(sc, p), reps
+            lambda p=params: enc_separate(p), min_reps
         )
 
     # Decode times at effort 4 (shape order)
-    g = encode_tagged(sc, p4, "shape").payload
+    g = enc_tagged(p4, "shape").payload
     probe_tag = sc.series[len(sc.series) // 2].tag
-    row["decode_tagged_s"] = best_time(lambda: fluxcode.decode_group(g), reps)
+    row["decode_tagged_s"] = best_time(lambda: fluxcode.decode_group(g), min_reps)
     row["decode_tagged_view_s"] = best_time(
-        lambda: fluxcode.decode_group(g).series(), reps
+        lambda: fluxcode.decode_group(g).series(), min_reps
     )
     row["decode_tagged_one_s"] = best_time(
-        lambda: fluxcode.decode_group(g).series()[probe_tag], reps
+        lambda: fluxcode.decode_group(g).series()[probe_tag], min_reps
     )
     row["decode_tagged_all_s"] = best_time(
-        lambda: dict(fluxcode.decode_group(g).series().items()), reps
+        lambda: dict(fluxcode.decode_group(g).series().items()), min_reps
     )
     row["decode_separate_s"] = best_time(
-        lambda: [fluxcode.decode_group(x) for x in sep4], reps
+        lambda: [fluxcode.decode_group(x) for x in sep4], min_reps
     )
 
     # Round trip: every series decodes bit-identically to encoding it alone
@@ -474,9 +492,9 @@ def main() -> None:
     for sc in scenarios(args.quick):
         if args.only and sc.name not in args.only.split(","):
             continue
-        reps = 3 if sc.samples > 2_000_000 else 7
+        min_reps = 5
         t0 = time.perf_counter()
-        row = run(sc, reps)
+        row = run(sc, min_reps)
         print(
             json.dumps(
                 {

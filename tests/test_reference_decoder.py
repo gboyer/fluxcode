@@ -422,7 +422,7 @@ def test_reject_zstd_errors() -> None:
     hdr, body = _unpack_raw(good)
     cctx = zstandard.ZstdCompressor()
     chunks: list[bytes] = []
-    with cctx.stream_writer(_ListWriter(chunks), size=-1) as writer:
+    with cctx.stream_writer(_ListWriter(chunks), size=-1) as writer:  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
         writer.write(bytes(body))
     no_size_payload = bytes(hdr) + b"".join(chunks)
     with pytest.raises(ValueError):

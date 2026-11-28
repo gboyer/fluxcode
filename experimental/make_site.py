@@ -383,7 +383,7 @@ either one on its own, or chain them together—pruning a high-volume series fir
 </figure>
 <h2 id='docs'>Source &amp; documentation</h2>
 <ul>
-  <li><a href='https://github.com/gboyer/fluxcode'>GitHub repository</a> — Python packages (<code>fluxcode</code>, <code>fluxprune</code>), optional Rust extension, and test suite.</li>
+  <li><a href='https://github.com/gboyer/fluxcode'>GitHub repository</a> — Python packages (<code>fluxcode</code>, <code>fluxprune</code>), Rust codec (<code>fluxcode-core</code> / <code>fluxcode-rs</code>), and test suite.</li>
   <li><a href='spec.html'>Format specification</a> (<code>docs/SPEC.md</code>) — normative binary layout and design rationale.</li>
   <li><a href='https://github.com/gboyer/fluxcode/blob/main/docs/ENCODER.md'>Encoder design</a> (<code>docs/ENCODER.md</code>) — grid detection, noise floor, and predictor selection.</li>
   <li><a href='https://github.com/gboyer/fluxcode/blob/main/docs/TUNING.md'>Tuning guide</a> (<code>docs/TUNING.md</code>) — choosing <code>effort</code>, <code>noise_floor_sigma</code>, <code>time_error</code>, and grid modes.</li>

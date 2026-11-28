@@ -15,7 +15,7 @@
 use fluxcode_core::compress::ResidualLayout;
 use fluxcode_core::decoder::decode_group;
 use fluxcode_core::encoder::EncodeParams;
-use fluxcode_core::format::HEADER_BYTES;
+use fluxcode_core::format::{GROUP_FLAG_SERIES, HEADER_BYTES, SERIES_HEADER_BYTES};
 use fluxcode_core::grids::{GRIDS_BINARY, GRIDS_DECIMAL, GRIDS_RATIONAL, NO_FLOOR_EXP};
 use fluxcode_core::group::{encode_group, update_group};
 use fluxcode_core::time_blocks::{encode_time_blocks, replace_time_blocks, update_time_blocks};
@@ -161,9 +161,16 @@ fn mutate_and_recompress(payload: &[u8], cur: &mut ByteCursor<'_>) -> Option<Vec
     if payload.len() < HEADER_BYTES {
         return None;
     }
-    let mut header = [0u8; HEADER_BYTES];
-    header.copy_from_slice(&payload[..HEADER_BYTES]);
-    let frame = &payload[HEADER_BYTES..];
+    let hdr_len = if (payload[1] & GROUP_FLAG_SERIES) != 0 {
+        HEADER_BYTES + SERIES_HEADER_BYTES
+    } else {
+        HEADER_BYTES
+    };
+    if payload.len() < hdr_len {
+        return None;
+    }
+    let mut header = payload[..hdr_len].to_vec();
+    let frame = &payload[hdr_len..];
     let size = zstd_safe::get_frame_content_size(frame).ok()?? as usize;
     if size > 1 << 20 {
         return None;
@@ -178,7 +185,7 @@ fn mutate_and_recompress(payload: &[u8], cur: &mut ByteCursor<'_>) -> Option<Vec
         let flip_header = (cur.next_u8() & 1) == 0 || body.is_empty();
         let mask = cur.next_u8().max(1);
         if flip_header {
-            let idx = usize::from(cur.next_u8()) % HEADER_BYTES;
+            let idx = usize::from(cur.next_u8()) % hdr_len;
             header[idx] ^= mask;
         } else {
             let idx = usize::from(cur.next_u16()) % body.len();
@@ -188,7 +195,7 @@ fn mutate_and_recompress(payload: &[u8], cur: &mut ByteCursor<'_>) -> Option<Vec
 
     let mut compressed = vec![0u8; zstd_safe::compress_bound(body.len())];
     let clen = zstd_safe::compress(&mut compressed, &body, 1).ok()?;
-    let mut out = Vec::with_capacity(HEADER_BYTES + clen);
+    let mut out = Vec::with_capacity(hdr_len + clen);
     out.extend_from_slice(&header);
     out.extend_from_slice(&compressed[..clen]);
     Some(out)
@@ -231,6 +238,7 @@ fuzz_target!(|data: &[u8]| {
             init_layout,
             init_flush,
             &[1],
+            None,
         )
         .expect("initial untimed encode_group must succeed");
         let dec = decode_group(&enc.payload).expect("initial untimed decode_group must succeed");

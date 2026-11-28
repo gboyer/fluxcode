@@ -4,12 +4,12 @@ Bounded-error compression for float64 time series, built for scientific and engi
 
 Fluxcode compresses float64 streams into self-describing block groups with a hard per-sample error bound, while automatically detecting and preserving values on exact binary, decimal, or rational-step grids (such as `0.01`, `0.05`, thirds, or calibrated ADC counts) whenever the bit range allows.
 
-**Live benchmarks & documentation:** [gboyer.github.io/fluxcode/report/](https://gboyer.github.io/fluxcode/report/) — covering value compression ([Benchmarks](https://gboyer.github.io/fluxcode/report/public.html)), time compression ([Timestamps](https://gboyer.github.io/fluxcode/report/time.html)), cardinality reduction ([Fluxprune](https://gboyer.github.io/fluxcode/report/prune.html)), the [Format Specification](https://gboyer.github.io/fluxcode/report/spec.html), and [Experiments & Case Studies](https://gboyer.github.io/fluxcode/report/experiments.html) (synthetic edge cases, swinging-door historian, and rate control).
+**Live benchmarks & documentation:** [gboyer.github.io/fluxcode/report/](https://gboyer.github.io/fluxcode/report/) — covering value compression ([Benchmarks](https://gboyer.github.io/fluxcode/report/public.html)), time compression ([Timestamps](https://gboyer.github.io/fluxcode/report/time.html)), multi-series packing ([Multi-Series](https://gboyer.github.io/fluxcode/report/series.html)), cardinality reduction ([Fluxprune](https://gboyer.github.io/fluxcode/report/prune.html)), the [Format Specification](https://gboyer.github.io/fluxcode/report/spec.html), and [Experiments & Case Studies](https://gboyer.github.io/fluxcode/report/experiments.html) (synthetic edge cases, swinging-door historian, and rate control).
 
 ## Key properties
 
 - **Fast**: On a single Apple M3 core, fluxcode decodes at ~6.1 GiB/s and encodes at ~1.6 GiB/s at default effort (~2.1 GiB/s at `effort=1`), scaling to ~27 GiB/s decode across 8 threads. The codec is written in Rust (`fluxcode-core` + PyO3 `fluxcode-rs`) and releases the GIL across threads.
-- **Self-describing block groups**: Each block holds 0 to 65,535 samples (fixed-size blocks, explicit sizes, or fixed time durations for late/gapped arrivals). Blocks are grouped into a single zstd frame with bit- or byte-shuffled residuals; decoding needs only the payload bytes.
+- **Self-describing block groups & multi-series packing**: Each block holds 0 to 65,535 samples (fixed-size blocks, explicit sizes, or fixed time durations for late/gapped arrivals). Blocks are grouped into a single zstd frame with bit- or byte-shuffled residuals; decoding needs only the payload bytes. Multiple tagged series can also be packed into one group (`encode_tagged` / `DecodedGroup.series()`) while keeping every series bit-identical to standalone encoding.
 - **Per-block quantization & exact grids**: Each block quantizes to up to 2¹⁶ steps across its range. Blocks on exact decimal grids (`10^p`) or rational-step grids (`N / D` times a power of 10 or 2, `N, D ≤ 65,535`, with an offset — e.g. `0.05`, `0.18`, thirds, `10 V / 4095`) are detected automatically and round-trip bit for bit.
 - **Multi-order delta prediction**: Picks raw samples or 1st, 2nd, or 3rd differences per block by residual variance.
 - **Full IEEE 754 float64 range**: Round-trips `NaN` (canonical quiet NaN), `±inf`, subnormals, and extreme magnitudes; isolated outliers/error codes are escaped so they do not coarsen neighboring samples.
@@ -89,6 +89,15 @@ upd_tb = fluxcode.update_time_blocks(
 )
 assert fluxcode.decode_group(upd_tb.payload).block_sizes.tolist() == [1000] * 20
 
+# Multi-series tagged group: pack several series into one payload and read via lazy .series().
+tagged = fluxcode.encode_tagged(
+    {"TI-101": price, "PI-202": x[:5_000]},
+    block_sizes={"TI-101": [5_000], "PI-202": [2_500, 2_500]},
+)
+assert np.array_equal(
+    fluxcode.decode_group(tagged.payload).series()["TI-101"].values, price
+)
+
 # Long series: encode() splits into block groups; decode() accepts EncodedSeries or payloads.
 series = fluxcode.encode(np.tile(x, 5), block_len=1000, blocks_per_group=60)
 assert sum(len(d.values) for d in fluxcode.decode(series)) == 5 * x.size
@@ -100,16 +109,18 @@ This prints `5.77 bits/sample, max error 0.125`: the σ = 1 noise triggers the n
 
 All encode functions return per-block summary statistics alongside the compressed payload; decoding does not need them. A block group holds up to 65,535 blocks and 2²⁶ (67,108,864) samples.
 
-- `encode_group(samples, params=Params(), *, block_len, times=None, time_unit=None) -> EncodedGroup`
-  Encodes a 1D series into fixed-size blocks (`1..65,535`; final block may be short). Returns `EncodedGroup(payload, block_min, block_max, block_mean, block_start_times)`.
-- `encode_blocks(samples, block_sizes, params=Params(), *, times=None, time_unit=None) -> EncodedGroup`
+- `encode_group(samples, params=Params(), *, block_len, times=None, time_unit=None, tag=None) -> EncodedGroup`
+  Encodes a 1D series into fixed-size blocks (`1..65,535`; final block may be short). Pass `tag=` to store a series tag in the group. Returns `EncodedGroup(payload, block_min, block_max, block_mean, block_start_times, tags, series_block_counts)`.
+- `encode_blocks(samples, block_sizes, params=Params(), *, times=None, time_unit=None, tag=None) -> EncodedGroup`
   Encodes explicit block sizes (`0..65,535` each) from a flat sample array (like Arrow list arrays). Empty blocks get `NaN` stats and `NaT` start times; blocks of ≤ 8 samples skip analysis and use the finest step.
-- `encode_time_blocks(samples, times, params=Params(), *, start_time, block_duration, time_unit=None) -> EncodedGroup`
+- `encode_tagged(series, params=Params(), *, block_sizes, times=None, time_unit=None, order="shape") -> EncodedGroup`
+  Packs 1 to 65,535 tagged series into one block group (ordered by residual shape, tag, or input order), preserving bit-for-bit parity with encoding each series alone.
+- `encode_time_blocks(samples, times, params=Params(), *, start_time, block_duration, time_unit=None, tag=None) -> EncodedGroup`
   Partitions timed samples into fixed-duration buckets `[start_time + b·block_duration, start_time + (b+1)·block_duration)`. `start_time` and `block_duration` are not stored in the payload; keep them alongside the group (e.g. in its storage key).
 - `encode(samples, params=Params(), *, block_len, blocks_per_group, times=None, time_unit=None) -> EncodedSeries`
   Splits a long series into multiple block groups, returning `EncodedSeries(groups)` with flattening properties `payloads`, `block_min`, `block_max`, `block_mean`, and `block_start_times`.
 - `decode_group(payload) -> DecodedGroup` / `decode(groups) -> list[DecodedGroup]`
-  Returns `DecodedGroup(values, times, block_sizes)`. `times` is a `datetime64` array in the encoded unit (`s`, `ms`, `us`, or `ns`), or `None` if untimed.
+  Returns `DecodedGroup(values, times, block_sizes, tags, series_block_counts)`. `times` is a `datetime64` array in the encoded unit (`s`, `ms`, `us`, or `ns`), or `None` if untimed. For tagged groups, `decoded.series()` returns a lazy zero-copy `Mapping[str, DecodedGroup]` view by tag.
 - `update(payload, blocks, params=Params(), *, times=None, time_unit=None) -> UpdatedGroup`
   Replaces or appends whole blocks by index (`{index: samples}`) without decoding untouched blocks. Returns `UpdatedGroup(payload, indices, block_min, block_max, block_mean, block_start_times)` for the re-encoded blocks.
 - `update_time_blocks(payload, samples, times, params=Params(), *, start_time, block_duration, delete_ranges=None, time_unit=None) -> UpdatedGroup`
@@ -142,7 +153,7 @@ Timestamps must be naive (store UTC) and non-decreasing; duplicate timestamps ar
 | **all 15 signals (1.00 GiB)** | **4.76** | | **5.12** | **1.79** |
 | random walk on thirds (not in the 15) | 3.97 | 0% (exact) | 10.82 | 2.36 |
 
-Clean signals keep 16-bit range precision (≤ 0.0015% error); exact decimal and rational-step signals decode bit for bit; noisy blocks coarsen to 0.25σ (bounded by `min_quantize_bits` to < 1.6% of range). Against the default (`4.76` bits/sample at `5.12 µs/block`), `effort=1` gives `4.83` at `3.53 µs/block`, `effort=5` gives `4.66` at `5.96 µs/block`, and `effort=9` gives `4.62` at `22.87 µs/block`. Byte planes gain more at lower `max_quantize_bits` (see [Codec Comparison](https://gboyer.github.io/fluxcode/report/codecs.html#scatter-kinds)). Across 4 threads on M3, throughput reaches ~5.2 GB/s encode and ~14.7 GB/s decode (see [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for a 1,000-channel × 1-day stress run).
+Clean signals keep 16-bit range precision (≤ 0.0015% error); exact decimal and rational-step signals decode bit for bit; noisy blocks coarsen to 0.25σ (bounded by `min_quantize_bits` to < 1.6% of range). Efforts `3–8` now share the same plane-flushed default compression policy (with `effort=1` skipping the bit-vs-byte trial for faster encoding, and `effort=9` raising zstd to level 9; the table above is from the historical pre-flush snapshot in [bench/RESULTS.md](bench/RESULTS.md)). Byte planes gain more at lower `max_quantize_bits` (see [Codec Comparison](https://gboyer.github.io/fluxcode/report/codecs.html#scatter-kinds)). Across 4 threads on M3, throughput reaches ~5.2 GB/s encode and ~14.7 GB/s decode (see [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for a 1,000-channel × 1-day stress run).
 
 ### Real-world public datasets
 

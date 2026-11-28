@@ -28,6 +28,13 @@ Typical usage:
     # Explicit blocks of any size (a flat array and each block's size):
     encoded = fluxcode.encode_blocks(x, block_sizes=[1000, 998, 0, 1003])
 
+    # Pack multiple tagged series into one block group and access lazily by tag:
+    tagged = fluxcode.encode_tagged(
+        {"TI-101": x1, "PI-202": x2},
+        block_sizes={"TI-101": [1000], "PI-202": [1000]},
+    )
+    series_map = fluxcode.decode_group(tagged.payload).series()
+
     # Replace block 3 and append a block:
     updated = fluxcode.update(encoded.payload, {3: block3, 4: block4})
 

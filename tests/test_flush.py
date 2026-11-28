@@ -26,7 +26,7 @@ def test_every_effort_has_settings():
     assert sorted(_compress.EFFORTS) == list(EFFORTS)
     for bad in (0, MAX_EFFORT + 1, 5.0, True, "5"):
         with pytest.raises(ValueError, match="effort"):
-            Params(effort=bad)
+            Params(effort=bad)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize("kind", ["random-walk", "sin-9.87hz", "linear", "noisy-sine"])

@@ -255,7 +255,7 @@ def test_update_checks_time_unit_if_given():
     ):
         fluxcode.update(group, new, times=new_times, time_unit="us")
     with pytest.raises(ValueError, match="time_unit must be one of"):
-        fluxcode.update(group, new, times=new_times, time_unit="h")
+        fluxcode.update(group, new, times=new_times, time_unit="h")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
 
 def test_update_time_unit_on_a_group_without_times():

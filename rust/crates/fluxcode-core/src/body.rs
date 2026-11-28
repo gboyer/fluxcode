@@ -91,178 +91,18 @@ pub fn write_body(
     time_columns: Option<&EncodedTimeColumns>,
     layout: &BodyLayout,
 ) -> Result<Vec<u8>, String> {
-    let num_blocks = values.block_flags.len();
-    let has_time = time_columns.is_some();
-    if layout.total_time_low_bytes() != 0 && !has_time {
-        return Err("irregular time blocks require time columns".to_string());
-    }
-
-    let core_size = body_byte_size(num_blocks, layout, has_time);
-    let escaped_bytes = BYTES_PER_ESCAPED_VALUE * values.escaped_values.len();
-    let mut body = vec![0u8; core_size + escaped_bytes];
-
-    // 1. Metadata columns (flags, sizes, exponents, scales, anchors).
-    let sizes_col = block_sizes_start(num_blocks);
-    let exponents_col = grid_exponents_start(num_blocks);
-    let scales_col = grid_scales_start(num_blocks);
-    let anchors_col = block_anchors_start(num_blocks);
-
-    for block_idx in 0..num_blocks {
-        body[block_idx] = values.block_flags[block_idx];
-        put_byte_planed(
-            &mut body,
-            sizes_col,
-            num_blocks,
-            block_idx,
-            values.block_sizes[block_idx],
-            BYTES_PER_SIZE,
-        );
-        put_byte_planed(
-            &mut body,
-            exponents_col,
-            num_blocks,
-            block_idx,
-            values.grid_exponents[block_idx],
-            BYTES_PER_EXPONENT,
-        );
-        put_byte_planed(
-            &mut body,
-            scales_col,
-            num_blocks,
-            block_idx,
-            values.grid_scales[block_idx],
-            BYTES_PER_SCALE,
-        );
-        put_byte_planed(
-            &mut body,
-            anchors_col,
-            num_blocks,
-            block_idx,
-            values.block_anchors[block_idx],
-            BYTES_PER_ANCHOR,
-        );
-    }
-
-    // 2. Residual byte planes (low and high byte planes).
-    let total_plane_bytes = layout.total_plane_bytes();
-    let res_start = residual_start(num_blocks, has_time);
-    let res_len = RESIDUAL_BYTES_PER_PLANE_BYTE * total_plane_bytes;
-    {
-        let (low_plane, high_plane) = body[res_start..res_start + res_len]
-            .split_at_mut(SAMPLES_PER_PLANE_BYTE * total_plane_bytes);
-        for block_idx in 0..num_blocks {
-            let first = layout.sample_offsets[block_idx];
-            let end = layout.sample_offsets[block_idx + 1];
-            let block_len = end - first;
-            let sample_start = SAMPLES_PER_PLANE_BYTE * layout.plane_byte_offsets[block_idx];
-            for ((&res, lo), hi) in values.residuals[first..end]
-                .iter()
-                .zip(&mut low_plane[sample_start..sample_start + block_len])
-                .zip(&mut high_plane[sample_start..sample_start + block_len])
-            {
-                let zz = zigzag(res);
-                *lo = zz as u8;
-                *hi = (zz >> 8) as u8;
-            }
-        }
-    }
-
-    // 3. Sample-code planes.
-    let total_code_bytes = layout.total_code_plane_bytes();
-    let code_start = sample_code_planes_start(num_blocks, total_plane_bytes, has_time);
-    {
-        let (plane0, plane1) = body
-            [code_start..code_start + CODE_BYTES_PER_PLANE_BYTE * total_code_bytes]
-            .split_at_mut(total_code_bytes);
-        for block_idx in 0..num_blocks {
-            if (values.block_flags[block_idx] & BLOCK_FLAG_SAMPLE_CODES) != 0 {
-                let first = layout.sample_offsets[block_idx];
-                let end = layout.sample_offsets[block_idx + 1];
-                pack_sample_codes(
-                    &values.sample_codes[first..end],
-                    plane0,
-                    plane1,
-                    layout.code_plane_offsets[block_idx],
-                );
-            }
-        }
-    }
-
-    // 4. Optional time columns and time residual planes.
-    if let Some(tc) = time_columns {
-        let starts_col = time_starts_start(num_blocks);
-        let steps_col = time_steps_start(num_blocks);
-        let refs_col = time_ref_quotients_start(num_blocks);
-        let mut previous_start = 0i64;
-        let mut seen_nonempty = false;
-
-        for block_idx in 0..num_blocks {
-            if layout.restarts_chain(block_idx) {
-                seen_nonempty = false;
-            }
-            if layout.sample_offsets[block_idx + 1] == layout.sample_offsets[block_idx] {
-                continue;
-            }
-            let stored_start = if seen_nonempty {
-                (tc.starts[block_idx] as u64).wrapping_sub(previous_start as u64) as i64
-            } else {
-                tc.starts[block_idx]
-            };
-            previous_start = tc.starts[block_idx];
-            seen_nonempty = true;
-            put_int64(&mut body, starts_col, num_blocks, block_idx, stored_start);
-            put_int64(
-                &mut body,
-                steps_col,
-                num_blocks,
-                block_idx,
-                tc.steps[block_idx],
-            );
-            put_int64(
-                &mut body,
-                refs_col,
-                num_blocks,
-                block_idx,
-                tc.refs[block_idx] as i64,
-            );
-        }
-
-        let total_tlow = layout.total_time_low_bytes();
-        let total_thigh = layout.total_time_high_bytes();
-        let low_start = time_low_planes_start(num_blocks, total_plane_bytes, total_code_bytes);
-        let low_len = TIME_LOW_PLANES * total_tlow;
-        let high_len = TIME_LOW_PLANES * total_thigh;
-        let (time_low_planes, time_high_planes) =
-            body[low_start..low_start + low_len + high_len].split_at_mut(low_len);
-        for block_idx in 0..num_blocks {
-            if (values.block_flags[block_idx] & BLOCK_FLAG_IRREGULAR_TIME) != 0 {
-                let first = layout.sample_offsets[block_idx];
-                let end = layout.sample_offsets[block_idx + 1];
-                shuffle_time_residuals(
-                    &tc.residuals[first..end],
-                    time_low_planes,
-                    total_tlow,
-                    layout.time_low_offsets[block_idx],
-                    time_high_planes,
-                    total_thigh,
-                    layout.time_high_offsets[block_idx],
-                );
-            }
-        }
-    }
-
-    // 5. Escaped float64 values trailer.
-    if !values.escaped_values.is_empty() {
-        write_escaped_values(&values.escaped_values, &mut body[core_size..]);
-    }
-
-    Ok(body)
+    write_body_from_series(
+        &[(values, time_columns)],
+        &[0],
+        time_columns.is_some(),
+        layout,
+    )
 }
 
-/// Serializes multiple per-series encoded columns (in `series_order`) directly into a single
+/// Serializes one or more per-series encoded columns (in `series_order`) directly into a single
 /// uncompressed byte-plane body, avoiding an intermediate group-sized concatenation copy.
 pub fn write_body_from_series(
-    encoded: &[(EncodedValueColumns, Option<EncodedTimeColumns>)],
+    encoded: &[(&EncodedValueColumns, Option<&EncodedTimeColumns>)],
     series_order: &[usize],
     has_time: bool,
     layout: &BodyLayout,
@@ -287,7 +127,7 @@ pub fn write_body_from_series(
     let anchors_col = block_anchors_start(num_blocks);
     let mut block_idx = 0usize;
     for &idx in series_order {
-        let v = &encoded[idx].0;
+        let v = encoded[idx].0;
         for local_b in 0..v.block_flags.len() {
             body[block_idx] = v.block_flags[local_b];
             put_byte_planed(
@@ -335,7 +175,7 @@ pub fn write_body_from_series(
             .split_at_mut(SAMPLES_PER_PLANE_BYTE * total_plane_bytes);
         let mut block_idx = 0usize;
         for &idx in series_order {
-            let v = &encoded[idx].0;
+            let v = encoded[idx].0;
             let mut local_sample = 0usize;
             for &sz in &v.block_sizes {
                 let block_len = sz as usize;
@@ -364,7 +204,7 @@ pub fn write_body_from_series(
             .split_at_mut(total_code_bytes);
         let mut block_idx = 0usize;
         for &idx in series_order {
-            let v = &encoded[idx].0;
+            let v = encoded[idx].0;
             let mut local_sample = 0usize;
             for (&flags, &sz) in v.block_flags.iter().zip(v.block_sizes.iter()) {
                 let block_len = sz as usize;
@@ -389,11 +229,14 @@ pub fn write_body_from_series(
         let refs_col = time_ref_quotients_start(num_blocks);
         let mut block_idx = 0usize;
         for &idx in series_order {
-            let (v, tc_opt) = &encoded[idx];
-            let tc = tc_opt.as_ref().expect("timed series requires time columns");
+            let (v, tc_opt) = encoded[idx];
+            let tc = tc_opt.expect("timed series requires time columns");
             let mut previous_start = 0i64;
             let mut seen_nonempty = false;
             for local_b in 0..v.block_sizes.len() {
+                if layout.restarts_chain(block_idx) {
+                    seen_nonempty = false;
+                }
                 if v.block_sizes[local_b] != 0 {
                     let stored_start = if seen_nonempty {
                         (tc.starts[local_b] as u64).wrapping_sub(previous_start as u64) as i64
@@ -432,8 +275,8 @@ pub fn write_body_from_series(
                 body[low_start..low_start + low_len + high_len].split_at_mut(low_len);
             let mut block_idx = 0usize;
             for &idx in series_order {
-                let (v, tc_opt) = &encoded[idx];
-                let tc = tc_opt.as_ref().expect("timed series requires time columns");
+                let (v, tc_opt) = encoded[idx];
+                let tc = tc_opt.expect("timed series requires time columns");
                 let mut local_sample = 0usize;
                 for (&flags, &sz) in v.block_flags.iter().zip(v.block_sizes.iter()) {
                     let block_len = sz as usize;
@@ -457,11 +300,18 @@ pub fn write_body_from_series(
 
     // 5. Escaped float64 values trailer (byte-planed across all series together).
     if total_escaped > 0 {
-        let mut all_escaped = Vec::with_capacity(total_escaped);
-        for &idx in series_order {
-            all_escaped.extend_from_slice(&encoded[idx].0.escaped_values);
+        if series_order.len() == 1 {
+            write_escaped_values(
+                &encoded[series_order[0]].0.escaped_values,
+                &mut body[core_size..],
+            );
+        } else {
+            let mut all_escaped = Vec::with_capacity(total_escaped);
+            for &idx in series_order {
+                all_escaped.extend_from_slice(&encoded[idx].0.escaped_values);
+            }
+            write_escaped_values(&all_escaped, &mut body[core_size..]);
         }
-        write_escaped_values(&all_escaped, &mut body[core_size..]);
     }
 
     Ok(body)

@@ -25,5 +25,6 @@ Run before merging any change:
   - Benchmarks & throughput -> `docs/PERFORMANCE.md`, `bench/*_RESULTS.md`
 - Regenerate affected reports in `experimental/report/` via:
   - `make public-report` (`experimental/make_public_report.py`)
+  - `make series-report` (`experimental/make_series_report.py`)
   - `cd experimental && uv run python make_site.py` (overview `index.html` and rendered `spec.html`)
   - Topic-specific report generators as needed: `make_report.py`, `make_prune_report.py`, `make_rate_report.py`, `make_sdt_report.py`, `make_time_report.py`

@@ -5,6 +5,7 @@ to ``fluxcode_rs``.
 """
 
 from collections.abc import Mapping
+from typing import cast
 
 import numpy as np
 import numpy.typing as npt
@@ -33,7 +34,10 @@ def time_dtype(time_unit: int) -> np.dtype[np.datetime64]:
     """Returns the NumPy ``datetime64`` dtype corresponding to a ``TimeUnitCode``
     integer.
     """
-    return np.dtype(f"datetime64[{_format.TIME_UNIT_NAMES[time_unit]}]")
+    return cast(
+        np.dtype[np.datetime64],
+        np.dtype(f"datetime64[{_format.TIME_UNIT_NAMES[time_unit]}]"),
+    )
 
 
 def encode(

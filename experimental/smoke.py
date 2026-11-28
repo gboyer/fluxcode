@@ -10,6 +10,7 @@ layout change in the package fails CI here instead of when the report is next re
 import fluxcode
 import numpy as np
 
+import make_series_report
 import make_time_report
 from tslab.flux.adapters import FluxCodec, ideal_quantum
 from tslab.prune import baselines
@@ -36,6 +37,13 @@ def main():
     plain = fluxcode.encode_group(values, block_len=1000).payload
     row = make_time_report.measure(values, ticks, plain, 0, (0.0, 0.0))
     assert row["irregular"].tolist() == [False, False, True, False], row
+
+    tagged = fluxcode.encode_tagged(
+        {"S0": X[0], "S1": X[1]},
+        block_sizes={"S0": [1000], "S1": [1000]},
+    )
+    assert set(fluxcode.decode_group(tagged.payload).series()) == {"S0", "S1"}
+    assert "0.0%" in make_series_report.fmt_pct(0.0)
     x = np.cumsum(rng.normal(size=200))
     t = np.arange(200) * 1_000_000_000
     import fluxprune  # noqa: E402

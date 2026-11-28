@@ -62,6 +62,8 @@ def test_interface_version_matches():
 def test_policy_constants_match():
     """The Rust copies of the encoder's policy constants match ``fluxcode/_compress.py``."""
     assert fluxcode_rs.FLUSH_MIN_DENSITY == _compress.FLUSH_MIN_DENSITY
+    assert fluxcode_rs.FLUSH_MIN_PLANE_BYTES == _compress.FLUSH_MIN_PLANE_BYTES
+    assert fluxcode_rs.SERIES_FLUSH_MIN_BYTES == _compress.SERIES_FLUSH_MIN_BYTES
     assert fluxcode_rs.BYTE_PLANES_BIT == _compress.BYTE_PLANES_BIT
     assert fluxcode_rs.BYTE_PLANES_MAX_SHARE == _compress.BYTE_PLANES_MAX_SHARE
 
@@ -73,10 +75,12 @@ def test_format_constants_match_reference_decoder():
     assert ref._HEADER.size == _format.HEADER_BYTES
     assert ref._MAX_GROUP_SAMPLES == _format.MAX_GROUP_SAMPLES
     assert ref._MAX_BLOCK_LEN == _format.MAX_BLOCK_LEN
+    assert ref._MAX_TAG_BYTES == _format.MAX_TAG_BYTES
     assert ref._HDR_BYTE_PLANES == _format.GROUP_FLAG_BYTE_PLANES
     assert ref._HDR_TIME_UNIT_SHIFT == _format.GROUP_FLAG_TIME_UNIT_SHIFT
     assert ref._HDR_TIME_UNIT_MASK == _format.GROUP_FLAG_TIME_UNIT_MASK
     assert ref._HDR_GROUP_TIME_STEP == _format.GROUP_FLAG_GROUP_TIME_STEP
+    assert ref._HDR_SERIES == _format.GROUP_FLAG_SERIES
     assert ref._HDR_RESERVED == _format.GROUP_FLAG_RESERVED
     assert ref._BLK_ORDER_MASK == _format.BLOCK_FLAG_ORDER
     assert ref._BLK_DECIMAL == _format.BLOCK_FLAG_DECIMAL

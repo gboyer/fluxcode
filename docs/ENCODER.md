@@ -192,8 +192,10 @@ The format stores a 2-bit code per non-finite sample (SPEC.md §4). The encoder:
 
 ## 4. Time axis
 
-- **Ordering.** The encoder requires the whole series to be **non-decreasing** and rejects any
-  decrease. Equal consecutive timestamps are allowed.
+- **Ordering.** The encoder requires each series to be **non-decreasing** and rejects any
+  decrease. Equal consecutive timestamps are allowed. In a multi-series tagged group
+  (`encode_tagged`), monotonicity is checked per series (each series starts its own `time_starts`
+  chain, so series may overlap and start in any order).
 - **The time reference** of an irregular block (SPEC.md §6), with σ² the quotients' variance:
   - the **rounded mean** of the quotients when 3σ² < (mean − min)²: they spread around a center
     (clock jitter);
@@ -817,8 +819,10 @@ then the residuals of the order picked in §5.6, mod 2^16 and zigzagged, as spec
 
 ### 5.8 Per-block-group target
 
-Runs when `target_bits_per_sample` = t is set, after every block of the block group has been through
-§5.1–5.7.
+Runs when `target_bits_per_sample` = t is set, after every block of the series has been through
+§5.1–5.7. In a multi-series tagged group (`encode_tagged`), the budget is applied **per series**
+independently rather than pooled across the group, so every series still decodes bit-for-bit
+identically to encoding it alone and a noisy channel cannot consume another series's bit budget.
 
 **Estimate.** Each block's size is estimated from its residual by the **class entropy**. With L(u)
 the bit length of the zigzagged residual (0 for 0):

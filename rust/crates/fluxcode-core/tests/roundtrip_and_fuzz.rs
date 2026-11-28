@@ -12,7 +12,9 @@ use std::env;
 use fluxcode_core::compress::ResidualLayout;
 use fluxcode_core::decoder::{decode_group, DecodeError};
 use fluxcode_core::encoder::EncodeParams;
-use fluxcode_core::format::{TimeUnitCode, HEADER_BYTES, MAX_BLOCK_LEN};
+use fluxcode_core::format::{
+    TimeUnitCode, GROUP_FLAG_SERIES, HEADER_BYTES, MAX_BLOCK_LEN, SERIES_HEADER_BYTES,
+};
 use fluxcode_core::grids::{
     tolerance_exponent, tolerance_step, GRIDS_BINARY, GRIDS_DECIMAL, GRIDS_RATIONAL, NO_FLOOR_EXP,
 };
@@ -152,11 +154,24 @@ fn assert_values_bit_identical(a: &[f64], b: &[f64], ctx: &str) {
     }
 }
 
-fn raw_zstd_decompress(payload: &[u8]) -> Option<Vec<u8>> {
-    if payload.len() <= HEADER_BYTES {
+fn payload_header_len(payload: &[u8]) -> Option<usize> {
+    if payload.len() < HEADER_BYTES {
         return None;
     }
-    let frame = &payload[HEADER_BYTES..];
+    let hdr_len = if (payload[1] & GROUP_FLAG_SERIES) != 0 {
+        HEADER_BYTES + SERIES_HEADER_BYTES
+    } else {
+        HEADER_BYTES
+    };
+    (payload.len() >= hdr_len).then_some(hdr_len)
+}
+
+fn raw_zstd_decompress(payload: &[u8]) -> Option<Vec<u8>> {
+    let hdr_len = payload_header_len(payload)?;
+    if payload.len() <= hdr_len {
+        return None;
+    }
+    let frame = &payload[hdr_len..];
     let size = zstd_safe::get_frame_content_size(frame).ok()?? as usize;
     let mut out = vec![0u8; size];
     let n = zstd_safe::decompress(&mut out, frame).ok()?;
@@ -515,6 +530,7 @@ fn regression_dbl_max_pairs() {
                         ResidualLayout::Best,
                         true,
                         &[5],
+                        None,
                     )
                     .unwrap_or_else(|e| {
                         panic!("encode failed for pair ({a:?}, {b:?}) grids={grids}: {e}")
@@ -564,6 +580,7 @@ fn regression_constant_65535_effort5() {
         ResidualLayout::Best,
         true,
         &[5],
+        None,
     )
     .expect("encode constant 65535 failed");
     let dec = decode_group(&enc.payload).expect("decode constant 65535 failed");
@@ -643,6 +660,7 @@ fn prop_encode_decode_roundtrip() {
             layout,
             flush,
             &levels,
+            None,
         )
         .unwrap_or_else(|e| panic!("iter {iter}: encode_group failed: {e}"));
 
@@ -824,6 +842,7 @@ fn prop_update_preserves_untouched_blocks() {
                     layout,
                     flush,
                     &levels,
+                    None,
                 )
                 .unwrap_or_else(|e| panic!("iter {iter}: initial encode_group failed: {e}"));
                 let before = decode_group(&enc.payload).expect("decode before failed");
@@ -1121,6 +1140,7 @@ fn seed_corpus(rng: &mut SplitMix64) -> Vec<Vec<u8>> {
             ResidualLayout::Best,
             true,
             &[3],
+            None,
         )
         .unwrap()
         .payload,
@@ -1154,6 +1174,7 @@ fn seed_corpus(rng: &mut SplitMix64) -> Vec<Vec<u8>> {
             ResidualLayout::Heuristic,
             false,
             &[1],
+            None,
         )
         .unwrap()
         .payload,
@@ -1172,6 +1193,7 @@ fn seed_corpus(rng: &mut SplitMix64) -> Vec<Vec<u8>> {
             ResidualLayout::Heuristic,
             true,
             &[1],
+            None,
         )
         .unwrap()
         .payload,
@@ -1197,6 +1219,7 @@ fn seed_corpus(rng: &mut SplitMix64) -> Vec<Vec<u8>> {
             ResidualLayout::Best,
             true,
             &[3],
+            None,
         )
         .unwrap()
         .payload,
@@ -1218,6 +1241,7 @@ fn seed_corpus(rng: &mut SplitMix64) -> Vec<Vec<u8>> {
             ResidualLayout::Best,
             false,
             &[3],
+            None,
         )
         .unwrap()
         .payload,
@@ -1238,6 +1262,7 @@ fn seed_corpus(rng: &mut SplitMix64) -> Vec<Vec<u8>> {
             ResidualLayout::Best,
             true,
             &[3],
+            None,
         )
         .unwrap()
         .payload,
@@ -1257,6 +1282,7 @@ fn seed_corpus(rng: &mut SplitMix64) -> Vec<Vec<u8>> {
             ResidualLayout::Heuristic,
             true,
             &[1],
+            None,
         )
         .unwrap()
         .payload,
@@ -1279,6 +1305,7 @@ fn seed_corpus(rng: &mut SplitMix64) -> Vec<Vec<u8>> {
             ResidualLayout::Heuristic,
             true,
             &[1],
+            None,
         )
         .unwrap()
         .payload,
@@ -1308,6 +1335,7 @@ fn seed_corpus(rng: &mut SplitMix64) -> Vec<Vec<u8>> {
             ResidualLayout::Best,
             true,
             &[3],
+            None,
         )
         .unwrap()
         .payload,
@@ -1340,6 +1368,7 @@ fn seed_corpus(rng: &mut SplitMix64) -> Vec<Vec<u8>> {
             ResidualLayout::Best,
             false,
             &[3],
+            None,
         )
         .unwrap()
         .payload,
@@ -1368,8 +1397,77 @@ fn seed_corpus(rng: &mut SplitMix64) -> Vec<Vec<u8>> {
             ResidualLayout::Best,
             true,
             &[3],
+            None,
         )
         .unwrap()
+        .payload,
+    );
+
+    // 12. Tagged multi-series untimed group (3 series with empty block and escapes).
+    corpus.push(
+        encode_tagged_group(
+            &[
+                TaggedSeries {
+                    tag: "PLANT.U1.TI-101",
+                    samples: &s1,
+                    block_sizes: &[9, 0, 30],
+                    ticks: None,
+                },
+                TaggedSeries {
+                    tag: "PLANT.U1.PI-202",
+                    samples: &s5,
+                    block_sizes: &[50, 50],
+                    ticks: None,
+                },
+                TaggedSeries {
+                    tag: "PLANT.U1.FI-303",
+                    samples: &[],
+                    block_sizes: &[],
+                    ticks: None,
+                },
+            ],
+            0,
+            0.0,
+            &params,
+            ResidualLayout::Best,
+            true,
+            &[3],
+            SeriesOrder::Shape,
+        )
+        .unwrap()
+        .group
+        .payload,
+    );
+
+    // 13. Tagged multi-series timed group with overlapping timestamps across series.
+    let t13_a: Vec<i64> = (0..40).map(|i| 1_700_000_000 + i * 10).collect();
+    let t13_b: Vec<i64> = (0..40).map(|i| 1_700_000_000 + i * 10 + (i % 3)).collect();
+    corpus.push(
+        encode_tagged_group(
+            &[
+                TaggedSeries {
+                    tag: "alpha",
+                    samples: &s2,
+                    block_sizes: &[20, 20],
+                    ticks: Some(&t13_a),
+                },
+                TaggedSeries {
+                    tag: "beta",
+                    samples: &s9,
+                    block_sizes: &[20, 20],
+                    ticks: Some(&t13_b),
+                },
+            ],
+            TimeUnitCode::Seconds as u8,
+            0.0,
+            &params,
+            ResidualLayout::Best,
+            true,
+            &[3],
+            SeriesOrder::Shape,
+        )
+        .unwrap()
+        .group
         .payload,
     );
 
@@ -1456,8 +1554,9 @@ fn fuzz_decode_recompressed_body() {
     let decompressed: Vec<(Vec<u8>, Vec<u8>)> = corpus
         .iter()
         .filter_map(|p| {
+            let hdr_len = payload_header_len(p)?;
             let body = raw_zstd_decompress(p)?;
-            Some((p[..HEADER_BYTES].to_vec(), body))
+            Some((p[..hdr_len].to_vec(), body))
         })
         .collect();
     assert!(!decompressed.is_empty());
@@ -1503,8 +1602,9 @@ fn fuzz_update_corrupt_payload() {
     let decompressed: Vec<(Vec<u8>, Vec<u8>)> = corpus
         .iter()
         .filter_map(|p| {
+            let hdr_len = payload_header_len(p)?;
             let body = raw_zstd_decompress(p)?;
-            Some((p[..HEADER_BYTES].to_vec(), body))
+            Some((p[..hdr_len].to_vec(), body))
         })
         .collect();
     let params = default_params();
@@ -1681,6 +1781,7 @@ fn tagged_multi_series_roundtrip_escapes_and_edges() {
                 ResidualLayout::Best,
                 true,
                 &[3],
+                None,
             )
             .expect("single encode_group succeeds");
             let dec_alone = decode_group(&alone.payload).expect("single decode_group succeeds");

@@ -49,11 +49,11 @@ UNCOMPRESSED BODY (columnar, across all blocks, §2)
 | Spec section | Reference decoder function(s) |
 |---|---|
 | §1 Header & decompression | `_parse_header_and_decompress` |
-| §2 Body layout & plane geometry | `decode_group` (steps 1–2), `_read_col`, `_unpack_bits` |
+| §2 Body layout & plane geometry | `decode_detailed` (steps 1–2), `_parse_series_table`, `_read_col`, `_unpack_planes` |
 | §3 Per-block metadata & grid modes | `_validate_metadata` |
-| §4 Sample exception codes & escapes | `decode_group` (steps 3–4), `_unpack_bits` |
-| §5 Residuals, integration & dequantization | `decode_group` (step 4), `_unpack_bits`, `_decode_block_values` |
-| §6 Time axis & `group_time_step` | `_decode_times`, `decode_group` (step 5) |
+| §4 Sample exception codes & escapes | `decode_detailed` (steps 3–4), `_unpack_planes` |
+| §5 Residuals, integration & dequantization | `decode_detailed` (step 4), `_unpack_planes`, `_decode_block_values` |
+| §6 Time axis & `group_time_step` | `_decode_times`, `decode_detailed` (step 5) |
 | §7 Validation rules | All of the above |
 
 ### Design rationale
@@ -76,7 +76,7 @@ UNCOMPRESSED BODY (columnar, across all blocks, §2)
 
 A block group consists of an **uncompressed header** (8 bytes for an untagged group, 10 bytes for a tagged group) followed by **one Zstandard frame** containing the body. All multi-byte integers in the header and body are **little-endian**.
 
-- **Cardinality limits:** A block group holds `0` to `65,535` blocks (`_MAX_BLOCK_LEN = 0xFFFF`). Each block holds `0` to `65,535` samples. Total `num_samples` MUST be at most `2^26` (`67,108,864`, `_MAX_GROUP_SAMPLES`) and at most `65,535 × num_blocks`. A tagged group holds `1` to `65,535` series (`num_series`).
+- **Cardinality limits:** A block group holds `0` to `65,535` blocks. Each block holds `0` to `65,535` samples (`_MAX_BLOCK_LEN = 0xFFFF`). Total `num_samples` MUST be at most `2^26` (`67,108,864`, `_MAX_GROUP_SAMPLES`) and at most `65,535 × num_blocks`. A tagged group holds `1` to `65,535` series (`num_series`).
 - **Self-describing:** Decoding requires only the block group bytes; no external index or length sidecar is needed.
 - **No sample-level padding:** Each block decodes to exactly its `n_b` samples. Only per-sample planes pad each block to an 8-sample group boundary (§2).
 
@@ -118,14 +118,14 @@ max_size = num_series × 258 + cols + max_p × (18 + 64 × has_time) + 8 × num_
 
 ## 2. Uncompressed body layout and plane geometry
 
-*See `decode_group` (steps 1–2), `_read_col`, and `_unpack_bits` in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
+*See `decode_detailed` (steps 1–2), `_parse_series_table`, `_read_col`, and `_unpack_planes` in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
 
 ### 8-sample groups, padding, and plane-byte sums
 
 - **8-sample groups:** In every per-sample plane, block `b` with `n_b` samples occupies `p_b = ceil(n_b / 8)` bytes in each bit plane, and `8 × p_b` bytes in each byte plane. An empty block (`n_b = 0`) has `p_b = 0`.
 - **Padding:** When `n_b` is not a multiple of 8, bits `(n_b mod 8)` through `7` of the block's last byte in each bit plane (and samples `n_b .. 8 × p_b - 1` in byte planes) are padding. Writers MUST zero all padding bits and bytes; decoders MUST ignore them.
 - **Block order:** Participating blocks appear sequentially in ascending block index order (`0 .. num_blocks - 1`).
-- **Plane-byte sums** (matching `total_p`, `total_code_p`, `total_irreg_p`, `total_wide_p` in `decode_group`):
+- **Plane-byte sums** (matching `total_p`, `total_code_p`, `total_irreg_p`, `total_wide_p` in `decode_detailed`):
   - `P = Σ p_b` over all blocks
   - `P_codes = Σ p_b` over blocks with `block_flags` bit 3 set
   - `P_irregular = Σ p_b` over blocks with `block_flags` bit 4 set
@@ -228,7 +228,7 @@ Each on-grid sample is represented by a signed 16-bit **grid index** `q ∈ [-32
 
 ## 4. Sample exception codes and escaped values
 
-*See `decode_group` (steps 3–4) and `_unpack_bits` in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
+*See `decode_detailed` (steps 3–4) and `_unpack_planes` in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
 
 A block with `block_flags` bit 3 set codes individual samples off its quantization grid using a 2-bit code per sample:
 
@@ -260,7 +260,7 @@ sample_code_planes (for blocks with bit 3 set, 2 bit planes)
 
 ## 5. Residual unpacking, integration, and dequantization
 
-*See `decode_group` (step 4), `_unpack_bits`, and `_decode_block_values` in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
+*See `decode_detailed` (step 4), `_unpack_planes`, and `_decode_block_values` in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
 
 ### Unpacking `residual_planes`
 
@@ -343,7 +343,7 @@ After dequantizing `y[0..n_b - 1]`, if `block_flags` bit 3 is set, overlay the b
 
 ## 6. Time axis and `group_time_step`
 
-*See `_decode_times` and `decode_group` (step 5) in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
+*See `_decode_times` and `decode_detailed` (step 5) in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
 
 Timestamps are optional. When `time_unit = 0` in header flags (§1), the body omits all time fields and decodes with `times = None`.
 
@@ -418,13 +418,13 @@ A conforming decoder MUST reject a block group if any condition below holds:
 | **Header** | `_parse_header_and_decompress` | Payload shorter than 8 bytes (or 10 bytes if bit 5 is set); `version != 1`; header `flags` bits `6–7` non-zero; `time_unit > 4`; header `flags` bit 4 set when `time_unit == 0`; header `flags` bit 5 set with `num_series == 0`; `num_samples > 2^26`; or `num_samples > 65,535 × num_blocks`. |
 | **Pre-decompression frame size** | `_parse_header_and_decompress` | Zstandard frame omits uncompressed content size, or `content_size` is outside `[min_size, max_size]` (§1). |
 | **Series table** *(header bit 5)* | `_parse_series_table` | Body shorter than `2 × num_series`; `sum(series_block_counts) != num_blocks`; any tag empty, unterminated, longer than 255 bytes, invalid UTF-8, or duplicated within the group. |
-| **Body sizes** | `decode_group` | `sum(block_sizes) != num_samples`, or decompressed body length does not equal the exact `body_size` (§2) once `block_flags`, `block_sizes`, and `E` are known. |
+| **Body sizes** | `decode_detailed` | `sum(block_sizes) != num_samples`, or decompressed body length does not equal the exact `body_size` (§2) once `block_flags`, `block_sizes`, and `E` are known. |
 | **Empty blocks** | `_validate_metadata`, `_decode_times` | Any metadata column (`block_flags`, `grid_exponents`, `grid_scales`, `block_anchors`, or timed columns) is non-zero when `n_b == 0`. |
 | **Per-block flags** | `_validate_metadata` | `block_flags` bit 7 is non-zero; bit 4 is set when `time_unit == 0`; or bit 5 is set without bit 4. |
 | **Grid parameters** | `_validate_metadata` | `grid_exponents` outside mode range (§3); `grid_scales != 0` on an unscaled block; on a scaled block, `N == 0`, `D == 0`, or (scaled decimal) `D · 5^(-p) >= 2^53`; `block_anchors` is non-finite (`NaN` or `±inf`) on a power-of-two grid; or `\|K0\| >= 2^52` on a decimal or scaled grid. |
-| **Sample codes & escapes** | `decode_group` | Any block has code `11` before its first code `10`; or `8 × E` (counting `10` codes over actual samples `0..n_b - 1` only, ignoring padding bits) does not match the `escaped_values` byte length. |
-| **Group time step** | `decode_group`, `_decode_times` | Header bit 4 is set and `group_time_step < 2`, or multiplying any stored `time_starts` increase or `time_steps` entry by `group_time_step` overflows 64 bits. |
-| **Time axis** *(when `time_unit != 0`)* | `_decode_times` | First non-empty block's `time_starts` is `INT64_MIN`; running sum of `time_starts` exceeds `INT64_MAX`; in a 1-sample block, `time_step != 0`, `time_ref != 0`, or bit 4 is set; `time_step < 0`, or `time_step < 1` in an irregular block; an irregular block's sample-0 time residual is non-zero; a wide-time block (bit 5 set) has all-zero residuals in bit planes `32–63` over its actual samples; or any intermediate or final decoded timestamp exceeds `INT64_MAX`. |
+| **Sample codes & escapes** | `decode_detailed` | Any block has code `11` before its first code `10`; or `8 × E` (counting `10` codes over actual samples `0..n_b - 1` only, ignoring padding bits) does not match the `escaped_values` byte length. |
+| **Group time step** | `decode_detailed`, `_decode_times` | Header bit 4 is set and `group_time_step < 2`, or multiplying any stored `time_starts` increase or `time_steps` entry by `group_time_step` overflows 64 bits. |
+| **Time axis** *(when `time_unit != 0`)* | `_decode_times` | A series' first non-empty block's `time_starts` is `INT64_MIN`; within-series running sum of `time_starts` exceeds `INT64_MAX`; in a 1-sample block, `time_step != 0`, `time_ref != 0`, or bit 4 is set; `time_step < 0`, or `time_step < 1` in an irregular block; an irregular block's sample-0 time residual is non-zero; a wide-time block (bit 5 set) has all-zero residuals in bit planes `32–63` over its actual samples; or any intermediate or final decoded timestamp exceeds `INT64_MAX`. |
 
 ---
 
@@ -494,7 +494,7 @@ A decoder conforms to this specification when it satisfies all five criteria:
 
 1. **Bit order:** Decodes the bit-order test vector above.
 2. **Writer-choice independence:** Decodes any valid block group identically regardless of predictor order, grid mode, unsnapped finite anchor, or `time_ref_quotients` chosen by the writer.
-3. **Self-describing input:** Requires only the block group bytes and returns `num_samples` samples along with each block's size.
+3. **Self-describing input:** Requires only the block group bytes and returns `num_samples` samples along with each block's size (and `tags` and `series_block_counts` for tagged groups).
 4. **Validation:** Rejects every condition listed in §7.
 5. **Time axis:** Decodes the worked example above byte-for-byte.
 

@@ -182,14 +182,13 @@ def test_times_in_tiny_and_empty_blocks():
     ).payload
     np.testing.assert_array_equal(times_of(group), ticks)
     rows = group_rows(group).time_columns
+    assert rows is not None
     assert rows.steps.tolist() == [0, 0, 0, 0, 0, 1, 0, 2**62]
     huge = np.array([np.iinfo(np.int64).min + 1, np.iinfo(np.int64).max])
     group = fluxcode.encode_blocks(np.zeros(2), [2], times=huge, time_unit="ns").payload
     np.testing.assert_array_equal(times_of(group), huge)
-    assert (
-        group_rows(group).time_columns.steps[0] == 1
-        and group_rows(group).time_columns.refs[0] == 2**64 - 2
-    )
+    tc = group_rows(group).time_columns
+    assert tc is not None and tc.steps[0] == 1 and tc.refs[0] == 2**64 - 2
 
 
 def test_single_sample_blocks_must_be_canonical():
@@ -473,6 +472,7 @@ def test_update_time_blocks_carries_other_blocks_untouched():
     assert indices.tolist() == [30, 31, 32]
     before, after = group_rows(group), group_rows(group2)
     off_before, off_after = offsets(before.block_sizes), offsets(after.block_sizes)
+    assert before.time_columns is not None and after.time_columns is not None
     for b in set(range(len(before.block_sizes))) - {30, 31, 32}:
         assert before.block_flags[b] == after.block_flags[b]
         assert (
@@ -617,7 +617,9 @@ def test_update_time_blocks_upsert_replaces_equal_times():
     xx = np.concatenate([x[~drop], x_new])[order]
     assert group2 == encode_hour(xx, tt[order]).payload
     # Every time a new sample has replaced the old one: no extra samples at those times
-    assert (np.isin(fluxcode.decode_group(group2).times, t[pick]).sum()) == len(pick)
+    times2 = fluxcode.decode_group(group2).times
+    assert times2 is not None
+    assert np.isin(times2, t[pick]).sum() == len(pick)
     # The blocks the samples land in, and the empty ones appended to reach the last
     old_blocks = len(fluxcode.decode_group(group).block_sizes)
     hit = {int((v - START) // MINUTE) for v in t_new}
@@ -636,12 +638,13 @@ def test_update_time_blocks_upsert_keeps_duplicate_new_times():
     x_new = np.array([1.0, 2.0, 3.0, 4.0])
     dec = fluxcode.decode_group(update_hour(group, x_new, t_new, None).payload)
     values, times = dec.values, dec.times
+    assert times is not None
     assert values[times == stamp].tolist() == [
         1.0,
         2.0,
         3.0,
     ]  # the old sample at stamp is gone
-    assert (times == stamp).sum() == 3
+    assert np.count_nonzero(times == stamp) == 3
     # A time already duplicated in the block group is replaced entirely
     group = encode_hour(
         np.array([1.0, 2.0, 3.0]), np.array([START, START, START + MINUTE])

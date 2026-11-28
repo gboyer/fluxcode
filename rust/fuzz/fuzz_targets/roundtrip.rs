@@ -283,6 +283,7 @@ fuzz_target!(|data: &[u8]| {
         residual_layout,
         flush,
         &[1],
+        None,
     )
     .expect("encode_group must succeed on valid fuzz inputs");
 

@@ -26,6 +26,12 @@ def jittered(num_samples, period=MS, jitter=0.01, seed=0, start=START):
     return np.maximum.accumulate(ticks)
 
 
+def _decoded_ticks(group):
+    times = fluxcode.decode_group(group).times
+    assert times is not None
+    return times.view(np.int64)
+
+
 def encoded_ticks(values, ticks, time_error, block_len=1000, **kwargs):
     group = fluxcode.encode_group(
         values,
@@ -34,7 +40,7 @@ def encoded_ticks(values, ticks, time_error, block_len=1000, **kwargs):
         times=ticks.view("datetime64[ns]"),
         **kwargs,
     ).payload
-    return group, fluxcode.decode_group(group).times.view(np.int64)
+    return group, _decoded_ticks(group)
 
 
 def irregular_blocks(group):
@@ -135,7 +141,7 @@ def test_blocks_with_different_quanta_stay_in_order():
     group = fluxcode.encode_blocks(
         np.zeros(ticks.size), sizes, params, times=ticks.view("datetime64[ns]")
     ).payload
-    decoded = fluxcode.decode_group(group).times.view(np.int64)
+    decoded = _decoded_ticks(group)
     assert (np.diff(decoded) >= 0).all()
     # The fast block is regular, so it keeps its times; the slower block's last is lowered to it
     np.testing.assert_array_equal(decoded[200:], ticks[200:])
@@ -153,9 +159,7 @@ def test_bulk_encode_keeps_block_groups_in_order():
         blocks_per_group=1,
         times=ticks.view("datetime64[ns]"),
     ).payloads
-    decoded = np.concatenate(
-        [fluxcode.decode_group(g).times.view(np.int64) for g in groups]
-    )
+    decoded = np.concatenate([_decoded_ticks(g) for g in groups])
     assert (np.diff(decoded) >= 0).all() and np.abs(decoded - ticks).max() <= 50_000
 
 
@@ -177,7 +181,7 @@ def test_update_resending_a_block_is_clamped_to_its_stored_neighbour():
     updated = fluxcode.update(
         group, {0: values[:200]}, params, times={0: ticks[:200].view("datetime64[ns]")}
     ).payload
-    decoded = fluxcode.decode_group(updated).times.view(np.int64)
+    decoded = _decoded_ticks(updated)
     assert (np.diff(decoded) >= 0).all() and np.abs(decoded - ticks).max() <= 50_000
 
 
@@ -229,6 +233,7 @@ def replace_seconds(group, blocks, values, ticks, time_error=0.05, start=START):
 def check_time_blocks(group, start=START):
     """Every block's times lie in its second, its end included (a time rounded up to it)."""
     decoded = fluxcode.decode_group(group)
+    assert decoded.times is not None
     ticks = decoded.times.view(np.int64)
     lows = start + SECOND * np.repeat(
         np.arange(decoded.block_sizes.size), decoded.block_sizes
@@ -270,7 +275,7 @@ def test_the_block_with_the_larger_quantum_gives_way():
     group = fluxcode.encode_blocks(
         np.zeros(ticks.size), sizes, params, times=ticks.view("datetime64[ns]")
     ).payload
-    decoded = fluxcode.decode_group(group).times.view(np.int64)
+    decoded = _decoded_ticks(group)
     assert (np.diff(decoded) >= 0).all()
     np.testing.assert_array_equal(
         decoded[20:], ticks[20:]
@@ -435,6 +440,7 @@ def _block_end_case():
 
 def _times_and_values(group):
     decoded = fluxcode.decode_group(group)
+    assert decoded.times is not None
     return decoded.times.view(np.int64), decoded.values, decoded.block_sizes
 
 
@@ -504,16 +510,19 @@ def test_update_time_blocks_reaches_a_time_stored_at_its_block_end(
 def test_update_time_blocks_stores_new_times_exactly():
     ticks = at_or_after(jittered(3000, jitter=0.01, seed=8))
     lossy = Params(noise_floor_sigma=0, time_error=0.05)
-    kwargs = {
-        "start_time": np.datetime64(START, "ns"),
-        "block_duration": np.timedelta64(SECOND, "ns"),
-    }
+    start_time = np.datetime64(START, "ns")
+    block_duration = np.timedelta64(SECOND, "ns")
     group = encode_seconds(np.zeros(ticks.size), ticks).payload
     _, stored = check_time_blocks(group)
     new = np.array([START + SECOND + 500 * MS + 512_345])
     with pytest.raises(ValueError, match="replace_time_blocks"):
         fluxcode.update_time_blocks(
-            group, np.ones(1), new.view("datetime64[ns]"), lossy, **kwargs
+            group,
+            np.ones(1),
+            new.view("datetime64[ns]"),
+            lossy,
+            start_time=start_time,
+            block_duration=block_duration,
         )
     # Exact params: the new time is kept as given, the stored ones stay
     updated = fluxcode.update_time_blocks(
@@ -521,7 +530,8 @@ def test_update_time_blocks_stores_new_times_exactly():
         np.ones(1),
         new.view("datetime64[ns]"),
         Params(noise_floor_sigma=0),
-        **kwargs,
+        start_time=start_time,
+        block_duration=block_duration,
     )
     _, after = check_time_blocks(updated.payload)
     np.testing.assert_array_equal(np.setdiff1d(after, stored), new)
@@ -532,7 +542,8 @@ def test_update_time_blocks_stores_new_times_exactly():
         np.zeros(0, "datetime64[ns]"),
         lossy,
         delete_ranges=(np.datetime64(START, "ns"), np.datetime64(START + SECOND, "ns")),
-        **kwargs,
+        start_time=start_time,
+        block_duration=block_duration,
     )
     assert (
         deleted.indices.tolist() == [0]
@@ -689,7 +700,7 @@ E01 = Params(time_error=0.1, noise_floor_sigma=0)
 
 
 def us_times(group):
-    return fluxcode.decode_group(group).times.view(np.int64)
+    return _decoded_ticks(group)
 
 
 # Bugs of the earlier rounding (2026-10-12 review)
@@ -755,13 +766,11 @@ def test_a_slow_block_after_a_fast_regular_one_still_rounds():
     group = fluxcode.encode_blocks(
         np.zeros(40), [20, 20], params, times=ticks.view("datetime64[s]")
     ).payload
-    decoded = fluxcode.decode_group(group).times.view(np.int64)
+    decoded = _decoded_ticks(group)
     alone = fluxcode.encode_blocks(
         np.zeros(20), [20], params, times=slow.view("datetime64[s]")
     ).payload
-    np.testing.assert_array_equal(
-        decoded[20:], fluxcode.decode_group(alone).times.view(np.int64)
-    )
+    np.testing.assert_array_equal(decoded[20:], _decoded_ticks(alone))
     assert not np.array_equal(decoded[20:], slow)
 
 
@@ -871,6 +880,7 @@ def test_replaced_time_blocks_keep_to_the_time_error(seed):
         ).payload
     all_ticks = np.concatenate([source[block] for block in sorted(source)])
     decoded = fluxcode.decode_group(group)
+    assert decoded.times is not None
     np.testing.assert_array_equal(decoded.values.astype(np.int64), all_ticks)
     sizes = decoded.block_sizes
     assert_keeps_to_the_time_error(

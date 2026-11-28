@@ -103,7 +103,7 @@ def _unpack_planes(
 def _parse_series_table(
     body: np.ndarray, num_series: int, num_blocks: int
 ) -> tuple[tuple[str, ...], np.ndarray, int]:
-    """Parses the series table (§6.3): uint16 block counts (byte-planed), then each
+    """Parses the series table (§2): uint16 block counts (byte-planed), then each
     tag's UTF-8 bytes and a NUL. Returns (tags, block_counts, table_bytes)."""
     counts_len = 2 * num_series
     if body.shape[0] < counts_len:

@@ -207,6 +207,7 @@ def compare_time_errors(time_errors, reps):
                 values, params, times=times, block_len=1000
             ).payload
             decoded = fluxcode.decode_group(group)
+            assert decoded.times is not None
             moved = np.abs(decoded.times.view(np.int64) - ticks).max() / median
             encode_time = (
                 best(

@@ -90,6 +90,7 @@ def test_regular_times_store_no_planes():
     np.testing.assert_array_equal(decoded.times, regular_times(values.size))
     assert not irregular_flags(group).any()
     rows = group_rows(group)
+    assert rows.time_columns is not None
     np.testing.assert_array_equal(rows.time_columns.steps, 1_000_000)
     # 60 regular blocks cost only their start and step columns
     assert len(group) - len(fluxcode.encode_group(values, block_len=1000).payload) < 100
@@ -105,9 +106,8 @@ def test_gap_makes_only_its_block_irregular():
     group, decoded = round_trip(values, times)
     np.testing.assert_array_equal(decoded.times, times)
     np.testing.assert_array_equal(np.flatnonzero(irregular_flags(group)), [5])
-    assert (
-        group_rows(group).time_columns.steps[5] == 1_000_000
-    )  # the GCD of 1 ms and 3.001 s
+    tc = group_rows(group).time_columns
+    assert tc is not None and tc.steps[5] == 1_000_000  # the GCD of 1 ms and 3.001 s
 
 
 def test_irregular_block_step_is_gcd():
@@ -116,7 +116,8 @@ def test_irregular_block_step_is_gcd():
     group, decoded = round_trip(np.zeros(2000), ticks, time_unit="us")
     np.testing.assert_array_equal(decoded.times.view(np.int64), ticks)
     assert irregular_flags(group).all()
-    assert (group_rows(group).time_columns.steps % 250 == 0).all()
+    tc = group_rows(group).time_columns
+    assert tc is not None and (tc.steps % 250 == 0).all()
 
 
 @pytest.mark.parametrize("late_delta,step", [(1000, 1000), (1500, 500), (7, 1)])
@@ -130,7 +131,8 @@ def test_gcd_of_the_whole_block_when_the_first_deltas_share_a_larger_one(
     ticks = np.r_[0, np.cumsum(deltas)]
     group, decoded = round_trip(np.zeros(1000), ticks, Params(), time_unit="ns")
     np.testing.assert_array_equal(decoded.times.view(np.int64), ticks)
-    assert group_rows(group).time_columns.steps[0] == step
+    tc = group_rows(group).time_columns
+    assert tc is not None and tc.steps[0] == step
 
 
 def test_reference_is_rounded_mean_for_jitter_and_minimum_for_skewed_deltas():
@@ -149,6 +151,7 @@ def test_reference_is_rounded_mean_for_jitter_and_minimum_for_skewed_deltas():
             np.zeros(ticks.size), times=ticks, time_unit="us", block_len=1000
         ).payload
         time_columns = group_rows(group).time_columns
+        assert time_columns is not None
         for block_idx in range(3):
             block = ticks[1000 * block_idx : 1000 * (block_idx + 1)]
             quotients = np.diff(block) // time_columns.steps[block_idx]
@@ -165,6 +168,7 @@ def test_equal_timestamps_are_allowed():
     group, decoded = round_trip(np.zeros(3000), ticks, time_unit="ms")
     np.testing.assert_array_equal(decoded.times.view(np.int64), ticks)
     rows = group_rows(group)
+    assert rows.time_columns is not None
     assert not irregular_flags(group)[0] and rows.time_columns.steps[0] == 0
     assert irregular_flags(group)[1:].all()
 
@@ -194,7 +198,8 @@ def test_extreme_ticks():
     huge_span[0] = INT64_MIN + 1
     group, decoded = round_trip(np.zeros(16), huge_span, block_len=8, time_unit="s")
     np.testing.assert_array_equal(decoded.times.view(np.int64), huge_span)
-    assert group_rows(group).time_columns.steps[0] == 1
+    tc = group_rows(group).time_columns
+    assert tc is not None and tc.steps[0] == 1
 
 
 def test_bulk_encode_splits_times():
@@ -723,9 +728,9 @@ def test_noise_floor_needs_nearly_every_scan():
     assert (
         full[:-1] == -2
     ).all() and 0 < full_err <= 0.125  # the last block is too short to gate
-    thinned = scans_kept(0.8)
+    thinned_v, thinned_t = scans_kept(0.8)
     np.testing.assert_array_equal(
-        block_steps(*thinned)[0], block_steps(*thinned, OFF)[0]
+        block_steps(thinned_v, thinned_t)[0], block_steps(thinned_v, thinned_t, OFF)[0]
     )
 
 

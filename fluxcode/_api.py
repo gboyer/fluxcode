@@ -13,6 +13,8 @@ them:
 - encode_group / encode: fixed-size blocks of dense, regularly sampled data (the last
   block may be short).
 - encode_blocks: explicit block sizes.
+- encode_tagged: pack multiple tagged series into a single block group, each with
+  explicit block sizes, decoded via ``DecodedGroup.series()``.
 - encode_time_blocks / update_time_blocks: blocks of a fixed duration of time, for data
   that arrives incomplete or late.
 
@@ -71,6 +73,8 @@ def encode_group(
             unit is taken from the dtype), or integer ticks with time_unit.
         time_unit: Unit of integer times ('s', 'ms', 'us' or 'ns'); must be None for
             datetime64 times.
+        tag: Optional series tag (1 to 255 UTF-8 bytes, no NUL) to store a 1-series
+            tagged group whose tag is preserved across updates.
 
     Returns:
         ``EncodedGroup`` containing:
@@ -80,6 +84,9 @@ def encode_group(
             block_mean: 1D float64 array of finite means per block.
             block_start_times: 1D datetime64 array of each block's first timestamp
                 (NaT for empty blocks), or None when encoded without times.
+            tags: ``(tag,)`` when ``tag`` is set, else None.
+            series_block_counts: 1-element int64 array ``[num_blocks]`` when ``tag`` is
+                set, else None.
             Blocks containing only non-finite samples receive NaN for min, max, and
             mean. These summary statistics come free with encoding; decoding doesn't use
             them. They are of the given samples: decoded values can be up to half a step
@@ -123,10 +130,13 @@ def encode_blocks(
         params: Encoder configuration parameters.
         times: Optional timestamps, one per sample (see encode_group).
         time_unit: Unit of integer times (see encode_group).
+        tag: Optional series tag (1 to 255 UTF-8 bytes, no NUL) to store a 1-series
+            tagged group whose tag is preserved across updates.
 
     Returns:
-        ``EncodedGroup`` with payload, per-block min/max/mean, and optional
-        block_start_times (see encode_group).
+        ``EncodedGroup`` with payload, per-block min/max/mean, optional
+        block_start_times, and optional ``tags`` / ``series_block_counts`` (see
+        encode_group).
 
     Raises:
         ValueError: If a block size is out of range, the sizes don't add up to
@@ -238,10 +248,13 @@ def encode_time_blocks(
         block_duration: Length of every block: a timedelta64, a timedelta (or pandas
             Timedelta), or integer ticks. It must be a positive whole number of ticks.
         time_unit: Unit of integer times (see encode_group).
+        tag: Optional series tag (1 to 255 UTF-8 bytes, no NUL) to store a 1-series
+            tagged group whose tag is preserved across updates.
 
     Returns:
         ``EncodedGroup`` with payload, per-block min/max/mean (NaN for empty blocks),
-        and block_start_times (NaT for empty blocks).
+        block_start_times (NaT for empty blocks), and optional ``tags`` /
+        ``series_block_counts``.
 
     Raises:
         ValueError: If a time is before start_time or 65,535 blocks or more after it, a

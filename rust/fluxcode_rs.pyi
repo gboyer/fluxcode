@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""Type stubs for the optional ``fluxcode_rs`` Rust accelerator extension."""
+"""Type stubs for the ``fluxcode_rs`` Rust extension."""
 
 from collections.abc import Sequence
 from typing import Literal

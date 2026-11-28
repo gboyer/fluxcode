@@ -1,7 +1,8 @@
 # Tagged multi-series block groups: production results (2026-11-28)
 
-Branch `multi-series-prod`. Rust codec (`fluxcode_rs` release build), AC power (`pmset -g batt`
-confirmed `AC Power`). Sizes are deterministic; timings are best of 3–7. Script:
+Branch `series-report`. Rust codec (`fluxcode_rs` release build), AC power (`pmset -g batt`
+confirmed `AC Power`). Sizes are deterministic; timings are time-budgeted min (≥ 5 reps,
+≥ 50 ms per measurement) with input dicts pre-built outside the timed loop. Script:
 `bench/multiseries.py`; raw numbers: `bench/MULTISERIES_results.json`.
 
 ## Production policy
@@ -48,35 +49,35 @@ baseline.)*
 
 | scenario | e1 size | e2 size | e4 size | e1 enc (sep / tag) | e4 enc (sep / tag) |
 |---|---:|---:|---:|---:|---:|
-| plant-mix-1h | −5.3% | −5.2% | −5.0% | 7.98 / 8.06 ms | 10.86 / 10.26 ms |
-| plant-mix-1h-10m | −6.4% | −6.3% | −6.0% | 8.43 / 8.89 ms | 11.35 / 10.81 ms |
-| plant-mix-exc-1d | +1.3% | +1.3% | −1.2% | 29.45 / 36.18 ms | 49.42 / 60.93 ms |
-| sparse-1d | −71.6% | −71.5% | −71.0% | 8.15 / 4.27 ms | 9.38 / 4.38 ms |
-| hydraulic-10cyc | +2.6% | +1.3% | +4.1% | 4.46 / 5.14 ms | 5.33 / 5.86 ms |
-| plant+waveforms | −0.6% | −0.6% | −0.5% | 31.90 / 35.71 ms | 43.10 / 46.15 ms |
-| real-mixed | +0.5% | +0.4% | +1.0% | 30.67 / 35.06 ms | 40.68 / 46.07 ms |
-| appliances-8 | +9.6% | +10.1% | −0.9% | 1.34 / 1.46 ms | 1.76 / 1.90 ms |
+| plant-mix-1h | −5.3% | −5.2% | −5.0% | 7.51 / 7.83 ms | 10.18 / 9.63 ms |
+| plant-mix-1h-10m | −6.4% | −6.3% | −6.0% | 7.83 / 8.27 ms | 10.62 / 10.12 ms |
+| plant-mix-exc-1d | +1.3% | +1.3% | −1.2% | 27.84 / 35.22 ms | 46.67 / 58.37 ms |
+| sparse-1d | −71.6% | −71.5% | −71.0% | 7.95 / 3.98 ms | 9.14 / 4.07 ms |
+| hydraulic-10cyc | +2.6% | +1.3% | +4.1% | 4.43 / 5.05 ms | 5.04 / 5.73 ms |
+| plant+waveforms | −0.6% | −0.6% | −0.5% | 31.01 / 34.87 ms | 41.58 / 44.78 ms |
+| real-mixed | +0.5% | +0.4% | +1.0% | 30.17 / 34.45 ms | 39.64 / 44.90 ms |
+| appliances-8 | +9.6% | +10.1% | −0.9% | 1.25 / 1.37 ms | 1.63 / 1.81 ms |
 
 - At efforts 1–2 (non-default), the 1% wide-residual heuristic can pick bit planes on a mostly
   smooth group containing a single noise channel (`appliances-8` +9.6% / +10.1%; see Open issues in
   `docs/design/multi-series.md`). Default effort 4 tries both layouts and hits **−0.9%**.
 - On `plant-mix-exc-1d` (244 tags, 3.43M samples), removing the group-sized intermediate column
-  copy cut the tagged-vs-separate encode gap from ~45% to ~23% (60.9 vs 49.4 ms at effort 4;
-  36.2 vs 29.5 ms at effort 1).
+  copy cut the tagged-vs-separate encode gap from ~45% to ~25% (58.4 vs 46.7 ms at effort 4;
+  35.2 vs 27.8 ms at effort 1).
 
 ## 3. Decode speed (effort 4, Rust, ms)
 
 | scenario | separate | tagged | + `.series()` (lazy) | + 1 tag lookup | + all tags `dict()` |
 |---|---:|---:|---:|---:|---:|
-| plant-mix-1h | 2.31 | 1.42 | 1.44 | 1.38 | 1.67 |
-| plant-mix-1h-10m | 2.33 | 1.47 | 1.46 | 1.47 | 1.73 |
-| plant-mix-exc-1d | 17.44 | 15.07 | 14.94 | 14.99 | 15.25 |
-| sparse-1d | 1.48 | 0.24 | **0.24** | **0.28** | 1.15 |
-| hydraulic-10cyc | 0.75 | 0.60 | 0.60 | 0.61 | 0.62 |
-| plant+waveforms | 9.64 | 9.15 | 9.13 | 9.17 | 9.44 |
-| real-mixed | 8.66 | 9.06 | 9.06 | 9.01 | 9.10 |
-| appliances-8 | 0.32 | 0.27 | 0.27 | 0.28 | 0.28 |
+| plant-mix-1h | 2.30 | 1.34 | 1.34 | 1.35 | 1.59 |
+| plant-mix-1h-10m | 2.39 | 1.38 | 1.39 | 1.40 | 1.64 |
+| plant-mix-exc-1d | 16.86 | 14.77 | 14.55 | 14.51 | 14.74 |
+| sparse-1d | 1.51 | 0.22 | **0.22** | **0.26** | 1.13 |
+| hydraulic-10cyc | 0.70 | 0.59 | 0.59 | 0.59 | 0.60 |
+| plant+waveforms | 9.35 | 9.02 | 9.03 | 8.97 | 9.31 |
+| real-mixed | 8.36 | 8.77 | 8.81 | 8.73 | 8.76 |
+| appliances-8 | 0.30 | 0.26 | 0.26 | 0.26 | 0.27 |
 
-- Lazy `DecodedGroup.series()` eliminates the 1.2 ms eager-allocation penalty on 1,000 sparse
-  tags: `decode_group(g).series()` takes **0.24 ms** (6.2× faster than separate), and reading a
-  single tag takes **0.28 ms** (5.3× faster than separate).
+- Lazy `DecodedGroup.series()` eliminates the eager-allocation penalty on 1,000 sparse
+  tags: `decode_group(g).series()` takes **0.22 ms** (6.79× faster than separate), and reading a
+  single tag takes **0.26 ms** (5.87× faster than separate).

@@ -17,9 +17,8 @@ use crate::decoder::{decode_blocks, decompress_body, DecodeError, ParsedGroup};
 use crate::encoder::EncodeParams;
 use crate::format::{MAX_BLOCKS, MAX_BLOCK_LEN};
 use crate::group::{
-    empty_update, encode_group, encode_tagged_group, expand_parsed_times, read_parsed_time_columns,
-    sample_offsets, splice_group, stored_seeds, stored_tails, EncodedGroup, SeriesOrder,
-    TaggedSeries, UpdatedGroup,
+    empty_update, encode_group, expand_parsed_times, read_parsed_time_columns, sample_offsets,
+    splice_group, stored_seeds, stored_tails, EncodedGroup, UpdatedGroup,
 };
 use crate::time::INT64_MAX;
 use crate::time_rounding::{decrease_error_message, snap_ticks};
@@ -141,36 +140,19 @@ pub fn encode_time_blocks(
     } else {
         ticks
     };
-    match tag {
-        Some(tag) => encode_tagged_group(
-            &[TaggedSeries {
-                tag,
-                samples,
-                block_sizes: &sizes,
-                ticks: Some(effective_ticks),
-            }],
-            time_unit,
-            0.0,
-            params,
-            residual_layout,
-            flush,
-            zstd_levels,
-            SeriesOrder::Input,
-        )
-        .map(|t| t.group),
-        None => encode_group(
-            samples,
-            &sizes,
-            Some(effective_ticks),
-            time_unit,
-            time_error,
-            false,
-            params,
-            residual_layout,
-            flush,
-            zstd_levels,
-        ),
-    }
+    encode_group(
+        samples,
+        &sizes,
+        Some(effective_ticks),
+        time_unit,
+        time_error,
+        false,
+        params,
+        residual_layout,
+        flush,
+        zstd_levels,
+        tag,
+    )
 }
 
 /// Computes boolean masks of existing blocks touched (overlapped) and fully covered by `ranges`.

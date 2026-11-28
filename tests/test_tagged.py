@@ -9,7 +9,7 @@ import pytest
 import zstandard
 
 import fluxcode
-from fluxcode import _format, _group
+from fluxcode import _format, _group, verify
 from fluxcode._reference_decoder import decode_group as ref_decode_group
 
 NS = 1_000_000_000
@@ -449,3 +449,58 @@ def test_multi_series_escaped_values_match_separate_encode(order):
         assert np.isnan(split["U1.PIC-202"].values[99])
         assert split["U1.PIC-202"].values[150] == np.inf
         assert split["U2.FI-303"].values[80] == np.inf
+
+
+def test_verify_tagged_single_and_multi_series():
+    """fluxcode.verify supports tag= on single-series APIs, encode_tagged, and
+    fixed_point on both 1-series and multi-series tagged groups."""
+    x = np.round(np.random.default_rng(11).normal(20, 1, 500), 2)
+    t = (T0 + np.arange(500) * NS).view("datetime64[ns]")
+    params = fluxcode.Params()
+
+    eg = fluxcode.encode_group(x, params, block_len=100, times=t, tag="TI-101")
+    assert (
+        verify.encode_group(eg, x, params, block_len=100, times=t, tag="TI-101") == []
+    )
+    assert verify.encode_group(eg, x, params, block_len=100, times=t, tag="WRONG")
+    assert verify.fixed_point(eg.payload, params) == []
+
+    eb = fluxcode.encode_blocks(x, [200, 300], params, times=t, tag="TI-102")
+    assert verify.encode_blocks(eb, x, [200, 300], params, times=t, tag="TI-102") == []
+    assert verify.fixed_point(eb.payload, params) == []
+
+    start = np.datetime64("2026-09-22T00:00:00", "ns")
+    dur = np.timedelta64(60, "s")
+    t_tb = start + np.arange(180, dtype=np.int64) * np.timedelta64(1, "s")
+    x_tb = np.round(np.sin(np.arange(180) * 0.1) * 10.0, 2)
+    etb = fluxcode.encode_time_blocks(
+        x_tb, t_tb, params, start_time=start, block_duration=dur, tag="FIC-101"
+    )
+    assert (
+        verify.encode_time_blocks(
+            etb, x_tb, t_tb, params, start_time=start, block_duration=dur, tag="FIC-101"
+        )
+        == []
+    )
+    assert verify.fixed_point(etb.payload, params) == []
+
+    # Multi-series with overlapping timestamps across series.
+    series, sizes, times = _plant(num_series=8, seed=3)
+    for order in ("shape", "tag", "input"):
+        enc = fluxcode.encode_tagged(
+            series, params, block_sizes=sizes, times=times, order=order
+        )
+        assert (
+            verify.encode_tagged(
+                enc, series, params, block_sizes=sizes, times=times, order=order
+            )
+            == []
+        )
+        assert verify.fixed_point(enc.payload, params) == []
+    # Untimed multi-series as well.
+    enc_u = fluxcode.encode_tagged(series, params, block_sizes=sizes, order="shape")
+    assert (
+        verify.encode_tagged(enc_u, series, params, block_sizes=sizes, order="shape")
+        == []
+    )
+    assert verify.fixed_point(enc_u.payload, params) == []

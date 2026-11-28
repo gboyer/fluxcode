@@ -562,8 +562,12 @@ def test_regular_intervals(seed):
         and r.intervals == len(want - base)
         and r.gaps == 0
     )
-    for kw in ({}, {"error_per_point": np.inf}, {"max_error": 0.5}, {"max_points": 60}):
-        p = fluxprune.prune(t, x, include_regular_intervals=step, **kw)
+    for p in (
+        fluxprune.prune(t, x, include_regular_intervals=step),
+        fluxprune.prune(t, x, error_per_point=np.inf, include_regular_intervals=step),
+        fluxprune.prune(t, x, max_error=0.5, include_regular_intervals=step),
+        fluxprune.prune(t, x, max_points=60, include_regular_intervals=step),
+    ):
         assert set(index(t, p)) >= set(r.required)
         check_intervals(t, x, p, np.datetime64(0, "ns"), step)
     p = fluxprune.prune(t, x, error_per_point=np.inf, include_regular_intervals=step)

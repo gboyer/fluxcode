@@ -533,7 +533,7 @@ def planes(layout: str):
             payload, *rest = real.replace_time_blocks(*args, **kwargs)
             return (repack_layout(payload, layout), *rest)
 
-    _compress._rust = _LayoutProxy()  # type: ignore[assignment]
+    _compress._rust = _LayoutProxy()  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
     try:
         yield
     finally:

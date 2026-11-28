@@ -385,25 +385,8 @@ fn encode_group<'py>(
         tol_step,
     };
     let encoded = py
-        .detach(|| match tag.as_deref() {
-            // A tagged single series is a one-series tagged group.
-            Some(tag) => group::encode_tagged_group(
-                &[group::TaggedSeries {
-                    tag,
-                    samples,
-                    block_sizes,
-                    ticks: ticks_slice,
-                }],
-                time_unit,
-                if snap { time_error } else { 0.0 },
-                &params,
-                layout,
-                flush,
-                &zstd_levels,
-                group::SeriesOrder::Input,
-            )
-            .map(|t| t.group),
-            None => group::encode_group(
+        .detach(|| {
+            group::encode_group(
                 samples,
                 block_sizes,
                 ticks_slice,
@@ -414,7 +397,8 @@ fn encode_group<'py>(
                 layout,
                 flush,
                 &zstd_levels,
-            ),
+                tag.as_deref(),
+            )
         })
         .map_err(|err| decode_err_to_py(py, err))?;
     Ok(encoded_group_to_py(py, encoded))

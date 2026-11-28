@@ -17,7 +17,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from tslab.report.page import collapsible_table, save_fig, shell
+from tslab.report.page import clean_outputs, collapsible_table, save_fig, shell
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -65,9 +65,9 @@ def plot_size_comparison(rows: list[dict]) -> str:
     shp = [pct_delta(r["tagged_shape"], r["separate"]) for r in others]
 
     ax_main.axvline(0.0, color="#555", lw=1.0, zorder=1)
-    ax_main.barh(y + h, inp, height=h, color="#b0bec5", label="input order", zorder=2)
-    ax_main.barh(y, tag, height=h, color="#64b5f6", label="tag order", zorder=2)
-    ax_main.barh(y - h, shp, height=h, color="#2a5bd7", label="shape order (default)", zorder=3)
+    ax_main.barh(y + h, inp, height=h, color="#8e99a4", label="input order", zorder=2)
+    ax_main.barh(y, tag, height=h, color="#6a51a3", label="tag order", zorder=2)
+    ax_main.barh(y - h, shp, height=h, color="#3f007d", label="shape order (default)", zorder=3)
 
     for yi, val in zip(y, shp):
         off = -0.25 if val < 0 else 0.25
@@ -80,7 +80,7 @@ def plot_size_comparison(rows: list[dict]) -> str:
             ha=ha,
             fontsize=8.5,
             fontweight="bold",
-            color="#1b3a8a",
+            color="#3f007d",
         )
 
     ax_main.set_yticks(y)
@@ -100,7 +100,7 @@ def plot_size_comparison(rows: list[dict]) -> str:
             pct_delta(r["tagged_shape"], r["separate"]),
         ]
         labels = ["input", "tag", "shape\n(default)"]
-        colors = ["#b0bec5", "#64b5f6", "#2a5bd7"]
+        colors = ["#8e99a4", "#6a51a3", "#3f007d"]
         xs = np.arange(3)
         ax_sp.axhline(0.0, color="#555", lw=1.0)
         bars = ax_sp.bar(xs, vals, width=0.55, color=colors, zorder=2)
@@ -113,7 +113,7 @@ def plot_size_comparison(rows: list[dict]) -> str:
                 va="top",
                 fontsize=8.5,
                 fontweight="bold",
-                color="#1b3a8a",
+                color="#3f007d",
             )
         ax_sp.set_xticks(xs)
         ax_sp.set_xticklabels(labels, fontsize=8.5)
@@ -131,9 +131,8 @@ def plot_size_comparison(rows: list[dict]) -> str:
 
 
 def plot_decode_speed(rows: list[dict]) -> str:
-    """Decode speedup chart comparing separate groups vs tagged group + lazy .series() + 1-tag lookup."""
-    order = [
-        "sparse-1d",
+    """Decode & encode speedup chart comparing separate groups vs tagged group + lazy .series()."""
+    dense_order = [
         "plant-mix-1h",
         "plant-mix-1h-10m",
         "hydraulic-10cyc",
@@ -143,49 +142,96 @@ def plot_decode_speed(rows: list[dict]) -> str:
         "real-mixed",
     ]
     by_name = {r["scenario"]: r for r in rows}
-    ordered = [by_name[k] for k in order if k in by_name]
+    dense = [by_name[k] for k in dense_order if k in by_name]
+    sparse = by_name.get("sparse-1d")
 
-    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(10.5, 4.2), constrained_layout=True)
+    fig, (ax_l, ax_sp, ax_r) = plt.subplots(
+        1,
+        3,
+        figsize=(11.2, 4.4),
+        gridspec_kw={"width_ratios": [2.5, 1.0, 2.2]},
+        constrained_layout=True,
+    )
 
-    # Left: Decode speedup (separate_s / tagged_s)
-    y = np.arange(len(ordered))
+    # Left: Dense/mixed decode speedup (separate_s / tagged_s)
+    y = np.arange(len(dense))
     h = 0.26
-    sp_raw = [r["decode_separate_s"] / r["decode_tagged_s"] for r in ordered]
-    sp_one = [r["decode_separate_s"] / r["decode_tagged_one_s"] for r in ordered]
-    sp_all = [r["decode_separate_s"] / r["decode_tagged_all_s"] for r in ordered]
+    sp_view = [r["decode_separate_s"] / r["decode_tagged_view_s"] for r in dense]
+    sp_one = [r["decode_separate_s"] / r["decode_tagged_one_s"] for r in dense]
+    sp_all = [r["decode_separate_s"] / r["decode_tagged_all_s"] for r in dense]
 
     ax_l.axvline(1.0, color="#555", lw=1.0, linestyle="--")
-    ax_l.barh(y - h, sp_raw, height=h, color="#2a5bd7", label="decode_group + lazy .series()")
-    ax_l.barh(y, sp_one, height=h, color="#2e7d32", label="+ 1 tag lookup")
-    ax_l.barh(y + h, sp_all, height=h, color="#90a4ae", label="+ eager dict(series())")
-    for yi, v in zip(y, sp_raw):
-        ax_l.text(v + 0.12, yi - h, f"{v:.1f}×", va="center", ha="left", fontsize=8.5, fontweight="bold", color="#1b3a8a")
+    ax_l.barh(y - h, sp_view, height=h, color="#2a78d6", label="decode_group + lazy .series()")
+    ax_l.barh(y, sp_one, height=h, color="#1a9e77", label="+ 1 tag lookup")
+    ax_l.barh(y + h, sp_all, height=h, color="#8e99a4", label="+ eager dict(series())")
+    for yi, v in zip(y, sp_view):
+        ax_l.text(
+            v + 0.04,
+            yi - h,
+            f"{v:.2f}×",
+            va="center",
+            ha="left",
+            fontsize=8.5,
+            fontweight="bold",
+            color="#2a78d6",
+        )
 
     ax_l.set_yticks(y)
-    ax_l.set_yticklabels([SCENARIO_LABELS.get(r["scenario"], r["scenario"]) for r in ordered], fontsize=8.5)
+    ax_l.set_yticklabels([SCENARIO_LABELS.get(r["scenario"], r["scenario"]) for r in dense], fontsize=8.5)
     ax_l.invert_yaxis()
-    ax_l.set_xlabel("Decode speedup vs. separate groups (higher is faster)", fontsize=9)
-    ax_l.set_title("Decode speedup (Rust, effort 4)", fontsize=10, fontweight="bold")
-    ax_l.set_xlim(0, max(sp_raw) * 1.18)
+    ax_l.set_xlabel("Decode speedup vs. separate (>1× faster)", fontsize=9)
+    ax_l.set_title("Decode speedup: dense & mixed (e4)", fontsize=10, fontweight="bold")
+    ax_l.set_xlim(0, max(max(sp_view), max(sp_one), 1.2) * 1.24)
     ax_l.grid(axis="x", linestyle=":", alpha=0.5)
-    ax_l.legend(loc="lower right", fontsize=8, framealpha=0.9)
+    ax_l.legend(loc="lower right", fontsize=7.8, framealpha=0.9)
 
-    # Right: Encode speedup (separate_s / tagged_s) at effort 1 and effort 4
-    enc_e1 = [r["e1_separate_enc_s"] / r["e1_tagged_enc_s"] for r in ordered]
-    enc_e4 = [r["e4_separate_enc_s"] / r["e4_tagged_enc_s"] for r in ordered]
+    # Middle: 1,000 sparse tags decode speedup callout (kept separate so 6× doesn't squash dense bars)
+    if sparse is not None:
+        sp_vals = [
+            sparse["decode_separate_s"] / sparse["decode_tagged_view_s"],
+            sparse["decode_separate_s"] / sparse["decode_tagged_one_s"],
+            sparse["decode_separate_s"] / sparse["decode_tagged_all_s"],
+        ]
+        xs = np.arange(3)
+        ax_sp.axhline(1.0, color="#555", lw=1.0, linestyle="--")
+        bars = ax_sp.bar(xs, sp_vals, width=0.58, color=["#2a78d6", "#1a9e77", "#8e99a4"], zorder=2)
+        for b, v in zip(bars, sp_vals):
+            ax_sp.text(
+                b.get_x() + b.get_width() / 2,
+                v + 0.15,
+                f"{v:.2f}×",
+                ha="center",
+                va="bottom",
+                fontsize=8.3,
+                fontweight="bold",
+                color="#3f007d",
+            )
+        ax_sp.set_xticks(xs)
+        ax_sp.set_xticklabels(["lazy\n.series()", "+ 1 tag", "+ eager\ndict()"], fontsize=8)
+        ax_sp.set_ylim(0, max(sp_vals) * 1.18)
+        ax_sp.set_ylabel("Decode speedup (×)", fontsize=9)
+        ax_sp.set_title("1,000 sparse tags\ndecode speedup", fontsize=10, fontweight="bold")
+        ax_sp.grid(axis="y", linestyle=":", alpha=0.5)
+
+    # Right: Encode speedup (separate_s / tagged_s) at effort 1 and effort 4 (all 8 scenarios)
+    enc_order = (["sparse-1d"] if sparse is not None else []) + dense_order
+    enc_rows = [by_name[k] for k in enc_order if k in by_name]
+    y_e = np.arange(len(enc_rows))
+    enc_e1 = [r["e1_separate_enc_s"] / r["e1_tagged_enc_s"] for r in enc_rows]
+    enc_e4 = [r["e4_separate_enc_s"] / r["e4_tagged_enc_s"] for r in enc_rows]
 
     ax_r.axvline(1.0, color="#555", lw=1.0, linestyle="--")
-    ax_r.barh(y - 0.17, enc_e4, height=0.32, color="#2a5bd7", label="effort 4 (default)")
-    ax_r.barh(y + 0.17, enc_e1, height=0.32, color="#7986cb", label="effort 1")
-    for yi, v in zip(y, enc_e4):
-        ax_r.text(v + 0.05, yi - 0.17, f"{v:.2f}×", va="center", ha="left", fontsize=8.5, color="#1b3a8a")
+    ax_r.barh(y_e - 0.17, enc_e4, height=0.32, color="#3f007d", label="effort 4 (default)")
+    ax_r.barh(y_e + 0.17, enc_e1, height=0.32, color="#6a51a3", label="effort 1")
+    for yi, v in zip(y_e, enc_e4):
+        ax_r.text(v + 0.04, yi - 0.17, f"{v:.2f}×", va="center", ha="left", fontsize=8.3, color="#3f007d")
 
-    ax_r.set_yticks(y)
-    ax_r.set_yticklabels(["" for _ in ordered])
+    ax_r.set_yticks(y_e)
+    ax_r.set_yticklabels([r["scenario"] for r in enc_rows], fontsize=8)
     ax_r.invert_yaxis()
-    ax_r.set_xlabel("Encode speedup vs. separate groups (>1× faster)", fontsize=9)
-    ax_r.set_title("Encode speedup (Rust)", fontsize=10, fontweight="bold")
-    ax_r.set_xlim(0, max(max(enc_e4), max(enc_e1)) * 1.22)
+    ax_r.set_xlabel("Encode speedup vs. separate (>1× faster)", fontsize=9)
+    ax_r.set_title("Encode speedup (all 8 scenarios)", fontsize=10, fontweight="bold")
+    ax_r.set_xlim(0, max(max(enc_e4), max(enc_e1)) * 1.24)
     ax_r.grid(axis="x", linestyle=":", alpha=0.5)
     ax_r.legend(loc="lower right", fontsize=8, framealpha=0.9)
 
@@ -276,16 +322,31 @@ def build_decode_table(rows: list[dict]) -> str:
 
 
 def main() -> None:
-    OUT.mkdir(exist_ok=True)
+    clean_outputs(OUT, ["series*.svg", "series.html"])
     rows = json.loads(RESULTS_JSON.read_text(encoding="utf-8"))
+    by_name = {r["scenario"]: r for r in rows}
 
     size_img = plot_size_comparison(rows)
     speed_img = plot_decode_speed(rows)
+
+    p1h = by_name["plant-mix-1h"]
+    sp1d = by_name["sparse-1d"]
+    p1h_speed = p1h["decode_separate_s"] / p1h["decode_tagged_view_s"]
+    sp_speed = sp1d["decode_separate_s"] / sp1d["decode_tagged_view_s"]
+    sp_one_ms = sp1d["decode_tagged_one_s"] * 1e3
+    sp_all_ms = sp1d["decode_tagged_all_s"] * 1e3
+    sp_sep_ms = sp1d["decode_separate_s"] * 1e3
 
     intro = """<p>A single <code>fluxcode</code> block group can pack tens to thousands of tagged series
 (e.g. <code>PLANT1.U3.TI-101A.PV</code>, <code>PIC-204B.SP</code>, vibration waveforms, and sparse status tags)
 into one self-describing blob via <code>fluxcode.encode_tagged(...)</code>, or tag a single series with
 <code>tag=...</code> on <code>encode_group</code>, <code>encode_blocks</code>, and <code>encode_time_blocks</code>.</p>
+<pre><code>enc = fluxcode.encode_tagged(
+    {"PLANT1.U3.TI-101A.PV": temp, "PLANT1.U3.PIC-204B.SP": press},
+    block_sizes={"PLANT1.U3.TI-101A.PV": [3600], "PLANT1.U3.PIC-204B.SP": [3600]},
+    times={"PLANT1.U3.TI-101A.PV": t_temp, "PLANT1.U3.PIC-204B.SP": t_press},
+)
+temp_view = fluxcode.decode_group(enc.payload).series()["PLANT1.U3.TI-101A.PV"]</code></pre>
 <p class='muted'>Measured with the Rust codec (<code>fluxcode-rs</code> release build) on Apple M3 (AC power) from
 <a href='https://github.com/gboyer/fluxcode/blob/main/bench/MULTISERIES_RESULTS.md'><code>bench/MULTISERIES_RESULTS.md</code></a>.
 Design rationale in <a href='https://github.com/gboyer/fluxcode/blob/main/docs/design/multi-series.md'><code>docs/design/multi-series.md</code></a>.</p>"""
@@ -306,21 +367,22 @@ headers and zstd frames dominate). On small sets of large, strongly bimodal chan
 1–100&nbsp;Hz UCI Hydraulic rig), sharing one group-wide byte/bit-plane flag costs up to <b>+4.1%</b>.</p>
 <figure class='figure-card'>
   {size_img}
-  <figcaption><b>Size delta vs. separate flushed groups (effort 4):</b> shape ordering (dark blue) beats both input
+  <figcaption><b>Size delta vs. separate flushed groups (effort 4):</b> shape ordering (dark purple) beats both input
   order and tag order on mixed-sensor plant workloads with unit-first hierarchical tag names.</figcaption>
 </figure>
 {collapsible_table("Effort 4 size table (all 8 scenarios, input / tag / shape order)", build_size_table(rows))}
 
 <h2 id='speed'>Encode &amp; decode speed</h2>
-<p>Fewer zstd frames and zero-copy body assembly (<code>write_body_from_series</code>) make decoding
-<b>1.7× faster</b> on 300 dense plant tags and <b>6.2× faster</b> on 1,000 sparse tags. Because
+<p>Fewer zstd frames and zero-copy body assembly (<code>write_body_from_series</code>) make
+<code>decode_group().series()</code> <b>{p1h_speed:.2f}× faster</b> on 300 dense plant tags and
+<b>{sp_speed:.2f}× faster</b> on 1,000 sparse tags. Because
 <code>DecodedGroup.series()</code> returns a lazy read-only <code>Mapping[str, DecodedGroup]</code> view that slices
-parent NumPy arrays on demand, reading a single tag out of 1,000 takes <b>0.28&nbsp;ms</b> (vs. 1.15&nbsp;ms for eager
-dict construction and 1.48&nbsp;ms for 1,000 separate groups).</p>
+parent NumPy arrays on demand, reading a single tag out of 1,000 takes <b>{sp_one_ms:.2f}&nbsp;ms</b>
+(vs. {sp_all_ms:.2f}&nbsp;ms for eager dict construction and {sp_sep_ms:.2f}&nbsp;ms for 1,000 separate groups).</p>
 <figure class='figure-card'>
   {speed_img}
   <figcaption><b>Rust encode &amp; decode speedup:</b> tagged multi-series groups vs. separate flushed groups
-  (best of 3–7 runs, single thread).</figcaption>
+  (time-budgeted min of ≥ 5 runs, single thread).</figcaption>
 </figure>
 {collapsible_table("Decode timing breakdown (effort 4, Rust, ms)", build_decode_table(rows))}
 

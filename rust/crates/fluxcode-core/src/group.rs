@@ -174,7 +174,7 @@ fn encode_columns(
     Ok((encoded, time_columns))
 }
 
-/// Encodes and compresses a block group (untimed or timed) in a single pure-Rust pass.
+/// Encodes and compresses a block group (untimed or timed, optional tag) in a single pure-Rust pass.
 #[allow(clippy::too_many_arguments)]
 pub fn encode_group(
     samples: &[f64],
@@ -187,7 +187,27 @@ pub fn encode_group(
     residual_layout: ResidualLayout,
     flush: bool,
     zstd_levels: &[i32],
+    tag: Option<&str>,
 ) -> Result<EncodedGroup, DecodeError> {
+    if let Some(tag) = tag {
+        return encode_tagged_group(
+            &[TaggedSeries {
+                tag,
+                samples,
+                block_sizes,
+                ticks,
+            }],
+            time_unit,
+            if snap { time_error } else { 0.0 },
+            params,
+            residual_layout,
+            flush,
+            zstd_levels,
+            SeriesOrder::Input,
+        )
+        .map(|t| t.group);
+    }
+
     check_group_counts(block_sizes.len(), samples.len(), Some(block_sizes))
         .map_err(DecodeError::InvalidFormat)?;
 
@@ -1071,7 +1091,9 @@ pub fn encode_tagged_group(
 
     let mut layout = compute_body_layout(&all_block_flags, &all_block_sizes);
     layout.set_series(&table.block_counts);
-    let body = write_body_from_series(&encoded, &series_order, timed, &layout).map_err(err)?;
+    let encoded_refs: Vec<(&EncodedValueColumns, Option<&EncodedTimeColumns>)> =
+        encoded.iter().map(|(v, t)| (v, t.as_ref())).collect();
+    let body = write_body_from_series(&encoded_refs, &series_order, timed, &layout).map_err(err)?;
     let payload = pack_body(
         body,
         &layout,

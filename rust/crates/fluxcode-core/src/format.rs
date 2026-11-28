@@ -3,8 +3,11 @@
 //! Uncompressed block-group wire format: constants, header encoding/parsing, section offsets,
 //! byte-planed column readers/writers, and body layout validation.
 //!
-//! A block group consists of an 8-byte little-endian header followed by a zstd-compressed body.
+//! A block group consists of an 8-byte little-endian header (or 10-byte header when
+//! `GROUP_FLAG_SERIES` is set, adding a uint16 `num_series`) followed by a zstd-compressed body.
 //! The uncompressed body is laid out in contiguous sections:
+//! 0. Optional `SeriesTable` prefix (`series_block_counts` + NUL-terminated UTF-8 tags) when
+//!    `GROUP_FLAG_SERIES` is set.
 //! 1. Per-block metadata columns (flags, block sizes, grid exponents, grid scales, block anchors),
 //!    each multi-byte column stored byte-planed (all byte 0s, then all byte 1s, ...).
 //! 2. Optional per-block time columns (3 × 8 bytes per block: `time_starts`, `time_steps`,
@@ -38,7 +41,7 @@ pub const BLOCK_FLAG_SCALED: u8 = 0x40;
 pub const BLOCK_FLAG_RESERVED: u8 = 0x80;
 
 // ======================================================================================
-// Group header flag bits (stored in byte 1 of the 8-byte group header)
+// Group header flag bits (stored in byte 1 of the group header)
 // ======================================================================================
 
 /// Group header flag bit 0: residual section uses 2 byte planes instead of 16 bit planes.

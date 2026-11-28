@@ -38,6 +38,9 @@ class EncodedGroup:
         block_start_times: 1D datetime64 array of the first timestamp of each block
             (NaT for empty blocks), in the unit the times were encoded with; None for
             a block group encoded without times.
+        tags: Stored series tags in group order, or None for an untagged group.
+        series_block_counts: 1D int64 array of block counts per stored series, or None
+            for an untagged group.
 
     The statistics are of the samples given, not of the decoded values: those can be up
     to half a step away (min included), so allow that much if using them as hard bounds.
@@ -119,6 +122,9 @@ class DecodedGroup:
             times.
         block_sizes: 1D int64 array of the sample count of each block: block b holds
             values[offsets[b]:offsets[b + 1]], with offsets the cumulative sum from 0.
+        tags: Stored series tags in group order, or None for an untagged group.
+        series_block_counts: 1D int64 array of block counts per stored series, or None
+            for an untagged group.
     """
 
     values: np.ndarray

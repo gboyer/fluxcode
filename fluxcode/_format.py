@@ -66,6 +66,12 @@ MAX_BLOCK_LEN: int = 0xFFFF
 MAX_BLOCKS: int = 0xFFFF
 """Maximum blocks per group (header ``num_blocks`` is uint16)."""
 
+MAX_TAG_BYTES: int = 255
+"""Maximum UTF-8 byte length of one series tag."""
+
+MAX_SERIES: int = 0xFFFF
+"""Maximum series in one tagged block group (header ``num_series`` is uint16)."""
+
 SHORT_BLOCK_LEN: int = 8
 """Blocks with at most this many samples skip statistical analysis and use order 0 at
 ``max_quantize_bits`` (on a decimal grid if detected).

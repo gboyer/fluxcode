@@ -170,9 +170,7 @@ def check_block_start_times(
         )
         return
     blocks = np.flatnonzero(encoded)
-    want_dtype: np.dtype[np.datetime64] = np.dtype(
-        f"datetime64[{_format.TIME_UNIT_NAMES[unit]}]"
-    )
+    want_dtype = np.dtype(f"datetime64[{_format.TIME_UNIT_NAMES[unit]}]")
     if start_times.dtype != want_dtype or start_times.shape != blocks.shape:
         found.append(
             Violation(
