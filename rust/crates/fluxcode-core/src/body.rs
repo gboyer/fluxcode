@@ -455,17 +455,13 @@ pub fn write_body_from_series(
         }
     }
 
-    // 5. Escaped float64 values trailer.
+    // 5. Escaped float64 values trailer (byte-planed across all series together).
     if total_escaped > 0 {
-        let mut esc_off = core_size;
+        let mut all_escaped = Vec::with_capacity(total_escaped);
         for &idx in series_order {
-            let esc = &encoded[idx].0.escaped_values;
-            if !esc.is_empty() {
-                let len = BYTES_PER_ESCAPED_VALUE * esc.len();
-                write_escaped_values(esc, &mut body[esc_off..esc_off + len]);
-                esc_off += len;
-            }
+            all_escaped.extend_from_slice(&encoded[idx].0.escaped_values);
         }
+        write_escaped_values(&all_escaped, &mut body[core_size..]);
     }
 
     Ok(body)

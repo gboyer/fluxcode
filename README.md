@@ -21,7 +21,7 @@ Fluxcode compresses float64 streams into self-describing block groups with a har
 - **Absolute tolerance** (`absolute_tolerance=0.0`): Optional per-series absolute error allowance in the data's own units (e.g. sensor accuracy), letting quiet blocks coarsen up to `2 × absolute_tolerance`.
 - **Time error** (`time_error=0.0`, up to `0.5`): Rounds jittered timestamps to a 1-2-5 step or fitted clock lattice at the clock's own phase so 95% of timestamps move by at most `time_error` of their own interval. Update groups with `time_error` via `replace_time_blocks` from source data.
 - **Target bit rate** (`target_bits_per_sample=None`, `≥ 6.0` when set): Soft per-group size cap guided by an entropy estimator.
-- **Effort** (`effort=4`, range `1–9`): Trades encode time for size without changing decoded values — choosing bit vs. byte planes, per-plane zstd blocks (from effort 5), and zstd level 9 (at effort 9).
+- **Effort** (`effort=4`, range `1–9`): Trades encode time for size without changing decoded values — choosing bit vs. byte planes, per-plane zstd blocks (at every effort for planes ≥ 1 KiB), and zstd level 9 (at effort 9).
 
 **Status:** `0.1.0` (alpha). The wire format is version 1 ([docs/SPEC.md](docs/SPEC.md)); decoders reject unknown versions. Both API and format may change before 1.0.
 
@@ -174,7 +174,7 @@ Per block (details and pseudocode in [docs/ENCODER.md](docs/ENCODER.md)):
 2. **Noise floor**: Estimates top-band noise via clipped MAD of 12th differences with lag-1/lag-2 autocorrelation whiteness checks (plus lower-subband checks for band-limited DAQs and a first-difference cap). Skipped on blocks < 128 samples and on irregular/sparse timestamp cadences.
 3. **Fixed polynomial predictors**: Selects difference order 0–3 per block by residual variance (as in Shorten and FLAC), wrapping residuals mod 2¹⁶.
 4. **Zigzag & plane shuffle**: Zigzag-encodes signed residuals so small magnitudes have leading zero bits, then transposes across the block group into bit planes (or byte planes) so high planes become long zero runs.
-5. **Zstandard framing**: Compresses the entire block group in one zstd frame (with per-plane zstd blocks at `effort >= 5`).
+5. **Zstandard framing**: Compresses the entire block group in one zstd frame (with per-plane zstd blocks for planes ≥ 1 KiB).
 
 ## Documentation
 

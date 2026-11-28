@@ -16,7 +16,9 @@ use fluxcode_core::format::{TimeUnitCode, HEADER_BYTES, MAX_BLOCK_LEN};
 use fluxcode_core::grids::{
     tolerance_exponent, tolerance_step, GRIDS_BINARY, GRIDS_DECIMAL, GRIDS_RATIONAL, NO_FLOOR_EXP,
 };
-use fluxcode_core::group::{encode_group, update_group};
+use fluxcode_core::group::{
+    encode_group, encode_tagged_group, update_group, SeriesOrder, TaggedSeries,
+};
 use fluxcode_core::time_blocks::{encode_time_blocks, replace_time_blocks, update_time_blocks};
 
 /// Deterministic SplitMix64 PRNG for zero-dependency property testing and fuzzing.
@@ -1583,4 +1585,162 @@ fn fuzz_update_corrupt_payload() {
             &[1],
         );
     }
+}
+
+#[test]
+fn tagged_multi_series_roundtrip_escapes_and_edges() {
+    let params = default_params();
+
+    // Three series with escaped values (±inf, repeat escapes, finite sentinel outliers),
+    // NaN, overlapping timestamps, empty blocks, and a 0-block series in between.
+    let mut s1: Vec<f64> = (0..120).map(|i| 20.0 + (i as f64) * 0.1).collect();
+    s1[5] = f64::INFINITY;
+    s1[6] = f64::INFINITY;
+    s1[40] = -9999.0;
+    s1[90] = f64::NEG_INFINITY;
+    let b1 = [60i64, 0, 60];
+    let t1: Vec<i64> = (0..120).map(|i| 1_700_000_000 + i * 10).collect();
+
+    let mut s2: Vec<f64> = (0..100).map(|i| 100.0 + ((i % 7) as f64) * 0.5).collect();
+    s2[0] = f64::NEG_INFINITY;
+    s2[15] = 1e9;
+    s2[16] = 1e9;
+    s2[50] = f64::NAN;
+    s2[88] = f64::INFINITY;
+    let b2 = [50i64, 50];
+    // Starts earlier than s1 to exercise per-series time chain restart + group_time_step.
+    let t2: Vec<i64> = (0..100).map(|i| 1_699_990_000 + i * 20).collect();
+
+    let s3: Vec<f64> = Vec::new();
+    let b3: [i64; 0] = [];
+    let t3: Vec<i64> = Vec::new();
+
+    let inputs = [
+        TaggedSeries {
+            tag: "U1.TI-101",
+            samples: &s1,
+            block_sizes: &b1,
+            ticks: Some(&t1),
+        },
+        TaggedSeries {
+            tag: "U1.EMPTY",
+            samples: &s3,
+            block_sizes: &b3,
+            ticks: Some(&t3),
+        },
+        TaggedSeries {
+            tag: "U2.PIC-202",
+            samples: &s2,
+            block_sizes: &b2,
+            ticks: Some(&t2),
+        },
+    ];
+
+    for order in [SeriesOrder::Shape, SeriesOrder::Tag, SeriesOrder::Input] {
+        let enc = encode_tagged_group(
+            &inputs,
+            TimeUnitCode::Seconds as u8,
+            0.0,
+            &params,
+            ResidualLayout::Best,
+            true,
+            &[3],
+            order,
+        )
+        .expect("encode_tagged_group succeeds");
+        let dec = decode_group(&enc.group.payload).expect("decode_group succeeds");
+        let table = dec
+            .series
+            .as_ref()
+            .expect("tagged group carries SeriesTable");
+        assert_eq!(table.tags.len(), 3);
+        assert_eq!(
+            table.block_counts.iter().sum::<usize>(),
+            dec.block_sizes.len()
+        );
+
+        // Verify each series decodes bit-for-bit identically to encoding it alone.
+        let mut block_off = 0usize;
+        let mut sample_off = 0usize;
+        for (si, tag) in table.tags.iter().enumerate() {
+            let n_blocks = table.block_counts[si];
+            let sizes = &dec.block_sizes[block_off..block_off + n_blocks];
+            let n_samples: usize = sizes.iter().map(|&v| v as usize).sum();
+            let got_v = &dec.values[sample_off..sample_off + n_samples];
+            let got_t = &dec.times.as_ref().unwrap()[sample_off..sample_off + n_samples];
+
+            let src = inputs.iter().find(|s| s.tag == tag).unwrap();
+            let alone = encode_group(
+                src.samples,
+                src.block_sizes,
+                src.ticks,
+                TimeUnitCode::Seconds as u8,
+                0.0,
+                false,
+                &params,
+                ResidualLayout::Best,
+                true,
+                &[3],
+            )
+            .expect("single encode_group succeeds");
+            let dec_alone = decode_group(&alone.payload).expect("single decode_group succeeds");
+            assert_eq!(sizes, src.block_sizes);
+            assert_eq!(got_v.len(), dec_alone.values.len());
+            for (&a, &b) in got_v.iter().zip(dec_alone.values.iter()) {
+                assert!(
+                    (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits(),
+                    "order={order:?} tag={tag}: {a:?} != {b:?}"
+                );
+            }
+            assert_eq!(got_t, src.ticks.unwrap());
+
+            block_off += n_blocks;
+            sample_off += n_samples;
+        }
+
+        // Updating a multi-series tagged group must be rejected.
+        let upd_err = update_group(
+            &enc.group.payload,
+            &[0],
+            &[1.0, 2.0],
+            &[2],
+            Some(&[1_700_000_000, 1_700_000_010]),
+            0.0,
+            &params,
+            ResidualLayout::Best,
+            true,
+            &[3],
+        );
+        assert!(upd_err.is_err());
+    }
+
+    // Single-series tagged group preserves its tag through update_group.
+    let single = encode_tagged_group(
+        &inputs[..1],
+        TimeUnitCode::Seconds as u8,
+        0.0,
+        &params,
+        ResidualLayout::Best,
+        true,
+        &[3],
+        SeriesOrder::Input,
+    )
+    .expect("single tagged encode succeeds");
+    let upd = update_group(
+        &single.group.payload,
+        &[3],
+        &[25.0, 26.0],
+        &[2],
+        Some(&[1_700_002_000, 1_700_002_010]),
+        0.0,
+        &params,
+        ResidualLayout::Best,
+        true,
+        &[3],
+    )
+    .expect("single tagged update succeeds");
+    let dec_upd = decode_group(&upd.payload).expect("decode updated single tagged");
+    let tbl = dec_upd.series.as_ref().expect("tag preserved after update");
+    assert_eq!(tbl.tags, vec!["U1.TI-101"]);
+    assert_eq!(tbl.block_counts, vec![4]);
 }

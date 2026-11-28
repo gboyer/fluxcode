@@ -543,3 +543,21 @@ def test_fuzz_diff_tagged():
         dec = fluxcode.decode_group(enc.payload)
         ref = ref_decode_group(enc.payload)
         assert dec.series() == ref.series()
+        # Every series in a tagged group must decode bit-for-bit like encoding it alone.
+        split = dec.series()
+        for tag in series:
+            alone_enc = fluxcode.encode_blocks(
+                series[tag],
+                sizes[tag],
+                params,
+                times=None if times_map is None else times_map[tag],
+            )
+            alone_dec = fluxcode.decode_group(alone_enc.payload)
+            _assert_values_bit_identical(
+                split[tag].values,
+                alone_dec.values,
+                f"tagged-vs-alone iter={i} order={order} tag={tag}",
+            )
+            if times_map is not None:
+                assert split[tag].times is not None and alone_dec.times is not None
+                np.testing.assert_array_equal(split[tag].times, alone_dec.times)

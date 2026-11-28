@@ -113,10 +113,9 @@ With both the noise floor and the target on, each block takes the coarser step.
 | 3–8 | best | flushed (≥ 1 KiB planes) | 3 |
 | 9 | best | flushed (≥ 1 KiB planes) | 3 and 9 |
 
-- **Heuristic layout:** byte planes if fewer than `BYTE_PLANES_MAX_SHARE` (1%) of a single-series
-  group's zigzagged residuals reach 128 — or fewer than `TAGGED_BYTE_PLANES_MAX_SHARE` (35%) in a
-  multi-series tagged group, where shape ordering and series-boundary flushes let byte planes keep
-  winning until a large share of samples are wide — else bit planes. One compression.
+- **Heuristic layout:** byte planes if fewer than `BYTE_PLANES_MAX_SHARE` (1%) of the group's
+  zigzagged residuals reach 128, else bit planes. One compression. (For mixed multi-series groups
+  at efforts 1–2 this heuristic can still pick the suboptimal layout; effort 3+ tries both.)
 - **Best layout:** both layouts, the smaller kept. Ties go to byte planes (they decode faster).
   The heuristic's predicted winner runs first so it establishes a tight early-abort bound.
 - **Effort 9** compresses at both zstd levels and keeps the smaller (zstd 9 alone is larger on

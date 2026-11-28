@@ -334,7 +334,7 @@ sizes are identical across every workload.
 | noise floor off | 1,275 MB/s (4,563 MB/s) | **1,506 MB/s (6,442 MB/s)** | **1.18× / 1.41×** |
 | target 6 bits/sample | 1,173 MB/s (4,780 MB/s) | **1,381 MB/s (6,024 MB/s)** | **1.18× / 1.26×** |
 | effort 1 | 1,908 MB/s (4,749 MB/s) | **2,121 MB/s (5,991 MB/s)** | **1.11× / 1.26×** |
-| effort 5 | 1,243 MB/s (4,804 MB/s) | **1,390 MB/s (6,421 MB/s)** | **1.12× / 1.34×** |
+| effort 5 *(flushed; now also default effort 4)* | 1,243 MB/s (4,804 MB/s) | **1,390 MB/s (6,421 MB/s)** | **1.12× / 1.34×** |
 | effort 9 | 387 MB/s (4,827 MB/s) | **405 MB/s (6,343 MB/s)** | **1.05× / 1.31×** |
 
 ### Thread scaling (`bench/bench_gb.py`, default params, 1 GiB)

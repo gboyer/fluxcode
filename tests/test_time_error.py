@@ -626,22 +626,28 @@ def test_a_minute_clock_streamed_by_replacing_the_open_block_equals_the_batch():
     rng = np.random.default_rng(0)
     n = 6000
     clock = (100 + np.arange(n) * 1000 + np.round(rng.normal(0, 5, n))).astype(np.int64)
-    for unit, scale in [("us", 1), ("ns", 1000)]:
-        kwargs = {
-            "start_time": 0,
-            "block_duration": 1_000_000 * scale,
-            "time_unit": unit,
-        }
+    cases: list[tuple[fluxcode.TimeUnit, int]] = [("us", 1), ("ns", 1000)]
+    for unit, scale in cases:
+        dur = 1_000_000 * scale
         ticks, values = clock * scale, np.arange(n, dtype=np.float64)
-        batch = fluxcode.encode_time_blocks(values, ticks, E01, **kwargs).payload
+        batch = fluxcode.encode_time_blocks(
+            values, ticks, E01, start_time=0, block_duration=dur, time_unit=unit
+        ).payload
         group = fluxcode.encode_time_blocks(
-            values[:0], ticks[:0], E01, **kwargs
+            values[:0], ticks[:0], E01, start_time=0, block_duration=dur, time_unit=unit
         ).payload
         for end in range(250, n + 1, 250):
-            block = int(ticks[end - 1] // (1_000_000 * scale))
-            part = np.flatnonzero(ticks[:end] // (1_000_000 * scale) == block)
+            block = int(ticks[end - 1] // dur)
+            part = np.flatnonzero(ticks[:end] // dur == block)
             group = fluxcode.replace_time_blocks(
-                group, [block], values[part], ticks[part], E01, **kwargs
+                group,
+                [block],
+                values[part],
+                ticks[part],
+                E01,
+                start_time=0,
+                block_duration=dur,
+                time_unit=unit,
             ).payload
         assert group == batch and not irregular_blocks(group)
 
@@ -650,16 +656,27 @@ def test_a_block_continues_the_regular_clock_before_it():
     ticks = 1001 * np.arange(500)
     rng = np.random.default_rng(7)
     second = 1001 * (500 + np.arange(499)) + rng.integers(-20, 21, 499)
-    kwargs = {"start_time": 0, "block_duration": 500_500, "time_unit": "us"}
     first_group = fluxcode.encode_time_blocks(
-        np.zeros(500), ticks, E01, **kwargs
+        np.zeros(500), ticks, E01, start_time=0, block_duration=500_500, time_unit="us"
     ).payload
     both = np.concatenate([ticks, second])
     at_once = fluxcode.encode_time_blocks(
-        np.zeros(both.size), both, E01, **kwargs
+        np.zeros(both.size),
+        both,
+        E01,
+        start_time=0,
+        block_duration=500_500,
+        time_unit="us",
     ).payload
     replaced = fluxcode.replace_time_blocks(
-        first_group, [1], np.zeros(499), second, E01, **kwargs
+        first_group,
+        [1],
+        np.zeros(499),
+        second,
+        E01,
+        start_time=0,
+        block_duration=500_500,
+        time_unit="us",
     ).payload
     assert at_once == replaced
     after = us_times(at_once)[500:]
@@ -809,7 +826,6 @@ def test_replaced_time_blocks_keep_to_the_time_error(seed):
     error of its source time, in its block."""
     rng = np.random.default_rng(seed)
     duration = 50_000
-    kwargs = {"start_time": 0, "block_duration": duration, "time_unit": "us"}
     periods = rng.choice([1000, 1001, 977, 250, 3000, 100], 12)
     time_error = float(rng.choice([0.05, 0.1, 0.3]))
     params = Params(noise_floor_sigma=0, time_error=time_error)
@@ -826,7 +842,12 @@ def test_replaced_time_blocks_keep_to_the_time_error(seed):
 
     source = {block: source_block(block) for block in range(6)}
     group = fluxcode.encode_time_blocks(
-        np.zeros(0), np.zeros(0, np.int64), params, **kwargs
+        np.zeros(0),
+        np.zeros(0, np.int64),
+        params,
+        start_time=0,
+        block_duration=duration,
+        time_unit="us",
     ).payload
     for _ in range(25):
         chosen = sorted(set(rng.integers(0, 12, int(rng.integers(1, 4))).tolist()))
@@ -839,7 +860,14 @@ def test_replaced_time_blocks_keep_to_the_time_error(seed):
                 source[block] = source_block(block)
         ticks = np.concatenate([source[block] for block in chosen])
         group = fluxcode.replace_time_blocks(
-            group, chosen, ticks.astype(np.float64), ticks, params, **kwargs
+            group,
+            chosen,
+            ticks.astype(np.float64),
+            ticks,
+            params,
+            start_time=0,
+            block_duration=duration,
+            time_unit="us",
         ).payload
     all_ticks = np.concatenate([source[block] for block in sorted(source)])
     decoded = fluxcode.decode_group(group)
@@ -851,9 +879,21 @@ def test_replaced_time_blocks_keep_to_the_time_error(seed):
     # A replaced block continues the stored block before it as it was then: replaced in order,
     # the blocks round as one encode does
     batch = fluxcode.encode_time_blocks(
-        all_ticks.astype(np.float64), all_ticks, params, **kwargs
+        all_ticks.astype(np.float64),
+        all_ticks,
+        params,
+        start_time=0,
+        block_duration=duration,
+        time_unit="us",
     ).payload
     in_order = fluxcode.replace_time_blocks(
-        group, sorted(source), all_ticks.astype(np.float64), all_ticks, params, **kwargs
+        group,
+        sorted(source),
+        all_ticks.astype(np.float64),
+        all_ticks,
+        params,
+        start_time=0,
+        block_duration=duration,
+        time_unit="us",
     )
     assert in_order.payload == batch

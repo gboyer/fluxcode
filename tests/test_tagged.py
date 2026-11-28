@@ -402,3 +402,50 @@ def test_time_chain_restarts_per_series():
     enc = fluxcode.encode_tagged(series, block_sizes=sizes, times=times, order="input")
     for decode in (fluxcode.decode_group, ref_decode_group):
         _check(series, sizes, times, decode(enc.payload))
+
+
+@pytest.mark.parametrize("order", ["shape", "tag", "input"])
+def test_multi_series_escaped_values_match_separate_encode(order):
+    """Regression: escaped values across >=2 series must be byte-planed together across
+    the whole group, not per-series sub-slices."""
+    rng = np.random.default_rng(7)
+    s1 = np.round(20.0 + 0.1 * rng.normal(size=200), 2)
+    s1[5] = np.inf
+    s1[6] = np.inf  # repeat escape
+    s1[40] = -9999.0  # finite sentinel outlier
+    s1[120] = -np.inf
+
+    s2 = np.round(100.0 + 0.5 * rng.normal(size=180), 1)
+    s2[0] = -np.inf
+    s2[15] = 1e9
+    s2[16] = 1e9  # repeat escape
+    s2[99] = np.nan
+    s2[150] = np.inf
+
+    s3 = np.round(5.0 + 0.01 * rng.normal(size=160), 3)
+    s3[10] = -1e12
+    s3[80] = np.inf
+
+    series = {"U1.TI-101": s1, "U1.PIC-202": s2, "U2.FI-303": s3}
+    sizes = {"U1.TI-101": [100, 100], "U1.PIC-202": [90, 90], "U2.FI-303": [160]}
+    params = fluxcode.Params(noise_floor_sigma=0.0)
+    enc = fluxcode.encode_tagged(series, params, block_sizes=sizes, order=order)
+    for decode in (fluxcode.decode_group, ref_decode_group):
+        dec = decode(enc.payload)
+        split = dec.series()
+        for tag, part in split.items():
+            alone = fluxcode.decode_group(
+                fluxcode.encode_blocks(series[tag], sizes[tag], params).payload
+            )
+            np.testing.assert_array_equal(part.values, alone.values)
+        # Explicitly verify exact non-finite / sentinel values survive across all 3 series
+        assert split["U1.TI-101"].values[5] == np.inf
+        assert split["U1.TI-101"].values[6] == np.inf
+        assert split["U1.TI-101"].values[40] == -9999.0
+        assert split["U1.TI-101"].values[120] == -np.inf
+        assert split["U1.PIC-202"].values[0] == -np.inf
+        assert split["U1.PIC-202"].values[15] == 1e9
+        assert split["U1.PIC-202"].values[16] == 1e9
+        assert np.isnan(split["U1.PIC-202"].values[99])
+        assert split["U1.PIC-202"].values[150] == np.inf
+        assert split["U2.FI-303"].values[80] == np.inf

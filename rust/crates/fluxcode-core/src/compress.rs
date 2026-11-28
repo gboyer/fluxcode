@@ -19,13 +19,8 @@ pub const FLUSH_MIN_PLANE_BYTES: usize = 1024;
 pub const SERIES_FLUSH_MIN_BYTES: usize = 16_384;
 /// Bit threshold (`2^BYTE_PLANES_BIT`) used by the layout heuristic to classify wide residuals.
 pub const BYTE_PLANES_BIT: u32 = 7;
-/// Maximum fraction of wide residuals for which the heuristic chooses byte planes over bit planes
-/// in a single-series group.
+/// Maximum fraction of wide residuals for which the heuristic chooses byte planes over bit planes.
 pub const BYTE_PLANES_MAX_SHARE: f64 = 0.01;
-/// Maximum fraction of wide residuals for which the heuristic chooses byte planes over bit planes
-/// in a multi-series tagged group (where series are grouped by shape and separated by flushes, so
-/// byte planes keep winning until a large share of samples are wide).
-pub const TAGGED_BYTE_PLANES_MAX_SHARE: f64 = 0.35;
 
 /// Chunk size (in bytes) for inner non-zero-byte summation when measuring plane density.
 /// Keeping each inner sum bounded by 4096 allows auto-vectorization in `u32` lanes without overflow.
@@ -327,11 +322,6 @@ pub fn pack(
     if byte_body.len() < shape.residual_start() + BIT_PLANES * num_plane_bytes {
         return Err("body too short for its residual planes".to_string());
     }
-    let max_share = if shape.num_series > 1 {
-        TAGGED_BYTE_PLANES_MAX_SHARE
-    } else {
-        BYTE_PLANES_MAX_SHARE
-    };
     let predict_byte_planes = || {
         wide_residual_fraction(
             byte_body,
@@ -339,7 +329,7 @@ pub fn pack(
             num_plane_bytes,
             has_time,
             BYTE_PLANES_BIT,
-        ) < max_share
+        ) < BYTE_PLANES_MAX_SHARE
     };
     let build_bit_body = || to_bit_planes(byte_body, num_blocks, num_plane_bytes, has_time);
 

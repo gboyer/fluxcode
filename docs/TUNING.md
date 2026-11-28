@@ -37,38 +37,31 @@ Measured 2026-10-02 through the public API, one thread, AC power
 report's 20 signals, 4 minutes each (4.8 M samples); *random*: 400 one-minute block groups of 14
 random signal families with random `max_quantize_bits` and noise floor (24 M samples).
 
-Baseline (efforts 3–4): 5.174 and 4.009 bits/sample, encode 5.4 and 4.8 ns/sample, decode 1.7.
+Baseline (historical, before flushes moved to all efforts): 5.174 and 4.009 bits/sample, encode
+5.4 and 4.8 ns/sample, decode 1.7. In the current Rust codec, gated plane flushes (≥ 1 KiB) are
+enabled at every effort 1–9 (so efforts 3–8 share the same policy; the table below is from the
+pre-Rust effort study where flushes began at effort 5):
 
 | effort | size, report | size, random | encode, report | encode, random | decode |
 |---|---|---|---|---|---|
 | 1 | +1.4% | +2.5% | −1.9 ns/sample (−36%) | −1.7 ns/sample (−35%) | same |
 | 2 | +0.3% | +1.3% | −1.7 ns/sample (−31%) | −1.5 ns/sample (−31%) | same |
-| 3–4 (default 4) | 0 | 0 | 0 | 0 | same |
-| 5–8 | −2.1% | −2.0% | +1.0 ns/sample (+19%) | +0.8 ns/sample (+17%) | same |
+| 3–4 (historical, unflushed) | 0 | 0 | 0 | 0 | same |
+| 5–8 (flushed; now 3–8) | −2.1% | −2.0% | +1.0 ns/sample (+19%) | +0.8 ns/sample (+17%) | same |
 | 9 | −2.9% | −3.2% | +21.1 ns/sample (+391%) | +18.0 ns/sample (+374%) | same |
 
 "Same" decode is within +0.1 ns/sample (up to +6%) of the baseline, about the run-to-run spread.
-These are one thread; with several threads efforts 5 and up depend on the Rust extension (below).
 
 Where the gains come from (`experimental/plane_layout/README.md` has the full study):
 
-- **Block flushes** (efforts 5–9). zstd codes the literals it doesn't match with one Huffman table
-  per block, and one table for every plane fits none of them: the low byte is nearly uniform where
-  the high one is peaked, and bit planes differ in density. Ending a block after each dense plane
-  gives each its own table, 1.5–2% smaller, in the same frame (no format change). A plane with at
-  most 1/16 of its bytes non-zero doesn't repay a block's header and table, so it shares one. **They
-  cost threaded throughput**: python-zstandard holds the GIL inside the call that ends a block
-  (`flush(FLUSH_BLOCK)`; a one-shot compress releases it). On the day-scale stress test with 4
-  threads, flushing made encoding 40% slower (146 s against 104 s for 1000 tags × a day, in the same
-  size), and the 8-thread gigabyte encode 32% slower; one thread is unaffected, and 4 processes
-  scale normally. Calling libzstd's streaming API directly through cffi still scaled only 1.8× on 4
-  threads, so the fix is a call that compresses a whole block group with its cuts without the GIL:
-  the optional Rust extension (`rust/`; `uv sync --extra rust` from a checkout, not on PyPI yet)
-  does, and gives the same block groups. With it, effort 5 on the day-scale test (4 threads) encodes
-  at 5.98 GB/s against 3.62 without (the default, effort 4: 7.10 against 6.71); block groups with a
-  time axis and `update` use it for the compression of a body that Python built (`pack_group`).
-  Without the extension, efforts 5 and up suit one thread per process, or throughput that doesn't
-  matter.
+- **Block flushes** (all efforts 1–9, gated at `FLUSH_MIN_PLANE_BYTES = 1024`). zstd codes the
+  literals it doesn't match with one Huffman table per block, and one table for every plane fits
+  none of them: the low byte is nearly uniform where the high one is peaked, and bit planes differ
+  in density. Ending a block after each dense plane (≥ 1 KiB, with more than 1/16 of its bytes
+  non-zero) gives each its own table, 1.5–6% smaller, in the same frame (no format change).
+  Historically flushes started at effort 5 because `python-zstandard`'s `flush(FLUSH_BLOCK)` held
+  the GIL; now that `fluxcode-rs` is the sole codec and releases the GIL across threads, gated
+  flushes run at every effort without hurting multi-thread scaling or tiny groups.
 - **The heuristic layout** (efforts 1–2) compresses once instead of twice: byte planes when the
   residuals are narrow (the high byte is a constant and byte-wise literals model the low byte) and
   on exactly repeating structure; bit planes from about 7 bits of residual up. "Fewer than 1% of
