@@ -48,13 +48,10 @@ def _unpack_group_residuals(payload: bytes, block_len: int) -> np.ndarray:
         )
     plane_bytes = (block_len + 7) // 8
     stride = num_blocks * plane_bytes
-    out = np.empty((num_blocks, block_len), dtype=np.uint16)
-    for b in range(num_blocks):
-        vals = _reference_decoder._unpack_bits(
-            body, meta_bytes, stride, b * plane_bytes, block_len, 16
-        )
-        out[b] = vals
-    return out
+    unpacked = _reference_decoder._unpack_planes(
+        body, meta_bytes, stride, 16, np.uint16
+    )
+    return unpacked.reshape(num_blocks, 8 * plane_bytes)[:, :block_len]
 
 
 def estimate_and_actual(x, params):
