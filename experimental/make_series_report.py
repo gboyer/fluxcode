@@ -183,7 +183,13 @@ def plot_decode_speed(rows: list[dict]) -> str:
     ax_l.set_title("Decode speedup: dense & mixed (e4)", fontsize=10, fontweight="bold")
     ax_l.set_xlim(0, max(max(sp_view), max(sp_one), 1.2) * 1.24)
     ax_l.grid(axis="x", linestyle=":", alpha=0.5)
-    ax_l.legend(loc="lower right", fontsize=7.8, framealpha=0.9)
+    ax_l.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.18),
+        ncol=2,
+        fontsize=7.8,
+        framealpha=0.9,
+    )
 
     # Middle: 1,000 sparse tags decode speedup callout (kept separate so 6× doesn't squash dense bars)
     if sparse is not None:
@@ -358,6 +364,9 @@ Design rationale in <a href='https://github.com/gboyer/fluxcode/blob/main/docs/d
         ("efforts", "Effort levels & open issues", []),
     ]
 
+    exc_row = next(r for r in rows if r["scenario"] == "plant-mix-exc-1d")
+    exc_slow_pct = round((exc_row["e4_tagged_enc_s"] / exc_row["e4_separate_enc_s"] - 1.0) * 100)
+
     body = f"""
 <h2 id='compression'>Compression vs. separate groups</h2>
 <p>Compared against storing each series in its own flushed block group (plus raw tag bytes), packing mixed plant
@@ -409,8 +418,8 @@ parent NumPy arrays on demand, reading a single tag out of 1,000 takes <b>{sp_on
 smaller frame. At non-default <code>effort=1</code> and <code>effort=2</code>, the single-pass 1% wide-residual
 heuristic can pick bit planes when a mostly smooth group contains a single high-entropy channel (e.g., UCI Appliances
 is +9.6% / +10.1% larger at efforts 1–2, vs. −0.9% at effort 4). On very large multi-megabyte groups
-(<code>plant-mix-exc-1d</code>, 3.4M samples), encoding one tagged group is ~23% slower than 244 separate groups,
-likely due to zstd's larger <code>windowLog</code>.</p>
+(<code>plant-mix-exc-1d</code>, 3.4M samples), encoding one tagged group is ~{exc_slow_pct}% slower than 244 separate groups,
+likely due to zstd's larger <code>windowLog</code> (not yet profiled).</p>
 {collapsible_table("Efforts 1, 2, 4 comparison (size vs. separate & encode times)", build_effort_table(rows))}
 """
 
