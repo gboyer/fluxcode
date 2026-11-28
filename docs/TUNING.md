@@ -37,10 +37,12 @@ Measured 2026-10-02 through the public API, one thread, AC power
 report's 20 signals, 4 minutes each (4.8 M samples); *random*: 400 one-minute block groups of 14
 random signal families with random `max_quantize_bits` and noise floor (24 M samples).
 
-Baseline (historical, before flushes moved to all efforts): 5.174 and 4.009 bits/sample, encode
-5.4 and 4.8 ns/sample, decode 1.7. In the current Rust codec, gated plane flushes (≥ 1 KiB) are
-enabled at every effort 1–9 (so efforts 3–8 share the same policy; the table below is from the
-pre-Rust effort study where flushes began at effort 5):
+Baseline (historical pre-Rust ablation, before gated plane flushes moved to all efforts): 5.174 and
+4.009 bits/sample, encode 5.4 and 4.8 ns/sample, decode 1.7. **Note on what ships today:** in the
+current Rust codec, gated plane flushes (≥ 1 KiB) are enabled at every effort 1–9, so shipping
+efforts 3–8 all match the `5–8 (flushed)` row below, and shipping efforts 1–2 also include gated
+plane flushes (see `bench/MULTISERIES_RESULTS.md` for current Rust timings). The table below is
+retained to show the relative effect of the heuristic layout, plane flushes, and zstd level 9:
 
 | effort | size, report | size, random | encode, report | encode, random | decode |
 |---|---|---|---|---|---|

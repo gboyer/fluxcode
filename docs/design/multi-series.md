@@ -151,7 +151,7 @@ Python (`fluxcode`):
   (or trying both layouts for tagged groups at efforts 1–2) remains future work.
 - **Large-group encode speed:** encoding one multi-megabyte tagged group (`plant-mix-exc-1d`, 244
   tags / 3.43M samples) is still ~24–31% slower than encoding the 244 series as separate groups,
-  primarily due to zstd's larger `windowLog` on a ~55 MB input vs ~200 KB inputs.
+  likely due to zstd's larger `windowLog` on a ~55 MB input vs ~200 KB inputs (not yet profiled).
 - **Updating groups of several series** (block replacement within a series, with the series table
   fixed) is deferred; nothing in the format prevents it.
 - **Selective single-series decode in Rust:** the Rust decoder already decodes chosen blocks, so
