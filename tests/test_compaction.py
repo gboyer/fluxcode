@@ -109,10 +109,10 @@ def test_concat_lossless_timed_and_untimed():
     with pytest.raises(ValueError, match="same tag"):
         fluxcode.concat([chunks[0], other])
 
-    # Untimed concat works too
+    # Untimed concat works too (also accepts bytearray and memoryview)
     u1 = fluxcode.encode_group(np.arange(10.0), block_len=5).payload
     u2 = fluxcode.encode_group(np.arange(10.0, 20.0), block_len=5).payload
-    uc = fluxcode.concat([u1, u2])
+    uc = fluxcode.concat([bytearray(u1), memoryview(u2)])
     np.testing.assert_array_equal(fluxcode.decode_group(uc).values, np.arange(20.0))
 
 
@@ -174,7 +174,15 @@ def test_upsert_carries_untouched_blocks_losslessly_and_replaces_shifted_backfil
         block_sizing=TimeBlockSizing(preferred_size=60),
         absolute_tolerance=0.0,
     )
-    upd_dec = fluxcode.decode_group(updated)
+    assert updated.indices.tolist() == [2]
+    assert updated.block_min.shape == (1,)
+    assert updated.block_max.shape == (1,)
+    assert updated.block_mean.shape == (1,)
+    assert (
+        updated.block_start_times is not None
+        and updated.block_start_times.shape == (1,)
+    )
+    upd_dec = fluxcode.decode_group(updated.payload)
     assert upd_dec.tags == ("TI-101",)
     # Blocks 0 & 1 (first 120 samples) and blocks 3 & 4 (last 120 samples) are untouched
     np.testing.assert_array_equal(upd_dec.values[:120], base_dec.values[:120])
@@ -212,7 +220,10 @@ def test_upsert_edge_cases():
     t_mid = T0 + np.array([25, 30], dtype=np.int64) * 1000 * MS
     x_mid = np.array([99.0, 100.0])
     out = fluxcode.upsert(base, x_mid, t_mid, time_unit="ms")
-    dec = fluxcode.decode_group(out)
+    assert out.indices.tolist() == [1]
+    assert out.block_min.tolist() == [99.0]
+    assert out.block_max.tolist() == [100.0]
+    dec = fluxcode.decode_group(out.payload)
     assert dec.tags is None
     np.testing.assert_array_equal(dec.values[:10], base_dec.values[:10])
     np.testing.assert_array_equal(dec.values[10:12], x_mid)
@@ -221,11 +232,16 @@ def test_upsert_edge_cases():
     # 2. Insert strictly before all blocks and strictly after all blocks
     t_pre = T0 - np.array([10, 5], dtype=np.int64) * 1000 * MS
     out_pre = fluxcode.upsert(base, [-2.0, -1.0], t_pre)
-    assert fluxcode.decode_group(out_pre).values[:2].tolist() == [-2.0, -1.0]
+    assert out_pre.indices.tolist() == [0]
+    assert fluxcode.decode_group(out_pre.payload).values[:2].tolist() == [-2.0, -1.0]
 
     t_post = T0 + np.array([100, 105], dtype=np.int64) * 1000 * MS
     out_post = fluxcode.upsert(base, [200.0, 205.0], t_post)
-    assert fluxcode.decode_group(out_post).values[-2:].tolist() == [200.0, 205.0]
+    assert out_post.indices.tolist() == [2]
+    assert fluxcode.decode_group(out_post.payload).values[-2:].tolist() == [
+        200.0,
+        205.0,
+    ]
 
     # 3. Delete all samples -> empty valid timed group
     empty_out = fluxcode.upsert(
@@ -234,7 +250,7 @@ def test_upsert_edge_cases():
         np.empty(0, dtype="datetime64[ms]"),
         delete_ranges=(T0 - 1 * SEC, T0 + 200 * SEC),
     )
-    empty_dec = fluxcode.decode_group(empty_out)
+    empty_dec = fluxcode.decode_group(empty_out.payload)
     assert empty_dec.values.size == 0 and empty_dec.times is not None
 
     # 4. No-op upsert (no samples, non-intersecting delete_ranges) returns payload unchanged
@@ -244,7 +260,7 @@ def test_upsert_edge_cases():
         np.empty(0, dtype="datetime64[ms]"),
         delete_ranges=(T0 + 500 * SEC, T0 + 600 * SEC),
     )
-    assert noop == base
+    assert noop.payload == base and noop.indices.size == 0
 
     # 5. Validation errors: NaT, time_error > 0 with samples, bad block_sizing, end < start
     with pytest.raises(ValueError, match="NaT"):

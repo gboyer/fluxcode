@@ -23,8 +23,13 @@ one-series tagged group whose tag survives round-trips and single-series updates
   flushes (at ≥ 16 KiB segments) recover most of the entropy-table difference, leaving at most a
   few percent gap on strongly bimodal mixes; if every percent matters for a handful of high-rate
   waveforms, store those waveforms in their own group(s) separate from low-rate process tags.
-- **Single-series updates:** `update`, `update_time_blocks`, and `replace_time_blocks` preserve
-  the tag on one-series tagged groups and reject groups with multiple series.
+- **Single-series updates & lossless compaction:** `update`, `update_time_blocks`,
+  `replace_time_blocks`, and `upsert` preserve the tag on one-series tagged groups and reject
+  groups with multiple series. To demux a multi-series transit group into per-tag rows without
+  re-quantizing, use `split_tagged`; to compact non-overlapping per-tag packets into one row
+  without re-quantizing, use `concat`; for out-of-order or shifted-timestamp backfills across
+  storage rows, use `contiguous_ranges` (computed before row partitioning, then clipped to each
+  row's `[start, end)`) with `upsert`.
 
 ## Effort
 

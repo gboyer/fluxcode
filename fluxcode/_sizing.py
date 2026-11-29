@@ -35,10 +35,11 @@ class TimeBlockSizing:
     non-empty buckets have a median sample count closest (by log-ratio distance
     ``|log(median / preferred_size)|``) to ``preferred_size``, subject to every bucket
     having at most ``max_block_len`` samples. If even the smallest preferred duration
-    has a burst bucket exceeding ``max_block_len``, that smallest duration is subdivided
-    by powers of 2 in time (``D // 2^k``) until every bucket fits (falling back to
-    fixed-size splits only if more than ``max_block_len`` samples share an identical
-    timestamp).
+    has a burst bucket exceeding ``max_block_len``, that smallest duration is repeatedly
+    halved in integer ticks (``dur //= 2``) until every bucket fits (preserving exact
+    epoch alignment while the duration divides evenly, and falling back to fixed-size
+    ``max_block_len`` splits only if more than ``max_block_len`` samples share an
+    identical tick).
 
     Attributes:
         preferred_size: Target sample count per block (default 1000).

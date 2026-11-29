@@ -8,10 +8,10 @@ Demonstrates:
      deadband events) using automatic ``TimeBlockSizing``.
   2. Lossless ingest demux via ``split_tagged`` and fast-path lossless compaction via
      ``concat`` (zero decode / zero re-quantization).
-  3. Out-of-order, multi-row, shifted-timestamp backfill via the 2C2 pipeline:
-     decode incoming delta -> partition into strict ``[row_start, row_end)`` storage rows
-     -> ``contiguous_ranges`` deadband -> per-row ``upsert`` (preserving untouched blocks
-     losslessly) -> SQLite storage.
+  3. Out-of-order, multi-row, shifted-timestamp backfill via decode-then-upsert:
+     decode incoming delta -> compute ``contiguous_ranges`` deadband -> partition into
+     strict ``[row_start, row_end)`` storage rows -> per-row ``upsert`` (carrying
+     untouched blocks over losslessly) -> SQLite storage.
 
 Run:
     uv run python experimental/cloud_demo.py
@@ -176,14 +176,14 @@ class CloudStore:
         self.put_row(tag, row_start_ms, repacked)
         return repacked
 
-    def upsert_backfill_2c2(
+    def upsert_backfill(
         self,
         backfill_packet: bytes,
         tolerances: dict[str, float],
         params: Params,
     ) -> list[tuple[str, int]]:
-        """Compaction Path B (2C2): decode incoming delta -> partition into strict
-        [row_start, row_end) storage rows -> contiguous_ranges deadband -> per-row upsert.
+        """Compaction Path B: decode incoming delta -> compute contiguous_ranges before
+        row partitioning -> clip ranges to each [row_start, row_end) -> per-row upsert.
         """
         touched_rows: list[tuple[str, int]] = []
         dec = fluxcode.decode_group(backfill_packet)
@@ -240,7 +240,7 @@ class CloudStore:
                         end_time=r_end,
                         absolute_tolerance=tol,
                         effort=4,
-                    )
+                    ).payload
                 self.put_row(tag, row_start_ms, updated)
                 touched_rows.append((tag, row_start_ms))
         return touched_rows
@@ -319,7 +319,7 @@ def main() -> None:
         coalesced_bytes += len(p)
     coalesce_ms = (time.perf_counter() - t2) * 1000
 
-    # Path B (2C2): Late backfill spanning across two 15-minute storage rows with +18ms shifted timestamps!
+    # Path B: Late backfill spanning across two storage rows with +18ms shifted timestamps!
     boundary_s = args.row_s
     t_backfill = T0 + (np.arange(boundary_s - 30, boundary_s + 30, dtype=np.int64) * 1000 + 18) * MS
     x_ti_fix = np.full(60, 77.77)
@@ -333,18 +333,19 @@ def main() -> None:
     ).payload
 
     t3 = time.perf_counter()
-    touched = store.upsert_backfill_2c2(backfill_pkt, tolerances, params)
+    touched = store.upsert_backfill(backfill_pkt, tolerances, params)
     path_b_ms = (time.perf_counter() - t3) * 1000
 
-    # Verify cross-row query & accuracy
+    # Verify cross-row query, timestamp-level non-interleaving, and accuracy
     for tag, (orig_v, orig_t, tol) in plant.items():
         q_v, q_t = store.query(tag, T0, T0 + args.duration_s * SEC)
-        assert q_v.size == orig_v.size, f"{tag}: expected {orig_v.size} samples, got {q_v.size} (interleaving?)"
+        assert q_v.size == orig_v.size, f"{tag}: expected {orig_v.size} samples, got {q_v.size}"
         if tag in ("PLANT1.U1.TI-101.PV", "PLANT1.U1.PI-202.PV"):
-            in_fix = (q_t >= t_backfill[0]) & (q_t <= t_backfill[-1])
-            assert int(in_fix.sum()) == 60
+            # Verify the backfill window contains ONLY the new +18ms timestamps (no old interleaved ticks)
+            win = (q_t >= t_backfill[0] - 500 * MS) & (q_t <= t_backfill[-1] + 500 * MS)
+            np.testing.assert_array_equal(q_t[win], t_backfill)
             expected_fix = x_ti_fix if tag.endswith("TI-101.PV") else x_pi_fix
-            assert np.abs(q_v[in_fix] - expected_fix).max() <= tol + 1e-12
+            assert np.abs(q_v[win] - expected_fix).max() <= tol + 1e-12
         else:
             assert np.abs(q_v - orig_v).max() <= 0.05
 
@@ -358,7 +359,7 @@ def main() -> None:
     print(f"  Demuxed staged total: {staged_bytes / 1024:.1f} KiB (lossless split_tagged)")
     print(f"  Path A concat rows:   {concat_bytes / 1024:.1f} KiB ({8 * concat_bytes / total_samples:.2f} bits/sample) in {path_a_ms:.1f} ms (zero re-quant)")
     print(f"  Coalesced rows:       {coalesced_bytes / 1024:.1f} KiB ({8 * coalesced_bytes / total_samples:.2f} bits/sample) in {coalesce_ms:.1f} ms")
-    print(f"  Path B 2C2 backfill:  touched {len(touched)} rows across boundary in {path_b_ms:.1f} ms (0 interleaving, 0 leakage)")
+    print(f"  Path B backfill:      touched {len(touched)} rows across boundary in {path_b_ms:.1f} ms (verified exact ticks & row isolation)")
     print("All invariants verified!")
 
 

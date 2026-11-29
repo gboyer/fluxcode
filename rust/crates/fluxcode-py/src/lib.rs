@@ -22,7 +22,7 @@ use pyo3::types::PyBytes;
 ///
 /// `fluxcode` and `fluxcode_rs` are always developed and deployed in lockstep—no cross-version
 /// ABI compatibility is intended. Bump this freely whenever the Python↔Rust boundary changes.
-const INTERFACE_VERSION: u32 = 15;
+const INTERFACE_VERSION: u32 = 16;
 
 /// Converts a `DecodeError` into a Python `ValueError` or `zstandard.ZstdError`.
 fn decode_err_to_py(py: Python<'_>, err: DecodeError) -> PyErr {
@@ -683,6 +683,107 @@ fn concat_groups<'py>(
     Ok(PyBytes::new(py, &out))
 }
 
+/// Single-pass timestamp-keyed upsert and range deletion for a timed single-series (or untagged)
+/// block group, carrying untouched blocks over verbatim without re-quantizing.
+#[pyfunction]
+#[pyo3(signature = (
+    payload, samples, ticks, delete_ranges_flat, start_time, end_time, fixed_block_len,
+    preferred_size, preferred_durations, max_block_len, min_bits, max_bits, orders_mask,
+    noise_factor, target_bits, grids, tolerance_exp, tol_step, layout, flush, zstd_levels
+))]
+#[allow(clippy::too_many_arguments)]
+fn upsert_group<'py>(
+    py: Python<'py>,
+    payload: &[u8],
+    samples: PyReadonlyArray1<f64>,
+    ticks: PyReadonlyArray1<i64>,
+    delete_ranges_flat: PyReadonlyArray1<i64>,
+    start_time: Option<i64>,
+    end_time: Option<i64>,
+    fixed_block_len: Option<usize>,
+    preferred_size: usize,
+    preferred_durations: Option<PyReadonlyArray1<i64>>,
+    max_block_len: usize,
+    min_bits: u8,
+    max_bits: u8,
+    orders_mask: u8,
+    noise_factor: f64,
+    target_bits: f64,
+    grids: u8,
+    tolerance_exp: i16,
+    tol_step: f64,
+    layout: &str,
+    flush: bool,
+    zstd_levels: Vec<i32>,
+) -> PyResult<UpdatedGroupPy<'py>> {
+    let samples = samples.as_slice()?;
+    let ticks = ticks.as_slice()?;
+    let ranges_flat = delete_ranges_flat.as_slice()?;
+    if !ranges_flat.len().is_multiple_of(2) {
+        return Err(PyValueError::new_err(
+            "delete_ranges_flat must have an even number of elements",
+        ));
+    }
+    let ranges: Vec<(i64, i64)> = ranges_flat
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[a, b]| (a, b))
+        .collect();
+    let sizing = match fixed_block_len {
+        Some(bl) => group::BlockSizing::Fixed(bl),
+        None => {
+            let durs = preferred_durations
+                .ok_or_else(|| {
+                    PyValueError::new_err(
+                        "preferred_durations required when fixed_block_len is None",
+                    )
+                })?
+                .as_slice()?
+                .to_vec();
+            if durs.is_empty() || durs.iter().any(|&d| d <= 0) {
+                return Err(PyValueError::new_err(
+                    "preferred_durations must be non-empty positive integers",
+                ));
+            }
+            group::BlockSizing::Time {
+                preferred_size,
+                preferred_durations: durs,
+                max_block_len,
+            }
+        }
+    };
+    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
+    let params = EncodeParams {
+        min_bits,
+        max_bits,
+        orders_mask,
+        noise_factor,
+        target_bits,
+        grids,
+        tolerance_exp,
+        tol_step,
+    };
+    let updated = py
+        .detach(|| {
+            group::upsert_group(
+                payload,
+                samples,
+                ticks,
+                &ranges,
+                start_time,
+                end_time,
+                &sizing,
+                &params,
+                layout,
+                flush,
+                &zstd_levels,
+            )
+        })
+        .map_err(|err| decode_err_to_py(py, err))?;
+    Ok(updated_group_to_py(py, updated))
+}
+
 /// Registers the `fluxcode_rs` Python extension functions and policy constants.
 #[pymodule]
 fn fluxcode_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -692,6 +793,7 @@ fn fluxcode_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(split_tagged_group, m)?)?;
     m.add_function(wrap_pyfunction!(slice_group_blocks, m)?)?;
     m.add_function(wrap_pyfunction!(concat_groups, m)?)?;
+    m.add_function(wrap_pyfunction!(upsert_group, m)?)?;
     m.add_function(wrap_pyfunction!(update_group, m)?)?;
     m.add_function(wrap_pyfunction!(encode_time_blocks, m)?)?;
     m.add_function(wrap_pyfunction!(update_time_blocks, m)?)?;

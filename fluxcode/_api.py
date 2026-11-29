@@ -662,15 +662,19 @@ def upsert(
     time_unit: TimeUnit | None = None,
     absolute_tolerance: float = 0.0,
     effort: int = DEFAULT_EFFORT,
-) -> bytes:
+) -> UpdatedGroup:
     """Upserts samples into, and deletes time ranges from, any timed single-series (or
     untagged) block group while carrying untouched blocks over losslessly.
 
-    Unlike ``update_time_blocks``, this works on block groups with variable/non-empty
-    blocks (such as those produced by ``TimeBlockSizing``, ``split_tagged``, or
-    ``concat``) without requiring a fixed ``(start_time, block_duration)`` block index.
-    Blocks whose ``[first_t, last_t]`` interval does not intersect ``delete_ranges`` or
-    incoming ``times`` are copied verbatim at the byte level without re-quantizing.
+    Runs in a single Rust pass: untouched blocks whose ``[first_t, last_t]`` interval
+    does not intersect ``delete_ranges`` or incoming ``times`` are copied verbatim at
+    the byte level without decoding or re-quantizing, while touched regions are
+    re-encoded and sized with ``block_sizing``.
+
+    Note: because ``upsert`` re-blocks touched regions using ``block_sizing``, do not
+    mix ``upsert`` and ``update_time_blocks`` on the same fixed-duration time-block
+    group (use ``update_time_blocks`` to preserve fixed ``(start_time, block_duration)``
+    block indices).
 
     To replace shifted or jittered timestamps cleanly without interleaving old and new
     samples, pass ``delete_ranges=fluxcode.contiguous_ranges(times, ...)``.
@@ -692,7 +696,9 @@ def upsert(
         effort: Compression effort from MIN_EFFORT (1) to MAX_EFFORT (9).
 
     Returns:
-        Updated compressed block group bytes.
+        ``UpdatedGroup`` with the new payload and per-block summary statistics
+        (``indices``, ``block_min``, ``block_max``, ``block_mean``,
+        ``block_start_times``) for the newly encoded blocks in the output group.
     """
     return _group.upsert(
         payload,
@@ -743,7 +749,7 @@ def split_tagged(
 
 
 def concat(
-    payloads: Sequence[bytes],
+    payloads: Sequence[bytes | bytearray | memoryview],
     *,
     effort: int = DEFAULT_EFFORT,
 ) -> bytes:
@@ -751,11 +757,14 @@ def concat(
     block groups into a single block group without re-quantizing.
 
     All inputs must share the same time unit and tag (or all be untagged). When timed,
-    timestamps must be non-decreasing across group boundaries (no overlap); for
-    overlapping or out-of-order inputs, use ``upsert`` or ``update_time_blocks``.
+    timestamps must be non-decreasing across group boundaries (no overlap); note that
+    when ``params.time_error > 0`` was used, timestamp rounding near a boundary can
+    occasionally push a group's last tick past the next group's first tick, in which
+    case ``concat`` raises ``ValueError`` and ``upsert`` should be used instead.
 
     Args:
-        payloads: Non-empty sequence of compressed single-series (or untagged) payloads.
+        payloads: Non-empty sequence of compressed single-series (or untagged) payloads
+            (``bytes``, ``bytearray``, or ``memoryview``).
         effort: Compression effort for the combined zstd frame (1..9).
 
     Returns:

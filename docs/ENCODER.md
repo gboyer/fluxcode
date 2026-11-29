@@ -9,8 +9,9 @@ How the `fluxcode` package encodes. The format it writes is specified in [SPEC.m
 - **API:**
   - encoding: `encode_group`, `encode_blocks`, `encode_time_blocks`, `encode_tagged`, bulk `encode`;
   - decoding: `decode_group`, bulk `decode`;
-  - updating: `update`, `update_time_blocks`, `replace_time_blocks`;
-  - parameters: `Params`.
+  - updating: `update`, `update_time_blocks`, `replace_time_blocks`, `upsert`;
+  - lossless container ops & time helpers: `split_tagged`, `concat`, `time_block_sizes`, `contiguous_ranges`;
+  - parameters & inputs: `Params`, `SeriesInput`, `TimeBlockSizing`.
 - **Related:**
   - speed and implementation notes: [PERFORMANCE.md](PERFORMANCE.md);
   - measured noise-floor behaviour, and what to check on your data: [TUNING.md](TUNING.md);
@@ -30,9 +31,11 @@ How the `fluxcode` package encodes. The format it writes is specified in [SPEC.m
 | `grids` | binary, decimal, rational | rational | which grids a block may take, each level adding to the one before: 2^e; 10^p too (§5.3); scaled grids too (§5.4) |
 | `noise_floor_sigma` | off (0), or f > 0 | 0.25 | the noise floor (§5.2) |
 | `target_bits_per_sample` | off, or ≥ 6 | off | soft per-block-group size cap (§5.8) |
-| `absolute_tolerance` | 0 (off), or > 0 | 0 | an absolute error acceptable for every value, in its units: may coarsen past `min_quantize_bits` (below) |
-| `effort` | 1–9 | 4 | how the body is compressed (below) |
 | `time_error` | 0–0.5 | 0 (exact) | how far a timestamp may move, per interval (§4) |
+
+Two additional encoder options live outside `Params` because their scope differs from the scale-free fidelity policy above:
+- **`absolute_tolerance`** (default `0`, off; keyword argument on single-series encode/update functions and a field on `SeriesInput`): physical-unit error bound specific to each series.
+- **`effort`** (`1–9`, default `4`; keyword argument on all encode/update/container functions): group-level compression effort; never changes decoded values.
 
 - **`max_quantize_bits`:** a block's snapped power-of-two grid spans at most 2^max steps
   (65,535 at 16, §5.1).
@@ -145,7 +148,16 @@ Every block records its size (SPEC.md §2), so a series can be divided in whatev
   - `update_time_blocks` later replaces what the block group holds in given time ranges, and
     `replace_time_blocks` re-encodes whole blocks (§6).
   - `start` and `duration` belong to the caller (typically the start is part of the block group's
-    storage key). The block group doesn't store them.
+    storage key). The block group doesn't store them. Optional `end_time` enforces a strict
+    exclusive upper bound (`start_time <= t < end_time`).
+- **Epoch-aligned automatic sizing** (`TimeBlockSizing`, `time_block_sizes`, default for
+  `encode_tagged` and `upsert`): picks a single epoch-aligned duration `D` from
+  `preferred_durations` (default ladder `1s, 5s, 15s, 1m, 5m, 15m, 1h, 6h, 1D`) whose non-empty
+  buckets have median sample count closest by log-ratio distance `|log(median / preferred_size)|`
+  to `preferred_size` (default 1,000), subject to `max(bucket) <= max_block_len` (65,535). If even
+  the smallest duration exceeds `max_block_len` on a burst, it repeatedly halves `D` in integer
+  ticks (`D //= 2`) until buckets fit (falling back to fixed `max_block_len` chunks only when more
+  than `max_block_len` samples share an identical tick).
 
 **Short blocks** (at most 8 samples) aren't analyzed:
 - they take the finest step (e_fine, §5.1) and order 0 (the quantized values themselves);
@@ -989,6 +1001,26 @@ N their total samples.
   - **New times are stored exactly:** with a time error, new samples are an error. A stored time
     is never rounded again (its original is gone, so a second rounding couldn't know how far it
     had moved already).
+- **`upsert` updates variable-block timed groups in a single Rust pass.** Like
+  `update_time_blocks`, it applies `delete_ranges` first and then inserts/replaces samples by exact
+  timestamp (`params.time_error` must be 0 when samples are given), carrying untouched blocks over
+  verbatim at the byte level without decoding or re-quantizing, and returning `UpdatedGroup` with
+  summary statistics for the newly encoded blocks. Unlike `update_time_blocks`, it does not require
+  a fixed `(start_time, block_duration)` grid: touched regions are re-blocked using `block_sizing`
+  (default `TimeBlockSizing()`), and optional `start_time`/`end_time` enforce row boundaries. Do
+  not mix `upsert` with `update_time_blocks` on the same fixed-duration group, because `upsert`
+  may change block boundaries. For shifted or jittered backfills, pass
+  `delete_ranges=contiguous_ranges(times, ...)` to wipe the contiguous region(s) cleanly without
+  interleaving old and new timestamps.
+- **Lossless container operations (`split_tagged`, `concat`) never decode or re-quantize.**
+  - `split_tagged` decompresses a tagged group's zstd frame once, copies each requested series'
+    encoded block columns verbatim into its own zstd frame (`keep_tag=True` keeps the 1-series
+    tag), and decodes bit-identically to the source series.
+  - `concat` splices one or more non-overlapping single-series (or untagged) groups with matching
+    `time_unit` and tag into one zstd frame verbatim; overlapping or decreasing timestamps across
+    group boundaries are rejected (`ValueError`)—note that `time_error > 0` rounding near a
+    boundary can occasionally push a group's last tick past the next group's first tick, in which
+    case `upsert` should be used instead.
 - **`replace_time_blocks` re-encodes whole, declared blocks.** Each declared block is emptied and
   refilled with the samples timed in it; every sample must fall in a declared block, and a
   declared block without samples is left empty (deleted). Other blocks are carried over as

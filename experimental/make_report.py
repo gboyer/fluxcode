@@ -30,7 +30,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from fluxcode import Params
+from fluxcode import DEFAULT_EFFORT, Params
 from matplotlib.lines import Line2D
 
 from tslab.classic import (
@@ -358,14 +358,13 @@ def rmse_axis(ax, fontsize, zero=False, top=None):
 # The fluxcode curves, in the summary scatter and the per-dataset panels: the only lines there, so fluxcode
 # stands out from the markers. One per effort (fastest, default, smallest), sweeping B = 4..16 with the noise floor and
 # the bits target off (both only steer the quantization the sweep sets directly) and the rest at the defaults. Colors run light to dark with effort, the default drawn heavier.
-DEFAULT_EFFORT = Params().effort
 CURVE_EFFORTS = (DEFAULT_EFFORT, 1, 9)  # legend order: the default first
 _PURPLES = matplotlib.colormaps["Purples"]
 CURVE_STYLES = {e: dict(color=_PURPLES(0.5 + 0.5 * (e - 1) / 8), lw=2.4 if e == DEFAULT_EFFORT else 1.3,
                         label=f"effort {e}" + {1: " (fastest)", 9: " (smallest)", DEFAULT_EFFORT: " (default)"}[e])
                 for e in CURVE_EFFORTS}
 FLUX_CURVES = {e: [FluxCodec(params=Params(max_quantize_bits=b, min_quantize_bits=min(b, 6), noise_floor_sigma=0,
-                                        target_bits_per_sample=None, effort=e))
+                                        target_bits_per_sample=None), effort=e)
                    for b in range(4, 17)] for e in CURVE_EFFORTS}
 DEFAULT_CODEC = "fluxcode-16-f0.25"  # Params() unchanged: the diamond
 DEFAULT_LABEL = f"all defaults (B = 16, noise floor 0.25, effort {DEFAULT_EFFORT})"

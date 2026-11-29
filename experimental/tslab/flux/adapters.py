@@ -23,14 +23,20 @@ class FluxCodec:
     Params.effort decides) -> zstd; with f, the step
     is at most f * sigma on blocks that look like white noise. `params` overrides bits / noise_f."""
 
-    def __init__(self, bits=16, noise_f=None, params=None):
+    def __init__(self, bits=16, noise_f=None, params=None, effort=fluxcode.DEFAULT_EFFORT):
         self.params = params or Params(max_quantize_bits=bits, noise_floor_sigma=noise_f or 0)
+        self.effort = effort
         self.name = f"fluxcode-{bits}" + (f"-f{noise_f:g}" if noise_f else "")
         self.label = (f"fluxcode, B = {bits}: power-of-two or decimal step, delta order 0/1/2/3, bit or byte planes, zstd"
                       + (f", noise floor f = {noise_f:g}" if noise_f else ""))
 
     def group(self, X):
-        return fluxcode.encode_group(np.ascontiguousarray(X).ravel(), self.params, block_len=X.shape[1]).payload
+        return fluxcode.encode_group(
+            np.ascontiguousarray(X).ravel(),
+            self.params,
+            block_len=X.shape[1],
+            effort=self.effort,
+        ).payload
 
     def encode_group(self, X):
         group = self.group(X)

@@ -8,7 +8,7 @@ from typing import Literal, NamedTuple, Protocol, cast
 
 import numpy as np
 
-RUST_INTERFACE_VERSION: int = 15
+RUST_INTERFACE_VERSION: int = 16
 """Lockstep version guard matching ``fluxcode_rs.INTERFACE_VERSION``.
 
 ``fluxcode`` and ``fluxcode_rs`` are always developed and deployed in lockstep (no
@@ -205,6 +205,33 @@ class _RustAccelerator(Protocol):
         flush: bool,
         zstd_levels: Sequence[int],
     ) -> bytes: ...
+
+    def upsert_group(
+        self,
+        payload: bytes,
+        samples: np.ndarray,
+        ticks: np.ndarray,
+        delete_ranges_flat: np.ndarray,
+        start_time: int | None,
+        end_time: int | None,
+        fixed_block_len: int | None,
+        preferred_size: int,
+        preferred_durations: np.ndarray | None,
+        max_block_len: int,
+        min_bits: int,
+        max_bits: int,
+        orders_mask: int,
+        noise_factor: float,
+        target_bits: float,
+        grids: int,
+        tolerance_exp: int,
+        tol_step: float,
+        layout: str,
+        flush: bool,
+        zstd_levels: Sequence[int],
+    ) -> tuple[
+        bytes, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None
+    ]: ...
 
     def snap_ticks(
         self,

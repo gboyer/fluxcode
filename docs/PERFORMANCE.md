@@ -375,6 +375,18 @@ in the same session. Compressed sizes are identical across every workload.
 | sensor-0.1 | `encode`, 3,600 blocks of 10 | 1,371 µs | **842 µs** | **1.63×** |
 | sensor-0.1 | `update_time_blocks` upsert, 1/block in 3,600 | 2,567 µs | **1,408 µs** | **1.82×** |
 
+### Single-pass `upsert`, `split_tagged`, and `concat` (single thread, median ms, AC power)
+
+Measured 2026-11-29 on Apple M3 (AC power, effort 4, random-walk float64 with 1 Hz timestamps):
+
+| operation | workload | median |
+|---|---|---:|
+| `upsert` (fixed `block_sizing=10`) | 2,000 blocks of 10, 1 sample | **0.54 ms** *(vs `update_time_blocks` 0.54 ms)* |
+| `upsert` (fixed `block_sizing=10`) | 2,000 blocks of 10, 100 scattered samples | **0.70 ms** *(vs `update_time_blocks` 0.59 ms)* |
+| `upsert` (fixed `block_sizing=10`) | 2,000 blocks of 10, 400 scattered samples | **1.00 ms** *(vs `update_time_blocks` 0.69 ms)* |
+| `split_tagged` | 100 tags × 3,600 samples (360,000 samples) | **2.02 ms** |
+| `concat` | 20 single-series groups × 1,000 samples | **0.12 ms** |
+
 ## Reproducing
 
 ```sh

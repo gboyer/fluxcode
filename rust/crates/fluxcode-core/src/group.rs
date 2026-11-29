@@ -14,13 +14,13 @@ use crate::body::{
     EncodedTimeColumns,
 };
 use crate::compress::ResidualLayout;
-use crate::decoder::{decompress_body, DecodeError, ParsedGroup};
+use crate::decoder::{decode_blocks, decompress_body, DecodeError, ParsedGroup};
 use crate::encoder::{
     encode_untimed_group, encode_value_columns, EncodeParams, EncodedValueColumns,
 };
 use crate::escapes::splice_escaped_values;
 use crate::format::{
-    check_tag, compute_body_layout, SeriesTable, BLOCK_FLAG_IRREGULAR_TIME,
+    check_tag, compute_body_layout, BodyLayout, SeriesTable, BLOCK_FLAG_IRREGULAR_TIME,
     BYTES_PER_ESCAPED_VALUE, MAX_BLOCKS, MAX_BLOCK_LEN, MAX_GROUP_SAMPLES, MAX_SERIES,
     MAX_VALID_TIME_UNIT,
 };
@@ -1471,4 +1471,580 @@ pub fn concat_groups(
         series_table.as_ref(),
     )
     .map_err(err)
+}
+
+/// Block sizing strategy for freshly encoded regions in `upsert_group`.
+#[derive(Clone, Debug)]
+pub enum BlockSizing {
+    /// Fixed maximum samples per block (1..=65,535).
+    Fixed(usize),
+    /// Epoch-aligned time-block sizing (matching Python `TimeBlockSizing`).
+    Time {
+        preferred_size: usize,
+        preferred_durations: Vec<i64>,
+        max_block_len: usize,
+    },
+}
+
+fn bucket_counts_for_duration(ticks: &[i64], duration: i64) -> Vec<i64> {
+    let mut counts = Vec::new();
+    if ticks.is_empty() {
+        return counts;
+    }
+    let mut prev_bucket = ticks[0].div_euclid(duration);
+    let mut run = 1i64;
+    for &t in &ticks[1..] {
+        let b = t.div_euclid(duration);
+        if b == prev_bucket {
+            run += 1;
+        } else {
+            counts.push(run);
+            prev_bucket = b;
+            run = 1;
+        }
+    }
+    counts.push(run);
+    counts
+}
+
+fn split_oversized_counts(counts: Vec<i64>, max_len: i64) -> Vec<i64> {
+    if counts.iter().all(|&c| c <= max_len) {
+        return counts;
+    }
+    let mut out = Vec::with_capacity(counts.len());
+    for mut c in counts {
+        while c > max_len {
+            out.push(max_len);
+            c -= max_len;
+        }
+        if c > 0 {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn compute_block_sizes(ticks: &[i64], sizing: &BlockSizing) -> Vec<i64> {
+    let n = ticks.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    match sizing {
+        BlockSizing::Fixed(block_len) => {
+            let bl = *block_len;
+            let mut out = Vec::with_capacity(n.div_ceil(bl));
+            let mut rem = n;
+            while rem > bl {
+                out.push(bl as i64);
+                rem -= bl;
+            }
+            out.push(rem as i64);
+            out
+        }
+        BlockSizing::Time {
+            preferred_size,
+            preferred_durations,
+            max_block_len,
+        } => {
+            let max_len = *max_block_len as i64;
+            let target = *preferred_size as f64;
+            let mut best_score = f64::INFINITY;
+            let mut best_counts: Option<Vec<i64>> = None;
+            for &dur in preferred_durations {
+                let counts = bucket_counts_for_duration(ticks, dur);
+                if counts.iter().copied().max().unwrap_or(0) > max_len {
+                    continue;
+                }
+                let mut sorted = counts.clone();
+                sorted.sort_unstable();
+                let mid = sorted.len() / 2;
+                let median = if sorted.len() % 2 == 1 {
+                    sorted[mid] as f64
+                } else {
+                    0.5 * (sorted[mid - 1] as f64 + sorted[mid] as f64)
+                };
+                let score = (median / target).ln().abs();
+                if score < best_score {
+                    best_score = score;
+                    best_counts = Some(counts);
+                }
+            }
+            if let Some(counts) = best_counts {
+                return counts;
+            }
+            let mut dur = preferred_durations[0];
+            let mut counts = bucket_counts_for_duration(ticks, dur);
+            while counts.iter().copied().max().unwrap_or(0) > max_len && dur >= 2 {
+                dur /= 2;
+                counts = bucket_counts_for_duration(ticks, dur);
+            }
+            split_oversized_counts(counts, max_len)
+        }
+    }
+}
+
+fn tick_in_ranges(t: i64, ranges: &[(i64, i64)]) -> bool {
+    for &(r0, r1) in ranges {
+        if t >= r0 && t < r1 {
+            return true;
+        }
+    }
+    false
+}
+
+fn interval_overlaps_ranges(first_t: i64, last_t: i64, ranges: &[(i64, i64)]) -> bool {
+    for &(r0, r1) in ranges {
+        if r0 <= last_t && r1 > first_t {
+            return true;
+        }
+    }
+    false
+}
+
+struct EncodedSegment {
+    body: Vec<u8>,
+    layout: BodyLayout,
+    block_flags: Vec<u8>,
+    block_sizes: Vec<i64>,
+    time_starts: Vec<i64>,
+    escaped_values: Vec<f64>,
+    escape_offsets: Vec<usize>,
+}
+
+enum UpsertPiece {
+    Untouched(usize, usize),
+    Encoded(usize),
+}
+
+/// Single-pass timestamp-keyed upsert and range deletion for a timed single-series (or untagged)
+/// block group.
+///
+/// Decompresses once, decodes only touched blocks, carries untouched blocks over verbatim via
+/// `copy_block_ranges` without re-quantizing, and returns `UpdatedGroup` with per-block summary
+/// statistics for the newly encoded blocks.
+#[allow(clippy::too_many_arguments)]
+pub fn upsert_group(
+    payload: &[u8],
+    samples: &[f64],
+    ticks: &[i64],
+    delete_ranges: &[(i64, i64)],
+    start_time: Option<i64>,
+    end_time: Option<i64>,
+    sizing: &BlockSizing,
+    params: &EncodeParams,
+    residual_layout: ResidualLayout,
+    flush: bool,
+    zstd_levels: &[i32],
+) -> Result<UpdatedGroup, DecodeError> {
+    let err = DecodeError::InvalidFormat;
+    let parsed = decompress_body(payload)?;
+    if !parsed.has_time() {
+        return Err(err(
+            "the block group has no time axis: use update".to_string()
+        ));
+    }
+    if parsed.series.as_ref().is_some_and(|t| t.tags.len() > 1) {
+        return Err(err(
+            "cannot upsert into a group of several series; call split_tagged first".to_string(),
+        ));
+    }
+    if samples.len() != ticks.len() {
+        return Err(err(format!(
+            "times must have one entry per sample ({}), got {}",
+            samples.len(),
+            ticks.len()
+        )));
+    }
+    if !ticks.is_empty() {
+        for i in 1..ticks.len() {
+            if ticks[i] < ticks[i - 1] {
+                return Err(err(decrease_error_message(ticks, i)));
+            }
+        }
+        if ticks[0] == INT64_MIN {
+            return Err(err("times contain NaT".to_string()));
+        }
+    }
+    if let (Some(st), Some(en)) = (start_time, end_time) {
+        if en < st {
+            return Err(err("end_time must be >= start_time".to_string()));
+        }
+    }
+    if let Some(st) = start_time {
+        if !ticks.is_empty() && ticks[0] < st {
+            return Err(err(
+                "all sample times must be at or after start_time".to_string()
+            ));
+        }
+    }
+    if let Some(en) = end_time {
+        if !ticks.is_empty() && *ticks.last().unwrap() >= en {
+            return Err(err(
+                "all sample times must be strictly before end_time".to_string()
+            ));
+        }
+    }
+    if samples.is_empty() && delete_ranges.is_empty() {
+        return Ok(UpdatedGroup {
+            payload: payload.to_vec(),
+            indices: Vec::new(),
+            block_min: Vec::new(),
+            block_max: Vec::new(),
+            block_mean: Vec::new(),
+            block_start_times: Some(Vec::new()),
+        });
+    }
+
+    let num_blocks = parsed.block_sizes.len();
+    let TimeMetadata {
+        starts,
+        steps,
+        refs,
+    } = read_parsed_time_metadata(&parsed)?;
+    let block_flags = parsed.block_flags();
+
+    // Compute upper-bound end time for each non-empty block using the next non-empty block's
+    // start, so we only decode irregular block tails for blocks that could possibly intersect.
+    let mut next_start = vec![i64::MAX; num_blocks];
+    let mut following_start = i64::MAX;
+    for b in (0..num_blocks).rev() {
+        next_start[b] = following_start;
+        if parsed.block_sizes[b] > 0 {
+            following_start = starts[b];
+        }
+    }
+
+    let mut b_start = vec![0i64; num_blocks];
+    let mut b_end = vec![0i64; num_blocks];
+    let mut candidate_irreg = Vec::new();
+
+    for b in 0..num_blocks {
+        let sz = parsed.block_sizes[b];
+        if sz == 0 {
+            continue;
+        }
+        let first_t = starts[b];
+        b_start[b] = first_t;
+        if (block_flags[b] & BLOCK_FLAG_IRREGULAR_TIME) == 0 {
+            let delta = ((sz - 1) as i128) * (steps[b] as i128) * (refs[b] as i128);
+            b_end[b] = (first_t as i128 + delta) as i64;
+        } else {
+            let upper = next_start[b];
+            let might_overlap = interval_overlaps_ranges(first_t, upper, delete_ranges)
+                || (!ticks.is_empty()
+                    && ticks.partition_point(|&t| t < first_t)
+                        < ticks.partition_point(|&t| t <= upper));
+            if might_overlap {
+                candidate_irreg.push(b);
+            } else {
+                // Guaranteed untouched: b_end won't be needed for overlap checks.
+                b_end[b] = upper;
+            }
+        }
+    }
+
+    if !candidate_irreg.is_empty() {
+        let mut tc = read_parsed_time_columns(&parsed, &candidate_irreg)?;
+        let tails = last_ticks(&parsed, &mut tc, &candidate_irreg)?;
+        for (b, tail) in candidate_irreg.into_iter().zip(tails) {
+            b_end[b] = tail;
+        }
+    }
+
+    // Mark touched blocks.
+    let mut touched = vec![false; num_blocks];
+    let mut touched_ids = Vec::new();
+    for b in 0..num_blocks {
+        if parsed.block_sizes[b] == 0 {
+            continue;
+        }
+        let first_t = b_start[b];
+        let last_t = b_end[b];
+        let hit_range = interval_overlaps_ranges(first_t, last_t, delete_ranges);
+        let hit_tick = !ticks.is_empty()
+            && ticks.partition_point(|&t| t < first_t) < ticks.partition_point(|&t| t <= last_t);
+        if hit_range || hit_tick {
+            touched[b] = true;
+            touched_ids.push(b);
+        }
+    }
+
+    if touched_ids.is_empty() && ticks.is_empty() {
+        return Ok(UpdatedGroup {
+            payload: payload.to_vec(),
+            indices: Vec::new(),
+            block_min: Vec::new(),
+            block_max: Vec::new(),
+            block_mean: Vec::new(),
+            block_start_times: Some(Vec::new()),
+        });
+    }
+
+    // Selectively decode ONLY touched blocks (values + times).
+    let (decoded_vals, decoded_ticks) = if touched_ids.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        let mut all_vals = vec![0.0f64; parsed.header.num_samples];
+        decode_blocks(
+            &parsed.body,
+            &parsed.layout,
+            &touched_ids,
+            &mut all_vals,
+            parsed.header.byte_planes,
+            true,
+            &parsed.escaped_values,
+            &parsed.escape_offsets,
+        );
+        let mut tc = read_parsed_time_columns(&parsed, &touched_ids)?;
+        let all_ticks = expand_parsed_times(&parsed, &mut tc, &touched_ids)?;
+        (all_vals, all_ticks)
+    };
+
+    let mut pieces: Vec<UpsertPiece> = Vec::new();
+    let mut encoded_segments: Vec<EncodedSegment> = Vec::new();
+    let mut out_indices: Vec<i64> = Vec::new();
+    let mut out_min: Vec<f64> = Vec::new();
+    let mut out_max: Vec<f64> = Vec::new();
+    let mut out_mean: Vec<f64> = Vec::new();
+    let mut out_start_times: Vec<i64> = Vec::new();
+    let mut out_block_cursor = 0usize;
+
+    let mut dirty_vals: Vec<f64> = Vec::new();
+    let mut dirty_ticks: Vec<i64> = Vec::new();
+    let mut new_pos = 0usize;
+    let n_new = ticks.len();
+
+    let flush_dirty = |up_to_pos: usize,
+                       new_pos: &mut usize,
+                       dirty_vals: &mut Vec<f64>,
+                       dirty_ticks: &mut Vec<i64>,
+                       pieces: &mut Vec<UpsertPiece>,
+                       encoded_segments: &mut Vec<EncodedSegment>,
+                       out_block_cursor: &mut usize,
+                       out_indices: &mut Vec<i64>,
+                       out_min: &mut Vec<f64>,
+                       out_max: &mut Vec<f64>,
+                       out_mean: &mut Vec<f64>,
+                       out_start_times: &mut Vec<i64>|
+     -> Result<(), DecodeError> {
+        if up_to_pos > *new_pos {
+            dirty_vals.extend_from_slice(&samples[*new_pos..up_to_pos]);
+            dirty_ticks.extend_from_slice(&ticks[*new_pos..up_to_pos]);
+            *new_pos = up_to_pos;
+        }
+        if dirty_ticks.is_empty() {
+            return Ok(());
+        }
+        // Stable sort by timestamp (preserves relative order of duplicate timestamps).
+        let mut order: Vec<usize> = (0..dirty_ticks.len()).collect();
+        order.sort_by_key(|&i| dirty_ticks[i]);
+        let sorted_vals: Vec<f64> = order.iter().map(|&i| dirty_vals[i]).collect();
+        let sorted_ticks: Vec<i64> = order.iter().map(|&i| dirty_ticks[i]).collect();
+        dirty_vals.clear();
+        dirty_ticks.clear();
+
+        let sizes = compute_block_sizes(&sorted_ticks, sizing);
+        let (vcols, tcols_opt) =
+            encode_columns(&sorted_vals, &sizes, params, Some(&sorted_ticks)).map_err(err)?;
+        let tcols = tcols_opt.expect("timed upsert produces time columns");
+        let seg_layout = compute_body_layout(&vcols.block_flags, &vcols.block_sizes);
+        let seg_body = write_body(&vcols, Some(&tcols), &seg_layout).map_err(err)?;
+
+        // Compute per-block escape_offsets for the freshly encoded segment.
+        let mut escape_offsets = Vec::with_capacity(vcols.block_sizes.len() + 1);
+        escape_offsets.push(0usize);
+        let mut esc_cursor = 0usize;
+        let mut sample_cursor = 0usize;
+        for (&flags, &sz) in vcols.block_flags.iter().zip(vcols.block_sizes.iter()) {
+            let bl = sz as usize;
+            if (flags & crate::format::BLOCK_FLAG_SAMPLE_CODES) != 0 {
+                for &code in &vcols.sample_codes[sample_cursor..sample_cursor + bl] {
+                    if code == crate::format::CODE_ESCAPE {
+                        esc_cursor += 1;
+                    }
+                }
+            }
+            escape_offsets.push(esc_cursor);
+            sample_cursor += bl;
+        }
+
+        for local_b in 0..vcols.block_sizes.len() {
+            out_indices.push((*out_block_cursor + local_b) as i64);
+            out_min.push(vcols.stats.block_min[local_b]);
+            out_max.push(vcols.stats.block_max[local_b]);
+            out_mean.push(vcols.stats.block_mean[local_b]);
+            out_start_times.push(if vcols.block_sizes[local_b] > 0 {
+                tcols.starts[local_b]
+            } else {
+                INT64_MIN
+            });
+        }
+        *out_block_cursor += vcols.block_sizes.len();
+
+        let seg_idx = encoded_segments.len();
+        encoded_segments.push(EncodedSegment {
+            body: seg_body,
+            layout: seg_layout,
+            block_flags: vcols.block_flags,
+            block_sizes: vcols.block_sizes,
+            time_starts: tcols.starts,
+            escaped_values: vcols.escaped_values,
+            escape_offsets,
+        });
+        pieces.push(UpsertPiece::Encoded(seg_idx));
+        Ok(())
+    };
+
+    let mut b = 0usize;
+    while b < num_blocks {
+        if touched[b] {
+            let s0 = parsed.layout.sample_offsets[b];
+            let s1 = parsed.layout.sample_offsets[b + 1];
+            for idx in s0..s1 {
+                let t = decoded_ticks[idx];
+                if tick_in_ranges(t, delete_ranges) {
+                    continue;
+                }
+                if !ticks.is_empty() && ticks.binary_search(&t).is_ok() {
+                    continue;
+                }
+                dirty_vals.push(decoded_vals[idx]);
+                dirty_ticks.push(t);
+            }
+            if n_new > 0 && parsed.block_sizes[b] > 0 {
+                let hi = ticks.partition_point(|&t| t <= b_end[b]);
+                if hi > new_pos {
+                    dirty_vals.extend_from_slice(&samples[new_pos..hi]);
+                    dirty_ticks.extend_from_slice(&ticks[new_pos..hi]);
+                    new_pos = hi;
+                }
+            }
+            b += 1;
+            continue;
+        }
+
+        // Untouched block b: flush any dirty data (and any new samples strictly before b).
+        let before_pos = if parsed.block_sizes[b] > 0 && n_new > 0 {
+            ticks.partition_point(|&t| t < b_start[b])
+        } else {
+            new_pos
+        };
+        flush_dirty(
+            before_pos,
+            &mut new_pos,
+            &mut dirty_vals,
+            &mut dirty_ticks,
+            &mut pieces,
+            &mut encoded_segments,
+            &mut out_block_cursor,
+            &mut out_indices,
+            &mut out_min,
+            &mut out_max,
+            &mut out_mean,
+            &mut out_start_times,
+        )?;
+
+        let mut run_end = b + 1;
+        while run_end < num_blocks && !touched[run_end] {
+            if parsed.block_sizes[run_end] > 0
+                && new_pos < n_new
+                && ticks[new_pos] < b_start[run_end]
+            {
+                break;
+            }
+            run_end += 1;
+        }
+        pieces.push(UpsertPiece::Untouched(b, run_end));
+        out_block_cursor += run_end - b;
+        b = run_end;
+    }
+
+    // Flush any remaining dirty data and trailing new samples.
+    flush_dirty(
+        n_new,
+        &mut new_pos,
+        &mut dirty_vals,
+        &mut dirty_ticks,
+        &mut pieces,
+        &mut encoded_segments,
+        &mut out_block_cursor,
+        &mut out_indices,
+        &mut out_min,
+        &mut out_max,
+        &mut out_mean,
+        &mut out_start_times,
+    )?;
+
+    // Assemble the final body in ONE copy_block_ranges + ONE pack_body pass.
+    let body_cow = normalized_byte_plane_body(&parsed);
+    let mut slices = Vec::with_capacity(pieces.len());
+    let mut total_blocks = 0usize;
+    let mut total_samples = 0usize;
+    for piece in &pieces {
+        match *piece {
+            UpsertPiece::Untouched(b0, b1) => {
+                total_blocks = total_blocks.saturating_add(b1 - b0);
+                for &sz in &parsed.block_sizes[b0..b1] {
+                    total_samples = total_samples.saturating_add(sz as usize);
+                }
+                slices.push(BlockSlice {
+                    body: &body_cow,
+                    layout: &parsed.layout,
+                    block_flags,
+                    block_sizes: &parsed.block_sizes,
+                    time_starts: Some(&starts),
+                    escaped_values: &parsed.escaped_values,
+                    escape_offsets: &parsed.escape_offsets,
+                    start_block: b0,
+                    end_block: b1,
+                });
+            }
+            UpsertPiece::Encoded(seg_idx) => {
+                let seg = &encoded_segments[seg_idx];
+                total_blocks = total_blocks.saturating_add(seg.block_sizes.len());
+                for &sz in &seg.block_sizes {
+                    total_samples = total_samples.saturating_add(sz as usize);
+                }
+                slices.push(BlockSlice {
+                    body: &seg.body,
+                    layout: &seg.layout,
+                    block_flags: &seg.block_flags,
+                    block_sizes: &seg.block_sizes,
+                    time_starts: Some(&seg.time_starts),
+                    escaped_values: &seg.escaped_values,
+                    escape_offsets: &seg.escape_offsets,
+                    start_block: 0,
+                    end_block: seg.block_sizes.len(),
+                });
+            }
+        }
+    }
+    check_group_counts(total_blocks, total_samples, None).map_err(err)?;
+
+    let (out_body, out_layout) = copy_block_ranges(&slices, true);
+    let series_table = parsed.series.as_ref().map(|t| SeriesTable {
+        tags: t.tags.clone(),
+        block_counts: vec![total_blocks],
+    });
+    let out_payload = pack_body(
+        out_body,
+        &out_layout,
+        total_blocks,
+        total_samples,
+        parsed.header.time_unit,
+        residual_layout,
+        flush,
+        zstd_levels,
+        series_table.as_ref(),
+    )
+    .map_err(err)?;
+
+    Ok(UpdatedGroup {
+        payload: out_payload,
+        indices: out_indices,
+        block_min: out_min,
+        block_max: out_max,
+        block_mean: out_mean,
+        block_start_times: Some(out_start_times),
+    })
 }
