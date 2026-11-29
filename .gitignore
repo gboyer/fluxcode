@@ -15,8 +15,10 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Rust build artifacts (also in rust/.gitignore; listed here so hatchling excludes them)
+# Rust build & fuzz artifacts (also in rust/.gitignore; listed here so hatchling excludes them)
 rust/target/
+rust/fuzz/corpus/
+rust/fuzz/artifacts/
 
 # Editor / OS artifacts
 *~

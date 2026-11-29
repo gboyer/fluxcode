@@ -53,7 +53,7 @@ How the `fluxcode` package encodes. The format it writes is specified in [SPEC.m
   `min_quantize_bits` (so a quiet block spanning 0.1 °C with `absolute_tolerance=0.5` is not
   forced to 64 levels), while the noise floor may still coarsen further where noise dominates.
   Where `absolute_tolerance` sets the step and the block has no coarser exact grid (no index gcd,
-  no rational grid, §5.4), the step is a scaled grid of N points of 2^(e−4), N = ⌊2·`absolute_tolerance`
+  no rational grid, §5.4) and isn't already exact on 2^e (decoded data stays a fixed point), the step is a scaled grid of N points of 2^(e−4), N = ⌊2·`absolute_tolerance`
   / 2^(e−4)⌋ (17–31): 94–100% of the allowance instead of 50–100%. That takes `grids="rational"`
   (the default): `"binary"` and `"decimal"` allow only power-of-two and decimal steps, so there
   the step is 2^e, 50–100% of the allowance. Decimal data whose step is at least 2·`absolute_tolerance`
@@ -431,7 +431,8 @@ if gated:
          spread windows of 32, over sqrt(2)
     σ  = min(σ, 1.25·σ1)
     e  = max(e, floor(log2(f·σ)))
-    if f·σ < 1.02·2^e and every sample is a multiple of 2^(e−1):  e = e − 1  # decoded data: fixed point
+    m  = 1.02·max(1, sqrt((1 + f²/12) / (1 + 1/192)))               # 1.02 for f ≤ 1/4
+    if f·σ < m·2^e and every sample is a multiple of 2^(e−1):  e = e − 1    # decoded data: fixed point
 e = min(e, e_coarse)                                                # min_quantize_bits is hard
 ```
 
@@ -573,15 +574,18 @@ sensitive to jitter, and a jittered clock's slope must cancel.
 - **Re-encoding decoded data** (a merging `update_time_blocks`) computes the noise floor again
   from the merged block: kept samples, now decoded, plus the new ones. Nothing is reused, as when
   encoding from scratch.
-  - Quantizing adds white noise of variance s²/12 with s ≤ f·σ = σ/4, so σ can rise by at most
-    √(1 + 1/192) − 1 ≈ 0.26%. The estimate also moves by a little either way.
+  - Quantizing adds white noise of variance s²/12 with s ≤ f·σ, so σ can rise by at most
+    √(1 + f²/12) − 1: 0.26% at the default f = 1/4, 4.1% at f = 1, 15% at f = 2. The estimate also
+    moves by a little either way.
   - The step 2^floor(log2(f·σ)) only changes when f·σ sits within that much of a power of two,
     and then by one level, once.
   - Measured over 5 decode/re-encode rounds of 300 noisy 1000-sample blocks (all gated): σ of the
     decoded data averaged 1.0002× the original (at most 1.008×). 8 blocks went one level finer on
     the first round, and none changed after.
   - Finer is exact on the snapped grid (§5.5). Coarser would round once more, so a block whose
-    f·σ is within 2% past a power of two and whose samples all lie on the grid one finer keeps
+    f·σ is within m past a power of two (2% at f = 1/4, scaled with the rise above: a fixed 2%
+    left 0.5% of blocks at f = 1 and 6% at f = 2 one level coarser on re-encode) and whose samples
+    all lie on the grid one finer keeps
     that grid: decoded data is then a fixed point (a random walk of σ_e = 1 sits at 0.4999 of a
     boundary on some blocks).
   - A merged block can also cross 128 samples, which switches the noise floor on or off between
@@ -664,6 +668,7 @@ one two ways, after the block has its decimal or power-of-two grid (§5.3, §5.5
 
 ```
 N = gcd(q[0], …, q[n−1])                          # stops as soon as it is 1
+if N > 1 and a sample isn't exactly on its grid:  N = 1   # rounded indices share N by chance
 decimal grid:      N > 1: step N · 10^p, q /= N   (a p > 0 folds into N at p = 0, if N · 10^p < 2^16)
 power-of-two grid: t = the trailing zero bits common to N and the anchor's index K
                    e += t, K >>= t, N >>= t, q >>= t               # coarser, still absolute

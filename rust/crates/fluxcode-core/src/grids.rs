@@ -204,14 +204,25 @@ pub fn floor_exponent(noise_factor: f64, noise_sigma: f64, noise_rho: f64) -> i1
 ///
 /// Returns `planned_exp - 1` if `floor_step` lies within `FLOOR_MARGIN` above `2^planned_exp` and
 /// every sample is already an exact multiple of `2^(planned_exp - 1)`; otherwise `planned_exp`.
-pub fn preserve_finer_grid(samples: &[f64], planned_exp: i16, floor_step: f64) -> i16 {
+pub fn preserve_finer_grid(
+    samples: &[f64],
+    planned_exp: i16,
+    floor_step: f64,
+    noise_factor: f64,
+) -> i16 {
     // Quantizing onto a grid raises noise sigma slightly (~0.26%), which can push a marginal floor
     // just over a power-of-two boundary on re-encode. Keep the finer exponent when the block is
     // already exact on it and the floor only barely crossed the boundary.
     if !(floor_step > 0.0) || (floor_step.log2().floor() as i32) != i32::from(planned_exp) {
         return planned_exp;
     }
-    if floor_step >= ldexp(1.0, i32::from(planned_exp)) * FLOOR_MARGIN {
+    // Quantizing with step s <= f*sigma adds s^2/12 of variance: sigma rises by up to
+    // sqrt(1 + f^2/12), which FLOOR_MARGIN covers at f = 1/4; scale it for larger f.
+    let margin = FLOOR_MARGIN
+        * ((1.0 + noise_factor * noise_factor / 12.0) / (1.0 + 1.0 / 192.0))
+            .sqrt()
+            .max(1.0);
+    if floor_step >= ldexp(1.0, i32::from(planned_exp)) * margin {
         return planned_exp;
     }
     let inv_step = ldexp(1.0, 1 - i32::from(planned_exp));
@@ -284,9 +295,17 @@ pub fn plan_block_step(
         block_tol_step = tol_step;
     }
     if noise_rho > NOISE_GATE && upper_bound > lower_bound && planned_exp > tolerance_exp {
-        planned_exp = preserve_finer_grid(samples, planned_exp, noise_factor * noise_sigma).max(
-            snapped_exponent_for_range(lower_bound, upper_bound, max_bits),
-        );
+        planned_exp = preserve_finer_grid(
+            samples,
+            planned_exp,
+            noise_factor * noise_sigma,
+            noise_factor,
+        )
+        .max(snapped_exponent_for_range(
+            lower_bound,
+            upper_bound,
+            max_bits,
+        ));
     }
     (planned_exp, block_tol_step)
 }

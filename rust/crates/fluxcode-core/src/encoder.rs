@@ -367,7 +367,9 @@ fn try_scale_binary_grid(
 ) -> (u8, i16, i64, i64) {
     let range_span = upper_bound - lower_bound;
     let mut gcd = index_gcd(scratch_quantized);
-    if gcd > 1 && (tol_step == 0.0 || on_binary_grid(samples, quant_exp)) {
+    // A common factor scales the grid only when the samples are exact on 2^quant_exp; indices of
+    // rounded samples sharing one by chance (short blocks) go to the rational search instead.
+    if gcd > 1 && on_binary_grid(samples, quant_exp) {
         let twos = common_trailing_zeros(gcd, base_int).min(E_MAX - quant_exp);
         if twos > 0 {
             divide_indices_in_place(scratch_quantized, 1i64 << twos);
@@ -422,7 +424,9 @@ fn try_scale_binary_grid(
             let scale = i64::from(grid.scale_num) | (i64::from(grid.scale_den) << SCALE_SHIFT);
             return (extra_flags, grid.grid_exp, grid.anchor_index, scale);
         }
-        if tol_num != 0 {
+        // Data already exact on 2^quant_exp (within tolerance by construction) keeps it, so
+        // decoded data stays a fixed point rather than moving onto the coarser tolerance grid.
+        if tol_num != 0 && !on_binary_grid(samples, quant_exp) {
             return quantize_tolerance_grid(
                 samples,
                 tol_num,

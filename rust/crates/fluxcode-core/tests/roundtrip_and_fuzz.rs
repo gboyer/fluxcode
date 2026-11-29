@@ -269,7 +269,11 @@ fn gen_block(rng: &mut SplitMix64, len: usize) -> (Vec<f64>, bool) {
                 };
                 vals.push(v);
             }
-            (vals, true)
+            // Only 0.05 (a decimal grid) is exact at any length. The rational search skips
+            // blocks of up to 8 samples (ENCODER.md §5.4), and 10 / 4095 is within 2.4e-9 of
+            // 0.002442, so a block spanning a few dozen steps can take the 10^-6 decimal grid
+            // within its detection tolerance instead (lossy, inside the bound checked below).
+            (vals, mode == 0 || (mode == 1 && len > 8))
         }
         6 => {
             // Float32-rounded decimal walk.
@@ -1844,4 +1848,132 @@ fn tagged_multi_series_roundtrip_escapes_and_edges() {
     let tbl = dec_upd.series.as_ref().expect("tag preserved after update");
     assert_eq!(tbl.tags, vec!["U1.TI-101"]);
     assert_eq!(tbl.block_counts, vec![4]);
+}
+
+#[test]
+fn regression_fixed_point_high_noise_floor() {
+    // Re-encoding decoded data must be a fixed point even when noise_floor_sigma > 0.5
+    // (where quantization variance raises sigma by up to sqrt(1 + f^2/12)).
+    let mut rng = SplitMix64::new(0xF00D_1234);
+    for &nf in &[1.0, 2.0] {
+        let mut params = default_params();
+        params.noise_factor = nf;
+        for _ in 0..80 {
+            let n = 256usize;
+            let mut vals = Vec::with_capacity(n);
+            let mut cur = 0.0;
+            for _ in 0..n {
+                // Smooth drift + white noise of sigma ~ 1 so noise_rho > NOISE_GATE.
+                let u1 = rng.next_f64().max(1e-12);
+                let u2 = rng.next_f64();
+                let z = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
+                cur += 0.02;
+                vals.push(cur + z);
+            }
+            let bs = [n as i64];
+            let enc1 = encode_group(
+                &vals,
+                &bs,
+                None,
+                0,
+                0.0,
+                false,
+                &params,
+                ResidualLayout::Best,
+                true,
+                &[3],
+                None,
+            )
+            .expect("first encode succeeds");
+            let dec1 = decode_group(&enc1.payload).expect("first decode succeeds");
+            let enc2 = encode_group(
+                &dec1.values,
+                &bs,
+                None,
+                0,
+                0.0,
+                false,
+                &params,
+                ResidualLayout::Best,
+                true,
+                &[3],
+                None,
+            )
+            .expect("second encode succeeds");
+            let dec2 = decode_group(&enc2.payload).expect("second decode succeeds");
+            assert_eq!(
+                dec1.values, dec2.values,
+                "fixed point broke at noise_factor={nf}"
+            );
+        }
+    }
+}
+
+#[test]
+fn regression_absolute_tolerance_preserves_exact_binary_grid() {
+    // Data already exact on 2^quant_exp (within tolerance) must stay on that grid rather than
+    // being re-rounded onto a coarser scaled tolerance grid (e.g. 0.25 -> 0.28125).
+    let tol = 0.09375; // 2*tol = 0.1875 -> tol_exp = -3 (step 0.125), tol_num = 24 on 2^-7
+    let mut params = default_params();
+    params.tolerance_exp = tolerance_exponent(tol);
+    params.tol_step = tolerance_step(tol);
+    // Exact multiples of 0.125 = 2^-3 (span >= 65535*2^-3? No, keep span moderate so quant_exp = -3).
+    let vals: Vec<f64> = (0..128).map(|i| ((i % 17) as f64 - 8.0) * 0.125).collect();
+    let bs = [vals.len() as i64];
+    let enc = encode_group(
+        &vals,
+        &bs,
+        None,
+        0,
+        0.0,
+        false,
+        &params,
+        ResidualLayout::Best,
+        true,
+        &[3],
+        None,
+    )
+    .expect("encode with absolute_tolerance succeeds");
+    let dec = decode_group(&enc.payload).expect("decode succeeds");
+    assert_eq!(
+        dec.values, vals,
+        "exact binary-grid values moved under absolute_tolerance"
+    );
+}
+
+#[test]
+fn regression_short_rational_grid_not_skipped_by_chance_gcd() {
+    // A short (>8 sample) block on a 1/3 rational grid whose rounded binary indices happen to
+    // share gcd > 1 must still reach the rational-grid search and decode bit-exact.
+    let params = default_params();
+    // 13 samples on 1/3 grid: find a deterministic short sequence where rounded binary indices
+    // share gcd >= 2 and verify exact 1/3 recovery.
+    let mut rng = SplitMix64::new(0x1337_C0DE);
+    for _ in 0..40 {
+        let len = 13usize;
+        let base = rng.range_i64(-50, 50);
+        let vals: Vec<f64> = (0..len)
+            .map(|_| ((base + rng.range_i64(-20, 20)) as f64) / 3.0)
+            .collect();
+        let bs = [len as i64];
+        let enc = encode_group(
+            &vals,
+            &bs,
+            None,
+            0,
+            0.0,
+            false,
+            &params,
+            ResidualLayout::Best,
+            true,
+            &[3],
+            None,
+        )
+        .expect("encode 1/3 short block succeeds");
+        let dec = decode_group(&enc.payload).expect("decode 1/3 short block succeeds");
+        assert_eq!(
+            dec.values, vals,
+            "1/3 rational grid lost exactness on 13-sample block"
+        );
+    }
 }
