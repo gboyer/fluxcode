@@ -29,18 +29,14 @@ work as decoding the day. Workers claim whole tags (a day each) from a shared co
 
 import argparse
 import multiprocessing as mp
-import os
 import platform
 import subprocess
 import threading
 import time
 
-os.environ.setdefault("NUMBA_NUM_THREADS", "1")
-
 import numpy as np
 import zstandard
 
-# isort: split
 import fluxcode
 from fluxcode import Params, _format
 from tests._signals import (

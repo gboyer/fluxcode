@@ -127,7 +127,7 @@ fn round_tick(tick: i64, quantum: i64, phase: i64) -> i64 {
         return tick;
     }
     let shifted = tick - phase;
-    // Floored modulo matches Python/Numba `%`, so 0 <= remainder < quantum.
+    // Euclidean remainder (matching Python `%`), so 0 <= remainder < quantum.
     let remainder = shifted.rem_euclid(quantum);
     let down = tick - remainder;
     if remainder < quantum - remainder {

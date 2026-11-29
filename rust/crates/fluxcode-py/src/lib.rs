@@ -8,8 +8,7 @@
 
 use fluxcode_core::compress::{self, ResidualLayout};
 use fluxcode_core::decoder::{self, DecodeError};
-use fluxcode_core::encoder::{self, EncodeParams};
-use fluxcode_core::format::{BlockColumns, GroupShape};
+use fluxcode_core::encoder::EncodeParams;
 use fluxcode_core::group;
 use fluxcode_core::planes;
 use fluxcode_core::time_blocks;
@@ -23,7 +22,7 @@ use pyo3::types::PyBytes;
 ///
 /// `fluxcode` and `fluxcode_rs` are always developed and deployed in lockstep—no cross-version
 /// ABI compatibility is intended. Bump this freely whenever the Python↔Rust boundary changes.
-const INTERFACE_VERSION: u32 = 12;
+const INTERFACE_VERSION: u32 = 13;
 
 /// Converts a `DecodeError` into a Python `ValueError` or `zstandard.ZstdError`.
 fn decode_err_to_py(py: Python<'_>, err: DecodeError) -> PyErr {
@@ -38,92 +37,6 @@ fn decode_err_to_py(py: Python<'_>, err: DecodeError) -> PyErr {
             Err(_) => PyValueError::new_err(msg),
         },
     }
-}
-
-/// Encodes and compresses a block group without a time axis directly from columnar NumPy arrays.
-///
-/// `layout` must be `"heuristic"` or `"best"`. Releases the GIL during body packing and zstd
-/// compression. Raises `ValueError` on mismatched array lengths, invalid layout names, empty
-/// `zstd_levels`, or libzstd errors.
-#[pyfunction]
-#[pyo3(signature = (
-    block_flags, block_sizes, grid_exponents, grid_scales, block_anchors, residuals, sample_codes,
-    escaped_values, layout, flush, zstd_levels
-))]
-#[allow(clippy::too_many_arguments)]
-fn compress_group<'py>(
-    py: Python<'py>,
-    block_flags: PyReadonlyArray1<u8>,
-    block_sizes: PyReadonlyArray1<i64>,
-    grid_exponents: PyReadonlyArray1<i64>,
-    grid_scales: PyReadonlyArray1<i64>,
-    block_anchors: PyReadonlyArray1<i64>,
-    residuals: PyReadonlyArray1<i16>,
-    sample_codes: PyReadonlyArray1<u8>,
-    escaped_values: PyReadonlyArray1<f64>,
-    layout: &str,
-    flush: bool,
-    zstd_levels: Vec<i32>,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let columns = BlockColumns::new(
-        block_flags.as_slice()?,
-        block_sizes.as_slice()?,
-        grid_exponents.as_slice()?,
-        grid_scales.as_slice()?,
-        block_anchors.as_slice()?,
-        residuals.as_slice()?,
-        sample_codes.as_slice()?,
-        escaped_values.as_slice()?,
-    )
-    .map_err(PyValueError::new_err)?;
-    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
-    let group = py
-        .detach(|| compress::compress_group(&columns, layout, flush, &zstd_levels))
-        .map_err(PyValueError::new_err)?;
-    Ok(PyBytes::new(py, &group))
-}
-
-/// Packs and compresses a pre-built uncompressed byte-plane body (with or without a time axis)
-/// into a block group (8-byte header + zstd frame).
-#[pyfunction]
-#[pyo3(signature = (
-    body, num_blocks, num_samples, num_plane_bytes, time_unit, layout, flush, zstd_levels,
-    group_time_step = false
-))]
-#[allow(clippy::too_many_arguments)]
-fn pack_group<'py>(
-    py: Python<'py>,
-    body: PyReadonlyArray1<u8>,
-    num_blocks: usize,
-    num_samples: usize,
-    num_plane_bytes: usize,
-    time_unit: u8,
-    layout: &str,
-    flush: bool,
-    zstd_levels: Vec<i32>,
-    group_time_step: bool,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let shape = GroupShape {
-        num_blocks,
-        num_samples,
-        num_plane_bytes,
-        time_unit,
-        group_time_step,
-        num_series: 0,
-        series_table: Vec::new(),
-        series_plane_starts: Vec::new(),
-    };
-    if !shape.fits_header() {
-        return Err(PyValueError::new_err(
-            "block group shape doesn't fit the header",
-        ));
-    }
-    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
-    let body = body.as_slice()?;
-    let group = py
-        .detach(|| compress::pack(&shape, body, layout, flush, &zstd_levels))
-        .map_err(PyValueError::new_err)?;
-    Ok(PyBytes::new(py, &group))
 }
 
 /// Return type of `decode_group`: `(values, times_or_none, time_unit_code, block_sizes,
@@ -162,138 +75,6 @@ fn simd_path() -> &'static str {
 #[pyfunction]
 fn zstd_version() -> (u32, u32, u32) {
     fluxcode_core::zstd_version()
-}
-
-/// Return type of `encode_value_columns`: columnar arrays plus per-block summary stats.
-type EncodedValueColumnsPy<'py> = (
-    Bound<'py, PyArray1<u8>>,
-    Bound<'py, PyArray1<i64>>,
-    Bound<'py, PyArray1<i64>>,
-    Bound<'py, PyArray1<i64>>,
-    Bound<'py, PyArray1<i16>>,
-    Bound<'py, PyArray1<u8>>,
-    Bound<'py, PyArray1<f64>>,
-    Bound<'py, PyArray1<f64>>,
-    Bound<'py, PyArray1<f64>>,
-    Bound<'py, PyArray1<f64>>,
-);
-
-/// Encodes all blocks of a block group into columnar arrays, escaped values, and per-block
-/// summary statistics without holding the GIL.
-#[pyfunction]
-#[pyo3(signature = (
-    samples, block_sizes, ticks, time_flags, min_bits, max_bits, orders_mask, noise_factor,
-    target_bits, grids, tolerance_exp, tol_step
-))]
-#[allow(clippy::too_many_arguments)]
-fn encode_value_columns<'py>(
-    py: Python<'py>,
-    samples: PyReadonlyArray1<f64>,
-    block_sizes: PyReadonlyArray1<i64>,
-    ticks: PyReadonlyArray1<i64>,
-    time_flags: PyReadonlyArray1<u8>,
-    min_bits: u8,
-    max_bits: u8,
-    orders_mask: u8,
-    noise_factor: f64,
-    target_bits: f64,
-    grids: u8,
-    tolerance_exp: i16,
-    tol_step: f64,
-) -> PyResult<EncodedValueColumnsPy<'py>> {
-    let samples = samples.as_slice()?;
-    let block_sizes = block_sizes.as_slice()?;
-    let ticks = ticks.as_slice()?;
-    let time_flags = time_flags.as_slice()?;
-    let params = EncodeParams {
-        min_bits,
-        max_bits,
-        orders_mask,
-        noise_factor,
-        target_bits,
-        grids,
-        tolerance_exp,
-        tol_step,
-    };
-    let encoded = py
-        .detach(|| encoder::encode_value_columns(samples, block_sizes, ticks, time_flags, &params))
-        .map_err(PyValueError::new_err)?;
-    Ok((
-        PyArray1::from_vec(py, encoded.block_flags),
-        PyArray1::from_vec(py, encoded.grid_exponents),
-        PyArray1::from_vec(py, encoded.grid_scales),
-        PyArray1::from_vec(py, encoded.block_anchors),
-        PyArray1::from_vec(py, encoded.residuals),
-        PyArray1::from_vec(py, encoded.sample_codes),
-        PyArray1::from_vec(py, encoded.escaped_values),
-        PyArray1::from_vec(py, encoded.stats.block_min),
-        PyArray1::from_vec(py, encoded.stats.block_max),
-        PyArray1::from_vec(py, encoded.stats.block_mean),
-    ))
-}
-
-/// Return type of `encode_untimed_group`: `(payload, block_min, block_max, block_mean)`.
-type EncodedUntimedGroupPy<'py> = (
-    Bound<'py, PyBytes>,
-    Bound<'py, PyArray1<f64>>,
-    Bound<'py, PyArray1<f64>>,
-    Bound<'py, PyArray1<f64>>,
-);
-
-/// Encodes and compresses an untimed block group in a single GIL-detached Rust call.
-#[pyfunction]
-#[pyo3(signature = (
-    samples, block_sizes, min_bits, max_bits, orders_mask, noise_factor, target_bits, grids,
-    tolerance_exp, tol_step, layout, flush, zstd_levels
-))]
-#[allow(clippy::too_many_arguments)]
-fn encode_untimed_group<'py>(
-    py: Python<'py>,
-    samples: PyReadonlyArray1<f64>,
-    block_sizes: PyReadonlyArray1<i64>,
-    min_bits: u8,
-    max_bits: u8,
-    orders_mask: u8,
-    noise_factor: f64,
-    target_bits: f64,
-    grids: u8,
-    tolerance_exp: i16,
-    tol_step: f64,
-    layout: &str,
-    flush: bool,
-    zstd_levels: Vec<i32>,
-) -> PyResult<EncodedUntimedGroupPy<'py>> {
-    let samples = samples.as_slice()?;
-    let block_sizes = block_sizes.as_slice()?;
-    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
-    let params = EncodeParams {
-        min_bits,
-        max_bits,
-        orders_mask,
-        noise_factor,
-        target_bits,
-        grids,
-        tolerance_exp,
-        tol_step,
-    };
-    let (payload, stats) = py
-        .detach(|| {
-            encoder::encode_untimed_group(
-                samples,
-                block_sizes,
-                &params,
-                layout,
-                flush,
-                &zstd_levels,
-            )
-        })
-        .map_err(PyValueError::new_err)?;
-    Ok((
-        PyBytes::new(py, &payload),
-        PyArray1::from_vec(py, stats.block_min),
-        PyArray1::from_vec(py, stats.block_max),
-        PyArray1::from_vec(py, stats.block_mean),
-    ))
 }
 
 /// Return type of `encode_group` and `encode_time_blocks`.
@@ -813,11 +594,7 @@ fn snap_ticks<'py>(
 /// Registers the `fluxcode_rs` Python extension functions and policy constants.
 #[pymodule]
 fn fluxcode_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(compress_group, m)?)?;
-    m.add_function(wrap_pyfunction!(pack_group, m)?)?;
     m.add_function(wrap_pyfunction!(decode_group, m)?)?;
-    m.add_function(wrap_pyfunction!(encode_value_columns, m)?)?;
-    m.add_function(wrap_pyfunction!(encode_untimed_group, m)?)?;
     m.add_function(wrap_pyfunction!(encode_group, m)?)?;
     m.add_function(wrap_pyfunction!(encode_tagged_group, m)?)?;
     m.add_function(wrap_pyfunction!(update_group, m)?)?;

@@ -19,8 +19,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked
-      - run: uv run --locked pytest -rs --junitxml=rust.xml
-      - run: python3 -c "import sys, xml.etree.ElementTree as t; r = t.parse('rust.xml').getroot().iter('testcase'); sys.exit(sum(1 for c in r if 'test_rust' in c.get('classname', '') and c.find('skipped') is not None))"
+      - run: uv run --locked pytest -rs
       # Rust formatting, clippy lints, and pure-Rust core unit tests (including SIMD vector paths)
       - run: cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test -p fluxcode_core
       - run: uv run ruff check

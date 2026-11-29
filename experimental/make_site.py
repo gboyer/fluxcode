@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import html
+import posixpath
 import re
 from pathlib import Path
 
@@ -17,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 OUT = HERE / "report"
 SPEC_MD = REPO / "docs" / "SPEC.md"
-GITHUB_DOCS = "https://github.com/gboyer/fluxcode/blob/main/docs/"
+GITHUB_BLOB = "https://github.com/gboyer/fluxcode/blob/main/"
 
 
 def slugify(text: str) -> str:
@@ -47,7 +48,8 @@ def render_inline(text: str) -> str:
         label = render_inline(m.group(1))
         url = m.group(2).strip()
         if not url.startswith(("http://", "https://", "#", "/")):
-            url = GITHUB_DOCS + url
+            path, sep, frag = url.partition("#")
+            url = GITHUB_BLOB + posixpath.normpath(f"docs/{path}") + sep + frag
         return stash(f"<a href='{html.escape(url, quote=True)}'>{label}</a>")
 
     text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", repl_link, text)

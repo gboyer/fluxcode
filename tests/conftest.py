@@ -5,10 +5,10 @@ import os
 import shutil
 import tempfile
 
-# Compile every kernel from source on each run. numba's cache=True checks only the timestamp of
-# the file defining a function, not the constants and helpers it uses from other modules, so a
-# warm cache can keep testing stale code (it hid an IntEnum constant that doesn't compile). Must
-# be set before numba is imported. Costs ~5 s of compilation per run.
-_cache_dir = tempfile.mkdtemp(prefix="fluxcode-numba-")
+# Compile fluxprune's numba kernels from source on each run (fluxcode itself is pure Rust).
+# numba's cache=True checks only the timestamp of the file defining a function, not the constants
+# and helpers it uses from other modules, so a warm cache can keep testing stale code. Must be set
+# before numba is imported.
+_cache_dir = tempfile.mkdtemp(prefix="fluxprune-numba-")
 os.environ["NUMBA_CACHE_DIR"] = _cache_dir
 atexit.register(shutil.rmtree, _cache_dir, ignore_errors=True)

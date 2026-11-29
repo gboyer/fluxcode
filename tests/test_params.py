@@ -140,7 +140,7 @@ def test_target_never_trades_a_decimal_grid_for_a_bigger_block():
 def test_small_targets_can_grow_repeat_heavy_groups():
     """Known limitation, pinned (why Params requires a target >= 6): the estimate reads the quadratic at
     ~5.5 bits/sample where zstd gets ~0.2, so a target of 2 coarsens it into a larger block group. If this
-    starts failing, the target got smarter; revisit MIN_TARGET_BITS and the TODO in encode_group."""
+    starts failing, the target got smarter; revisit MIN_TARGET_BITS."""
     x = minute("quadratic", 9)
     assert len(kernel_groups(x, 2.0)) > len(kernel_groups(x, 0.0))
     assert kernel_groups(x, 6.0) == kernel_groups(

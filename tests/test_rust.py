@@ -157,52 +157,6 @@ def test_rust_decode_threads_match_serial():
         np.testing.assert_array_equal(a, b)
 
 
-def test_pack_group_rejects_a_short_body_and_an_unknown_layout():
-    with pytest.raises(ValueError, match="too short"):
-        fluxcode_rs.pack_group(np.zeros(10, np.uint8), 1, 8, 1, 0, "best", True, [3])
-    with pytest.raises(ValueError, match="layout"):
-        fluxcode_rs.pack_group(
-            np.zeros(17 + 16, np.uint8), 1, 8, 1, 0, "size", True, [3]
-        )
-
-
-def test_mismatched_rows_are_rejected():
-    flags = np.zeros(2, np.uint8)
-    sizes = np.array([3, 3], np.int64)
-    with pytest.raises(ValueError, match="rows"):
-        fluxcode_rs.compress_group(
-            flags,
-            sizes,
-            np.zeros(2, np.int64),
-            np.zeros(2, np.int64),
-            np.zeros(2, np.int64),
-            np.zeros(5, np.int16),
-            np.zeros(6, np.uint8),
-            np.zeros(0, np.float64),
-            "heuristic",
-            True,
-            [3],
-        )
-
-
-def test_unknown_layout_is_rejected():
-    flags = np.zeros(1, np.uint8)
-    with pytest.raises(ValueError, match="layout"):
-        fluxcode_rs.compress_group(
-            flags,
-            np.array([3], np.int64),
-            np.zeros(1, np.int64),
-            np.zeros(1, np.int64),
-            np.zeros(1, np.int64),
-            np.zeros(3, np.int16),
-            np.zeros(3, np.uint8),
-            np.zeros(0, np.float64),
-            "size",
-            True,
-            [3],
-        )
-
-
 def test_rust_decode_matches_reference_across_all_modes():
     """Rust decode_group matches the pure-Python reference decoder bit-for-bit across all
     grid, escape, extreme-magnitude, and time modes.

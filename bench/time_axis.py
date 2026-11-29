@@ -8,16 +8,10 @@ pattern, on one-minute block groups (60 blocks of 1000) of a 4.12 Hz sine. Singl
 """
 
 import argparse
-import os
 import time
-
-os.environ.setdefault("NUMBA_NUM_THREADS", "1")
 
 import numpy as np
 
-import tests._fresh_numba_cache  # noqa: F401  (before fluxcode: a cache keyed on its sources)
-
-# isort: split
 import fluxcode
 from fluxcode import _format, _reference_decoder
 from tests._signals import MINUTE, clock_minute, minute

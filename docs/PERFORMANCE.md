@@ -6,9 +6,16 @@ from a sensor fleet (a synthetic day-scale stress test), where the time goes, an
 slow it down. Raw output: [bench/STRESS_RESULTS.md](../bench/STRESS_RESULTS.md);
 harness: [bench/stress.py](../bench/stress.py).
 
+> **Historical note:** The sections below through *Optimizations considered and not taken* record the
+> pre-Rust (Python/Numba) benchmarks from 2026-09-24 through 2026-11-01, before per-plane zstd
+> flushing became the default for efforts `3–8` and before the codec moved exclusively to Rust
+> (`fluxcode-core` + `fluxcode-rs`). Current Rust throughput numbers are in
+> [Full Rust backend (`fluxcode-rs`)](#full-rust-backend-fluxcode-rs) below.
+
 **Since these tables, `Params.planes` became `Params.effort`** (TUNING.md, Effort). `planes="best"`
-below is the old default, which is now effort 3–4 (the default, 4): the same block groups, byte for
-byte. `planes="bit"` is gone; effort 1 is the fast option (about a third faster, 1.5–2.5% larger).
+below was the old pre-flush default (later effort 3–4 before per-plane flushing was enabled by
+default across efforts `3–8`, corresponding to the `effort 5` row in the Rust table below).
+`planes="bit"` is gone; effort 1 is the fast option (about a third faster, 1.5–2.5% larger).
 The tables below are from 2026-10-01; the 2026-11-01 reruns in `bench/` (gigabyte, day-scale,
 timestamps, updates, with the default effort, the noise floor on timed data and the scaled grids)
 agree within 5%, with the same sizes to 0.1%: the day encodes in 4.74 µs/block/worker (4.84 here),
@@ -222,9 +229,11 @@ blocks cost 4.5 ms against 1.6 ms to encode (now 1.9 ms against 1.4). The 3,600-
 zstd: their bit-plane body is 248 KB, just under 256 KB, where libzstd picks the level-3 parameters
 for smaller inputs, which compress it in 348 µs instead of 148 (full details in UPDATE_RESULTS.md).
 
-## Implementation notes
+## Historical Python/Numba implementation notes
 
-None of these change the format.
+The notes below document the original Python/Numba implementation (since replaced by
+`rust/crates/fluxcode-core/`, which preserves the same algorithmic structure and SIMD/vectorization
+principles). None of these change the format.
 
 **Structure**
 - **Compiled calls per block group, never per block.** The encoder stages for all blocks of a block
@@ -322,9 +331,9 @@ walk). At most ~3% of encode, with a regression on noisy data. Not worth the cod
 ## Full Rust backend (`fluxcode-rs`)
 
 2026-11-27, AC power, Apple M3 (MacBook Air, Mac15,13), Python 3.11.13, numpy 2.4.6. Head-to-head
-comparison of the full Rust backend (`FLUXCODE_RUST=1`, `fluxcode_core` + `fluxcode_rs`) against
-the Python/Numba fallback (`FLUXCODE_RUST=0`) run back-to-back in the same session. Compressed
-sizes are identical across every workload.
+comparison of the Rust backend (`fluxcode_core` + `fluxcode_rs`, now the sole production backend)
+against the former Python/Numba implementation (`FLUXCODE_RUST=0`, since removed) run back-to-back
+in the same session. Compressed sizes are identical across every workload.
 
 ### Single-thread 1 GiB (`bench/bench_gb.py`, 15 signal types, best of 3)
 

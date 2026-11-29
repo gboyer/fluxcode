@@ -102,7 +102,7 @@ A block group consists of an **uncompressed header** (8 bytes for an untagged gr
 
 ### Zstandard frame and pre-decompression bounds
 
-The Zstandard frame immediately follows the header (byte 7 untagged, byte 9 tagged). It may use any compression level and block boundaries, MUST record its uncompressed content size in the frame header, and MUST NOT include a content checksum.
+The Zstandard frame immediately follows the header (starting at byte 8 untagged, byte 10 tagged). It may use any compression level and block boundaries, MUST record its uncompressed content size in the frame header, and MUST NOT include a content checksum.
 
 Before decompressing, a decoder MUST check that the frame's recorded `content_size` lies within `[min_size, max_size]` derived from the header (`num_series = 0` for an untagged group):
 

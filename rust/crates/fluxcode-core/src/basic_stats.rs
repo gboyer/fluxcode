@@ -2,9 +2,8 @@
 // Copyright (c) 2026 Garry Boyer
 //! Basic numerical and summary-statistics kernels used by the encoder and escape routines.
 //!
-//! Uses `f64::algebraic_add` / `f64::algebraic_mul` on floating-point reductions matching the
-//! Numba `fastmath` kernels in `fluxcode/_basic_stats.py` so LLVM auto-vectorizes them while
-//! preserving `NaN`/`Inf` propagation for finiteness checks.
+//! Uses `f64::algebraic_add` / `f64::algebraic_mul` on floating-point reductions so LLVM
+//! auto-vectorizes them while preserving `NaN`/`Inf` propagation for finiteness checks.
 
 use crate::extreme_magnitudes::mean_by_division;
 

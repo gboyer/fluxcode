@@ -8,7 +8,7 @@ Fluxcode compresses float64 streams into self-describing block groups with a har
 
 ## Key properties
 
-- **Fast**: On a single Apple M3 core, fluxcode decodes at ~6.1 GiB/s and encodes at ~1.6 GiB/s at default effort (~2.1 GiB/s at `effort=1`), scaling to ~27 GiB/s decode across 8 threads. The codec is written in Rust (`fluxcode-core` + PyO3 `fluxcode-rs`) and releases the GIL across threads.
+- **Fast**: On a single Apple M3 core, fluxcode decodes at ~6.4 GB/s and encodes at ~1.4 GB/s at default effort (~2.1 GB/s at `effort=1`), scaling to ~27 GB/s decode across 8 threads. The codec is written in Rust (`fluxcode-core` + PyO3 `fluxcode-rs`) and releases the GIL across threads.
 - **Self-describing block groups & multi-series packing**: Each block holds 0 to 65,535 samples (fixed-size blocks, explicit sizes, or fixed time durations for late/gapped arrivals). Blocks are grouped into a single zstd frame with bit- or byte-shuffled residuals; decoding needs only the payload bytes. Multiple tagged series can also be packed into one group (`encode_tagged` / `DecodedGroup.series()`) while keeping every series bit-identical to standalone encoding.
 - **Per-block quantization & exact grids**: Each block quantizes to up to 2¹⁶ steps across its range. Blocks on exact decimal grids (`10^p`) or rational-step grids (`N / D` times a power of 10 or 2, `N, D ≤ 65,535`, with an offset — e.g. `0.05`, `0.18`, thirds, `10 V / 4095`) are detected automatically and round-trip bit for bit.
 - **Multi-order delta prediction**: Picks raw samples or 1st, 2nd, or 3rd differences per block by residual variance.
@@ -153,7 +153,7 @@ Timestamps must be naive (store UTC) and non-decreasing; duplicate timestamps ar
 | **all 15 signals (1.00 GiB)** | **4.76** | | **5.12** | **1.79** |
 | random walk on thirds (not in the 15) | 3.97 | 0% (exact) | 10.82 | 2.36 |
 
-Clean signals keep 16-bit range precision (≤ 0.0015% error); exact decimal and rational-step signals decode bit for bit; noisy blocks coarsen to 0.25σ (bounded by `min_quantize_bits` to < 1.6% of range). Efforts `3–8` now share the same plane-flushed default compression policy (with `effort=1` skipping the bit-vs-byte trial for faster encoding, and `effort=9` raising zstd to level 9; the table above is from the historical pre-flush snapshot in [bench/RESULTS.md](bench/RESULTS.md)). Byte planes gain more at lower `max_quantize_bits` (see [Codec Comparison](https://gboyer.github.io/fluxcode/report/codecs.html#scatter-kinds)). Across 4 threads on M3, throughput reaches ~5.2 GB/s encode and ~14.7 GB/s decode (see [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for a 1,000-channel × 1-day stress run).
+Clean signals keep 16-bit range precision (≤ 0.0015% error); exact decimal and rational-step signals decode bit for bit; noisy blocks coarsen to 0.25σ (bounded by `min_quantize_bits` to < 1.6% of range). Efforts `3–8` now share the same plane-flushed default compression policy (with `effort=1` skipping the bit-vs-byte trial for faster encoding, and `effort=9` raising zstd to level 9; the table above is from the historical pre-flush snapshot in [bench/RESULTS.md](bench/RESULTS.md)). Byte planes gain more at lower `max_quantize_bits` (see [Codec Comparison](https://gboyer.github.io/fluxcode/report/codecs.html#scatter-kinds)). Across 4 threads on M3, throughput reaches ~5.6 GB/s encode and ~20.4 GB/s decode on `bench_gb.py` (~6.5 GB/s encode and ~27.1 GB/s decode on the 1,000-channel × 1-day stress run; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
 
 ### Real-world public datasets
 
@@ -174,7 +174,7 @@ Stated formally in [docs/ENCODER.md §6](docs/ENCODER.md#6-guarantees):
 To verify these invariants in production or tests, `fluxcode.verify` checks any call's result against its inputs and returns a list of violations (empty when all guarantees hold):
 
 ```python
-violations = fluxcode.verify.encode_group(encoded, x, params, times=t)
+violations = fluxcode.verify.encode_group(encoded, x, params, block_len=1000, times=t)
 ```
 
 ## How it works
@@ -194,7 +194,7 @@ Per block (details and pseudocode in [docs/ENCODER.md](docs/ENCODER.md)):
 - [docs/ENCODER.md](docs/ENCODER.md): reference encoder algorithm, parameters, guarantees, and verification.
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md): throughput, day-scale stress run, and Rust/SIMD notes.
 - [docs/TUNING.md](docs/TUNING.md): measurements behind the parameter defaults and timestamp design.
-- [bench/](bench/): benchmark scripts (`bench_gb.py`, `estimate.py`, `decimal_near_miss.py`, `stress.py`, `time_axis.py`, `update.py`, `prune.py`) and saved results.
+- [bench/](bench/): benchmark scripts (`bench_gb.py`, `estimate.py`, `decimal_near_miss.py`, `multiseries.py`, `stress.py`, `time_axis.py`, `update.py`, `prune.py`) and saved results.
 - [fluxprune/](fluxprune/README.md): optional lossy prepass that retains only the shape-carrying points of a series.
 - [experimental/](experimental/): historical codec exploration and public dataset benchmark scripts (reference only; not covered by main package guarantees).
 
@@ -217,6 +217,7 @@ make test-public   # opt-in tests against downloaded public datasets
 make datasets      # download & verify public real-world datasets (honors FLUXCODE_DATA_DIR)
 make public-bench  # benchmark fluxcode on public datasets
 make public-report # render public dataset HTML/SVG report
+make series-report # render multi-series packing HTML/SVG report
 uv run python bench/bench_gb.py --gib 0.05  # quick synthetic benchmark (full run is 1 GiB)
 ```
 

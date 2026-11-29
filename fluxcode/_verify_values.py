@@ -312,7 +312,7 @@ def _check_stats(
         return
     some = count[blocks] > 0
     expected = [np.where(some, lo[blocks], np.nan), np.where(some, hi[blocks], np.nan)]
-    with np.errstate(invalid="ignore"):
+    with np.errstate(invalid="ignore", over="ignore"):
         # Fastmath summation may reorder terms, causing up to 2 * count ULPs of rounding
         # error.
         mean_tolerance = 2.0 * count[blocks] * np.spacing(magnitude[blocks])

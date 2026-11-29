@@ -8,7 +8,7 @@ from typing import Literal, NamedTuple, Protocol, cast
 
 import numpy as np
 
-RUST_INTERFACE_VERSION: int = 12
+RUST_INTERFACE_VERSION: int = 13
 """Lockstep version guard matching ``fluxcode_rs.INTERFACE_VERSION``.
 
 ``fluxcode`` and ``fluxcode_rs`` are always developed and deployed in lockstep (no
@@ -27,34 +27,6 @@ class _RustAccelerator(Protocol):
     BYTE_PLANES_BIT: int
     BYTE_PLANES_MAX_SHARE: float
 
-    def compress_group(
-        self,
-        block_flags: np.ndarray,
-        block_sizes: np.ndarray,
-        grid_exponents: np.ndarray,
-        grid_scales: np.ndarray,
-        block_anchors: np.ndarray,
-        residuals: np.ndarray,
-        sample_codes: np.ndarray,
-        escaped_values: np.ndarray,
-        layout: str,
-        flush: bool,
-        zstd_levels: Sequence[int],
-    ) -> bytes: ...
-
-    def pack_group(
-        self,
-        body: np.ndarray,
-        num_blocks: int,
-        num_samples: int,
-        num_plane_bytes: int,
-        time_unit: int,
-        layout: str,
-        flush: bool,
-        zstd_levels: Sequence[int],
-        group_time_step: bool = False,
-    ) -> bytes: ...
-
     def decode_group(
         self, payload: bytes
     ) -> tuple[
@@ -64,50 +36,6 @@ class _RustAccelerator(Protocol):
         np.ndarray,
         tuple[list[str], np.ndarray] | None,
     ]: ...
-
-    def encode_value_columns(
-        self,
-        samples: np.ndarray,
-        block_sizes: np.ndarray,
-        ticks: np.ndarray,
-        time_flags: np.ndarray,
-        min_bits: int,
-        max_bits: int,
-        orders_mask: int,
-        noise_factor: float,
-        target_bits: float,
-        grids: int,
-        tolerance_exp: int,
-        tol_step: float,
-    ) -> tuple[
-        np.ndarray,
-        np.ndarray,
-        np.ndarray,
-        np.ndarray,
-        np.ndarray,
-        np.ndarray,
-        np.ndarray,
-        np.ndarray,
-        np.ndarray,
-        np.ndarray,
-    ]: ...
-
-    def encode_untimed_group(
-        self,
-        samples: np.ndarray,
-        block_sizes: np.ndarray,
-        min_bits: int,
-        max_bits: int,
-        orders_mask: int,
-        noise_factor: float,
-        target_bits: float,
-        grids: int,
-        tolerance_exp: int,
-        tol_step: float,
-        layout: str,
-        flush: bool,
-        zstd_levels: Sequence[int],
-    ) -> tuple[bytes, np.ndarray, np.ndarray, np.ndarray]: ...
 
     def encode_group(
         self,

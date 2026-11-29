@@ -15,17 +15,11 @@ encoding the same block group from scratch.
 """
 
 import argparse
-import os
 import platform
 import time
 
-os.environ.setdefault("NUMBA_NUM_THREADS", "1")
-
 import numpy as np
 
-import tests._fresh_numba_cache  # noqa: F401  (before fluxcode: a cache keyed on its sources)
-
-# isort: split
 import fluxcode
 from tests._signals import discrete_minute, minute
 

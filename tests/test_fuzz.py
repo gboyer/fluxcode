@@ -14,8 +14,8 @@ reproduces from those two numbers alone:
 
 The tests run a small budget; for a long run:
 
-    FLUXCODE_RUST=0 uv run python tests/test_fuzz.py --fuzzer values --seeds 0-39 --cases 1500
-    FLUXCODE_RUST=0 uv run python tests/test_fuzz.py --fuzzer timed --seeds 0-39 --cases 500
+    uv run python tests/test_fuzz.py --fuzzer values --seeds 0-39 --cases 1500
+    uv run python tests/test_fuzz.py --fuzzer timed --seeds 0-39 --cases 500
 
 which prints the failures by kind and params, with the (seed, case) of the first few (for values,
 also how often the soft target moves decoded data on re-encode).
@@ -26,10 +26,6 @@ import collections
 import traceback
 from dataclasses import replace
 from typing import TypedDict, cast
-
-if __name__ == "__main__":
-    # A cache keyed on every source, as for the benchmarks (pytest's conftest uses a throwaway one)
-    import tests._fresh_numba_cache  # noqa: F401
 
 import numpy as np
 import pytest

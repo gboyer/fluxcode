@@ -7,8 +7,10 @@ Each public function takes a fluxcode call's return value followed by that call'
 arguments and returns a list of ``Violation`` objects (empty when every guarantee
 holds):
 
-    result = fluxcode.encode_group(x, params, times=t)
-    for violation in fluxcode.verify.encode_group(result, x, params, times=t):
+    result = fluxcode.encode_group(x, params, block_len=1000, times=t)
+    for violation in fluxcode.verify.encode_group(
+        result, x, params, block_len=1000, times=t
+    ):
         log.error("fluxcode: %s", violation)
 
 Checks use only the decoder and wire-format metadata columns (never the encoder, except

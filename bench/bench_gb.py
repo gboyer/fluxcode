@@ -14,19 +14,13 @@ follow each table's total, outside it, so the total stays comparable with earlie
 """
 
 import argparse
-import os
 import platform
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-os.environ.setdefault("NUMBA_NUM_THREADS", "1")
-
 import numpy as np
 
-import tests._fresh_numba_cache  # noqa: F401  (before fluxcode: a cache keyed on its sources)
-
-# isort: split
 import fluxcode
 from fluxcode import Params
 from tests._series import decode_series, encode_series

@@ -1,6 +1,6 @@
 # Tagged multi-series block groups
 
-Status: implemented on branch `multi-series-prod` (2026-11-28).
+Status: merged on main (2026-11-28).
 Evidence: `bench/MULTISERIES_RESULTS.md` (Rust codec), `experimental/multiseries/` on branch
 `multi-series-exp` (layout study), and a parallel study on branch `multi-series`.
 

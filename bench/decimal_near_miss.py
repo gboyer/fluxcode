@@ -17,9 +17,6 @@ import time
 
 import numpy as np
 
-import tests._fresh_numba_cache  # noqa: F401  (before fluxcode: a cache keyed on its sources)
-
-# isort: split
 from fluxcode import Params, encode_group
 from tests._signals import minute
 

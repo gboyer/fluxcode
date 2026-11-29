@@ -1156,7 +1156,7 @@ alone, it uses today's encoder as an oracle: that is not a guarantee (§6).
       6,000 cases.
 
 **Checking production output.** `fluxcode.verify` checks a call's result against its arguments:
-`verify.encode_group(result, x, params, times=t)` returns the guarantees of §6 the result broke
+`verify.encode_group(result, x, params, block_len=1000, times=t)` returns the guarantees of §6 the result broke
 (an empty list if none), for every encode and update function, and `verify.fixed_point(group)`
 re-encodes the decoded data. It decodes the result and uses no encoder code, so an encoder bug
 can't hide itself; the encode path is unchanged. A check costs about as much as the encode,

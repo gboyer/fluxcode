@@ -64,6 +64,8 @@ exclude = [
     "**/*~",
     "**/.DS_Store",
     "rust/target",
+    "rust/fuzz/corpus",
+    "rust/fuzz/artifacts",
 ]
 
 [tool.hatch.build.targets.wheel]

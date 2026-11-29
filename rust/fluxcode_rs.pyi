@@ -15,30 +15,6 @@ SERIES_FLUSH_MIN_BYTES: int
 BYTE_PLANES_BIT: int
 BYTE_PLANES_MAX_SHARE: float
 
-def compress_group(
-    block_flags: npt.NDArray[np.uint8],
-    block_sizes: npt.NDArray[np.int64],
-    grid_exponents: npt.NDArray[np.int64],
-    grid_scales: npt.NDArray[np.int64],
-    block_anchors: npt.NDArray[np.int64],
-    residuals: npt.NDArray[np.int16],
-    sample_codes: npt.NDArray[np.uint8],
-    escaped_values: npt.NDArray[np.float64],
-    layout: str,
-    flush: bool,
-    zstd_levels: Sequence[int],
-) -> bytes: ...
-def pack_group(
-    body: npt.NDArray[np.uint8],
-    num_blocks: int,
-    num_samples: int,
-    num_plane_bytes: int,
-    time_unit: int,
-    layout: str,
-    flush: bool,
-    zstd_levels: Sequence[int],
-    group_time_step: bool = False,
-) -> bytes: ...
 def decode_group(
     payload: bytes,
 ) -> tuple[
@@ -47,51 +23,6 @@ def decode_group(
     int,
     npt.NDArray[np.int64],
     tuple[list[str], npt.NDArray[np.int64]] | None,
-]: ...
-def encode_value_columns(
-    samples: npt.NDArray[np.float64],
-    block_sizes: npt.NDArray[np.int64],
-    ticks: npt.NDArray[np.int64],
-    time_flags: npt.NDArray[np.uint8],
-    min_bits: int,
-    max_bits: int,
-    orders_mask: int,
-    noise_factor: float,
-    target_bits: float,
-    grids: int,
-    tolerance_exp: int,
-    tol_step: float,
-) -> tuple[
-    npt.NDArray[np.uint8],
-    npt.NDArray[np.int64],
-    npt.NDArray[np.int64],
-    npt.NDArray[np.int64],
-    npt.NDArray[np.int16],
-    npt.NDArray[np.uint8],
-    npt.NDArray[np.float64],
-    npt.NDArray[np.float64],
-    npt.NDArray[np.float64],
-    npt.NDArray[np.float64],
-]: ...
-def encode_untimed_group(
-    samples: npt.NDArray[np.float64],
-    block_sizes: npt.NDArray[np.int64],
-    min_bits: int,
-    max_bits: int,
-    orders_mask: int,
-    noise_factor: float,
-    target_bits: float,
-    grids: int,
-    tolerance_exp: int,
-    tol_step: float,
-    layout: str,
-    flush: bool,
-    zstd_levels: Sequence[int],
-) -> tuple[
-    bytes,
-    npt.NDArray[np.float64],
-    npt.NDArray[np.float64],
-    npt.NDArray[np.float64],
 ]: ...
 def encode_group(
     samples: npt.NDArray[np.float64],
