@@ -113,19 +113,21 @@ def test_bit_planes_use_the_vector_path_of_the_architecture():
 
 @pytest.mark.parametrize("effort", range(MIN_EFFORT, MAX_EFFORT + 1))
 def test_all_efforts_match_reference_decoder(effort):
-    params = Params(effort=effort)
+    params = Params()
     for kind in KINDS:
         x = minute(kind, 1)[:5000]
-        enc = fluxcode.encode_group(x, params, block_len=1000)
+        enc = fluxcode.encode_group(x, params, block_len=1000, effort=effort)
         _assert_matches_reference(enc.payload, f"{kind} effort={effort}")
         assert verify.encode_group(enc, x, params, block_len=1000) == []
 
 
 def test_threads_give_the_serial_groups():
     series = [minute("random-walk", 1 + i)[:30_000] for i in range(4)] * 4
-    params = Params(effort=5)
+    params = Params()
     serial = [
-        fluxcode.encode(x, params, block_len=1000, blocks_per_group=60).payloads
+        fluxcode.encode(
+            x, params, block_len=1000, blocks_per_group=60, effort=5
+        ).payloads
         for x in series
     ]
     with ThreadPoolExecutor(8) as pool:
@@ -133,7 +135,7 @@ def test_threads_give_the_serial_groups():
             pool.map(
                 lambda x: (
                     fluxcode.encode(
-                        x, params, block_len=1000, blocks_per_group=60
+                        x, params, block_len=1000, blocks_per_group=60, effort=5
                     ).payloads
                 ),
                 series,
@@ -164,33 +166,32 @@ def test_rust_decode_matches_reference_across_all_modes():
     rng = np.random.default_rng(19)
     cases = [
         fluxcode.encode_group(
-            minute("noisy-sine", 1)[:5000], Params(effort=5), block_len=1000
+            minute("noisy-sine", 1)[:5000], block_len=1000, effort=5
         ).payload,
         fluxcode.encode_group(
-            discrete_minute("sensor-0.1", 1)[:5000], Params(effort=1), block_len=1000
+            discrete_minute("sensor-0.1", 1)[:5000], block_len=1000, effort=1
         ).payload,
         fluxcode.encode_blocks(
             np.array([np.nan, np.inf, -np.inf, 1.5, 2.5, 3.5, -9999.0, 4.5, 5.5]),
             [4, 0, 5],
-            Params(effort=5),
+            effort=5,
         ).payload,
         fluxcode.encode_group(
             np.linspace(-1, 1, 2000) * np.finfo(np.float64).max,
-            Params(noise_floor_sigma=0, effort=5),
+            Params(noise_floor_sigma=0),
             block_len=1000,
+            effort=5,
         ).payload,
     ]
     for x, times in _timed_inputs():
         cases.append(
-            fluxcode.encode_group(
-                x, Params(effort=5), block_len=500, times=times
-            ).payload
+            fluxcode.encode_group(x, block_len=500, times=times, effort=5).payload
         )
     # group_time_step trailer case
     seconds = np.sort(rng.choice(3600 * 6, 30, replace=False))
     times_ns = np.datetime64("2026-01-01", "ns") + seconds.astype("timedelta64[s]")
     gts_payload = fluxcode.encode_group(
-        rng.normal(size=30), Params(effort=5), block_len=5, times=times_ns
+        rng.normal(size=30), block_len=5, times=times_ns, effort=5
     ).payload
     assert gts_payload[1] & _format.GROUP_FLAG_GROUP_TIME_STEP
     cases.append(gts_payload)
@@ -262,8 +263,8 @@ def test_dbl_max_pairs_and_reference_parity():
             np.array([a, b, a, b, a, b, a, b, a, b], dtype=np.float64),
         ):
             for effort in (1, 5):
-                params = Params(effort=effort)
-                enc = fluxcode.encode_blocks(arr, [arr.size], params)
+                params = Params()
+                enc = fluxcode.encode_blocks(arr, [arr.size], params, effort=effort)
                 _assert_matches_reference(enc.payload, f"pair=({a}, {b}) e={effort}")
                 assert verify.encode_blocks(enc, arr, [arr.size], params) == []
 

@@ -152,7 +152,9 @@ def _gen_block(rng: np.random.Generator, length: int) -> np.ndarray:
     return rng.normal(0.0, scale, length)
 
 
-def _gen_params(rng: np.random.Generator, *, allow_time_error: bool) -> Params:
+def _gen_params(
+    rng: np.random.Generator, *, allow_time_error: bool
+) -> tuple[Params, float, int]:
     min_bits = int(rng.integers(1, 17))
     max_bits = int(rng.integers(min_bits, 17))
     mask = int(rng.integers(1, 16))
@@ -169,16 +171,18 @@ def _gen_params(rng: np.random.Generator, *, allow_time_error: bool) -> Params:
         if not allow_time_error or rng.random() < 0.6
         else float(rng.choice([0.01, 0.05, 0.1]))
     )
-    return Params(
-        min_quantize_bits=min_bits,
-        max_quantize_bits=max_bits,
-        diff_orders=orders,
-        noise_floor_sigma=noise,
-        target_bits_per_sample=target,
-        grids=grids,  # type: ignore[arg-type]
-        absolute_tolerance=abs_tol,
-        effort=effort,
-        time_error=time_error,
+    return (
+        Params(
+            min_quantize_bits=min_bits,
+            max_quantize_bits=max_bits,
+            diff_orders=orders,
+            noise_floor_sigma=noise,
+            target_bits_per_sample=target,
+            grids=grids,  # type: ignore[arg-type]
+            time_error=time_error,
+        ),
+        abs_tol,
+        effort,
     )
 
 
@@ -233,13 +237,22 @@ def test_fuzz_diff_encode():
         samples = np.concatenate(blocks) if blocks else np.empty(0, dtype=np.float64)
         timed = bool(rng.random() < 0.5)
         times = _gen_times(rng, samples.size) if timed else None
-        params = _gen_params(rng, allow_time_error=timed)
+        params, abs_tol, effort = _gen_params(rng, allow_time_error=timed)
 
-        enc = fluxcode.encode_blocks(samples, sizes, params, times=times)
+        enc = fluxcode.encode_blocks(
+            samples,
+            sizes,
+            params,
+            times=times,
+            absolute_tolerance=abs_tol,
+            effort=effort,
+        )
         _assert_decode_matches_reference(enc.payload, f"encode iter={i} timed={timed}")
 
         with np.errstate(all="ignore"):
-            violations = verify.encode_blocks(enc, samples, sizes, params, times=times)
+            violations = verify.encode_blocks(
+                enc, samples, sizes, params, times=times, absolute_tolerance=abs_tol
+            )
             assert not violations, f"encode iter={i} verify violations: {violations}"
 
 
@@ -257,18 +270,24 @@ def test_fuzz_diff_updates():
                 if sum(sizes) > 0
                 else np.empty(0, dtype=np.float64)
             )
-            params = _gen_params(rng, allow_time_error=False)
-            base = fluxcode.encode_blocks(samples, sizes, params).payload
+            params, abs_tol, effort = _gen_params(rng, allow_time_error=False)
+            base = fluxcode.encode_blocks(
+                samples, sizes, params, absolute_tolerance=abs_tol, effort=effort
+            ).payload
             target = int(rng.integers(0, len(sizes)))
             rep = {target: _gen_block(rng, int(rng.integers(0, 80)))}
             if rng.random() < 0.5:
                 rep[len(sizes) + int(rng.integers(0, 2))] = _gen_block(
                     rng, int(rng.integers(1, 50))
                 )
-            upd = fluxcode.update(base, rep, params)
+            upd = fluxcode.update(
+                base, rep, params, absolute_tolerance=abs_tol, effort=effort
+            )
             _assert_decode_matches_reference(upd.payload, f"untimed update iter={i}")
             with np.errstate(all="ignore"):
-                violations = verify.update(upd, base, rep, params)
+                violations = verify.update(
+                    upd, base, rep, params, absolute_tolerance=abs_tol
+                )
                 assert not violations, f"untimed update iter={i} verify: {violations}"
 
         elif mode == 1:
@@ -281,8 +300,15 @@ def test_fuzz_diff_updates():
             times = base_t + (np.arange(total, dtype=np.int64) * step).astype(
                 "timedelta64[us]"
             )
-            params = _gen_params(rng, allow_time_error=True)
-            enc = fluxcode.encode_blocks(samples, sizes, params, times=times)
+            params, abs_tol, effort = _gen_params(rng, allow_time_error=True)
+            enc = fluxcode.encode_blocks(
+                samples,
+                sizes,
+                params,
+                times=times,
+                absolute_tolerance=abs_tol,
+                effort=effort,
+            )
             before_times = fluxcode.decode_group(enc.payload).times
             assert before_times is not None
             offsets = np.cumsum([0, *sizes])
@@ -290,11 +316,23 @@ def test_fuzz_diff_updates():
             t_slice = before_times[offsets[target] : offsets[target + 1]]
             rep_vals = {target: _gen_block(rng, len(t_slice))}
             rep_times = {target: t_slice}
-            upd = fluxcode.update(enc.payload, rep_vals, params, times=rep_times)
+            upd = fluxcode.update(
+                enc.payload,
+                rep_vals,
+                params,
+                times=rep_times,
+                absolute_tolerance=abs_tol,
+                effort=effort,
+            )
             _assert_decode_matches_reference(upd.payload, f"timed update iter={i}")
             with np.errstate(all="ignore"):
                 violations = verify.update(
-                    upd, enc.payload, rep_vals, params, times=rep_times
+                    upd,
+                    enc.payload,
+                    rep_vals,
+                    params,
+                    times=rep_times,
+                    absolute_tolerance=abs_tol,
                 )
                 assert not violations, f"timed update iter={i} verify: {violations}"
 
@@ -312,22 +350,34 @@ def test_fuzz_diff_updates():
                 vals_list.append(_gen_block(rng, cnt))
             times = start + np.concatenate(ticks_list).astype("timedelta64[ms]")
             vals = np.concatenate(vals_list)
-            params = _gen_params(rng, allow_time_error=True)
+            params, abs_tol, effort = _gen_params(rng, allow_time_error=True)
             enc = fluxcode.encode_time_blocks(
-                vals, times, params, start_time=start, block_duration=dur
+                vals,
+                times,
+                params,
+                start_time=start,
+                block_duration=dur,
+                absolute_tolerance=abs_tol,
+                effort=effort,
             )
             _assert_decode_matches_reference(
                 enc.payload, f"encode_time_blocks iter={i}"
             )
             with np.errstate(all="ignore"):
                 violations = verify.encode_time_blocks(
-                    enc, vals, times, params, start_time=start, block_duration=dur
+                    enc,
+                    vals,
+                    times,
+                    params,
+                    start_time=start,
+                    block_duration=dur,
+                    absolute_tolerance=abs_tol,
                 )
                 assert not violations, (
                     f"encode_time_blocks iter={i} verify: {violations}"
                 )
 
-            upd_params = _gen_params(rng, allow_time_error=False)
+            upd_params, upd_tol, upd_effort = _gen_params(rng, allow_time_error=False)
             up_ticks = start + np.array([1050, 1500, 3200], dtype=np.int64).astype(
                 "timedelta64[ms]"
             )
@@ -346,6 +396,8 @@ def test_fuzz_diff_updates():
                 start_time=start,
                 block_duration=dur,
                 delete_ranges=del_ranges,
+                absolute_tolerance=upd_tol,
+                effort=upd_effort,
             )
             _assert_decode_matches_reference(
                 upd.payload, f"update_time_blocks iter={i}"
@@ -360,6 +412,7 @@ def test_fuzz_diff_updates():
                     start_time=start,
                     block_duration=dur,
                     delete_ranges=del_ranges,
+                    absolute_tolerance=upd_tol,
                 )
                 assert not violations, (
                     f"update_time_blocks iter={i} verify: {violations}"
@@ -379,9 +432,15 @@ def test_fuzz_diff_updates():
                 vals_list.append(_gen_block(rng, cnt))
             times = start + np.concatenate(ticks_list).astype("timedelta64[ms]")
             vals = np.concatenate(vals_list)
-            params = _gen_params(rng, allow_time_error=True)
+            params, abs_tol, effort = _gen_params(rng, allow_time_error=True)
             base = fluxcode.encode_time_blocks(
-                vals, times, params, start_time=start, block_duration=dur
+                vals,
+                times,
+                params,
+                start_time=start,
+                block_duration=dur,
+                absolute_tolerance=abs_tol,
+                effort=effort,
             ).payload
             rep_ticks = start + np.concatenate(
                 [1000 + np.arange(5) * 50, 3000 + np.arange(6) * 40]
@@ -395,6 +454,8 @@ def test_fuzz_diff_updates():
                 params,
                 start_time=start,
                 block_duration=dur,
+                absolute_tolerance=abs_tol,
+                effort=effort,
             )
             _assert_decode_matches_reference(
                 upd.payload, f"replace_time_blocks iter={i}"
@@ -409,6 +470,7 @@ def test_fuzz_diff_updates():
                     params,
                     start_time=start,
                     block_duration=dur,
+                    absolute_tolerance=abs_tol,
                 )
                 assert not violations, (
                     f"replace_time_blocks iter={i} verify: {violations}"
@@ -443,9 +505,10 @@ def test_fuzz_diff_corrupt_payloads():
         ).payload,
         fluxcode.encode_blocks(np.empty(0), []).payload,
         fluxcode.encode_tagged(
-            {"A": np.arange(10.0), "B": np.arange(10.0) * 2.0},
-            block_sizes={"A": [4, 6], "B": [0, 10]},
-            times={"A": times[:10], "B": times[10:]},
+            {
+                "A": fluxcode.SeriesInput(np.arange(10.0), times[:10], [4, 6]),
+                "B": fluxcode.SeriesInput(np.arange(10.0) * 2.0, times[10:], [0, 10]),
+            },
             order="input",
         ).payload,
     ]
@@ -501,18 +564,15 @@ def test_fuzz_diff_corrupt_payloads():
 
 
 def test_fuzz_diff_tagged():
-    """Differential fuzzing of tagged multi-series groups across orders and timings."""
+    """Differential fuzzing of tagged multi-series groups across orders and tolerances."""
     iters = max(25, _fuzz_iters() // 2)
     rng = np.random.default_rng(_fuzz_seed() + 3)
     orders: tuple[str, ...] = ("shape", "tag", "input")
 
     for i in range(iters):
         num_series = int(rng.integers(1, 7))
-        timed = bool(rng.random() < 0.5)
         unit = str(rng.choice(["s", "ms", "us", "ns"]))
-        series: dict[str, np.ndarray] = {}
-        sizes: dict[str, list[int]] = {}
-        times_map: dict[str, np.ndarray] | None = {} if timed else None
+        inputs: dict[str, fluxcode.SeriesInput] = {}
         for s in range(num_series):
             tag = f"U{s % 3}.T{s}"
             n_blocks = int(rng.integers(0, 4))
@@ -522,35 +582,38 @@ def test_fuzz_diff_tagged():
             ]
             blocks = [_gen_block(rng, sz) for sz in blk_sizes]
             vals = np.concatenate(blocks) if blocks else np.empty(0, dtype=np.float64)
-            series[tag] = vals
-            sizes[tag] = blk_sizes
-            if times_map is not None:
-                t = _gen_times(rng, vals.size)
-                # Ensure all series share the same datetime64 unit.
-                times_map[tag] = t.view(np.int64).view(f"datetime64[{unit}]")
-        params = _gen_params(rng, allow_time_error=timed)
+            t = _gen_times(rng, vals.size).view(np.int64).view(f"datetime64[{unit}]")
+            tol = (
+                0.0
+                if rng.random() < 0.7
+                else float(rng.choice([1e-4, 0.01, 0.05, 0.5]))
+            )
+            inputs[tag] = fluxcode.SeriesInput(
+                vals, t, blk_sizes, absolute_tolerance=tol
+            )
+        params, _, effort = _gen_params(rng, allow_time_error=True)
         order = orders[i % len(orders)]
         enc = fluxcode.encode_tagged(
-            series,
+            inputs,
             params,
-            block_sizes=sizes,
-            times=times_map,
+            effort=effort,
             order=order,  # type: ignore[arg-type]
         )
-        _assert_decode_matches_reference(
-            enc.payload, f"tagged iter={i} order={order} timed={timed}"
-        )
+        _assert_decode_matches_reference(enc.payload, f"tagged iter={i} order={order}")
         dec = fluxcode.decode_group(enc.payload)
         ref = ref_decode_group(enc.payload)
         assert dec.series() == ref.series()
         # Every series in a tagged group must decode bit-for-bit like encoding it alone.
         split = dec.series()
-        for tag in series:
+        for tag, item in inputs.items():
+            assert item.block_sizes is not None
             alone_enc = fluxcode.encode_blocks(
-                series[tag],
-                sizes[tag],
+                item.values,
+                item.block_sizes,
                 params,
-                times=None if times_map is None else times_map[tag],
+                times=item.times,
+                absolute_tolerance=item.absolute_tolerance,
+                effort=effort,
             )
             alone_dec = fluxcode.decode_group(alone_enc.payload)
             _assert_values_bit_identical(
@@ -558,6 +621,5 @@ def test_fuzz_diff_tagged():
                 alone_dec.values,
                 f"tagged-vs-alone iter={i} order={order} tag={tag}",
             )
-            if times_map is not None:
-                assert split[tag].times is not None and alone_dec.times is not None
-                np.testing.assert_array_equal(split[tag].times, alone_dec.times)
+            assert split[tag].times is not None and alone_dec.times is not None
+            np.testing.assert_array_equal(split[tag].times, alone_dec.times)

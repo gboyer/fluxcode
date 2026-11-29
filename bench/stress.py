@@ -159,7 +159,8 @@ def parse_data(spec):
 class Workload:
     def __init__(self, a):
         self.a = a
-        self.params = Params() if a.effort is None else Params(effort=a.effort)
+        self.params = Params()
+        self.effort = fluxcode.DEFAULT_EFFORT if a.effort is None else a.effort
         self.mix = parse_data(a.data)
         self.tags, self.groups = a.tags, a.groups
         rng = np.random.default_rng(a.seed)
@@ -217,7 +218,9 @@ class Workload:
         if self.tag_clock is None:
             self.enc = [
                 [
-                    fluxcode.encode_group(x, self.params, block_len=1000).payload
+                    fluxcode.encode_group(
+                        x, self.params, block_len=1000, effort=self.effort
+                    ).payload
                     for x in xs
                 ]
                 for xs in self.pool
@@ -227,7 +230,7 @@ class Workload:
                 [
                     [
                         fluxcode.encode_group(
-                            x, self.params, times=ts, block_len=1000
+                            x, self.params, times=ts, block_len=1000, effort=self.effort
                         ).payload
                         for x, ts in zip(xs, tp, strict=True)
                     ]
@@ -237,7 +240,11 @@ class Workload:
             ]
         self.nan_enc = {
             tu: fluxcode.encode_group(
-                self.group(*tu)[0], self.params, times=self.times(*tu), block_len=1000
+                self.group(*tu)[0],
+                self.params,
+                times=self.times(*tu),
+                block_len=1000,
+                effort=self.effort,
             ).payload
             for tu in self.nan_spans
         }

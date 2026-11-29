@@ -11,13 +11,25 @@ import numpy as np
 import numpy.typing as npt
 
 from . import _args, _compress, _format
-from ._types import DecodedGroup, EncodedGroup, EncodedSeries, Params, UpdatedGroup
+from ._types import (
+    DEFAULT_EFFORT,
+    DecodedGroup,
+    EncodedGroup,
+    EncodedSeries,
+    Params,
+    UpdatedGroup,
+    check_absolute_tolerance,
+    check_effort,
+)
 
 
-def kernel_args(params: Params) -> tuple[int, int, int, float, float, int, int, float]:
-    """Converts ``Params`` into the positional scalar arguments expected by
-    ``fluxcode_rs``.
+def kernel_args(
+    params: Params, absolute_tolerance: float = 0.0
+) -> tuple[int, int, int, float, float, int, int, float]:
+    """Converts ``Params`` and ``absolute_tolerance`` into the positional scalar
+    arguments expected by ``fluxcode_rs``.
     """
+    tol = check_absolute_tolerance(absolute_tolerance)
     return (
         params.min_quantize_bits,
         params.max_quantize_bits,
@@ -25,8 +37,8 @@ def kernel_args(params: Params) -> tuple[int, int, int, float, float, int, int, 
         float(params.noise_floor_sigma),
         float(params.target_bits_per_sample or 0.0),
         _format.GRIDS_LEVELS[params.grids],
-        _format.tolerance_exponent(params.absolute_tolerance),
-        _format.tolerance_step(params.absolute_tolerance),
+        _format.tolerance_exponent(tol),
+        _format.tolerance_step(tol),
     )
 
 
@@ -49,12 +61,14 @@ def encode(
     *,
     snap: bool = True,
     tag: str | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
 ) -> EncodedGroup:
     """Encodes blocks of samples (and optional ticks) into a compressed block group,
     tagged when ``tag`` is given.
     """
     _args.check_group_counts(block_sizes.shape[0], samples.shape[0], block_sizes)
-    effort = _compress.EFFORTS[params.effort]
+    effort_policy = _compress.EFFORTS[check_effort(effort)]
     payload, block_min, block_max, block_mean, starts = _compress._rust.encode_group(
         np.ascontiguousarray(samples, np.float64),
         np.ascontiguousarray(block_sizes, np.int64),
@@ -62,10 +76,10 @@ def encode(
         time_unit,
         float(params.time_error),
         snap,
-        *kernel_args(params),
-        effort.layout,
-        effort.flush,
-        list(effort.zstd_levels),
+        *kernel_args(params, absolute_tolerance),
+        effort_policy.layout,
+        effort_policy.flush,
+        list(effort_policy.zstd_levels),
         tag,
     )
     start_times = None if starts is None else starts.view(time_dtype(time_unit))
@@ -85,11 +99,20 @@ def encode_tagged(
     ticks: list[np.ndarray] | None,
     time_unit: int,
     order: str,
+    tolerances: list[float] | None = None,
+    effort: int = DEFAULT_EFFORT,
 ) -> EncodedGroup:
     """Encodes several tagged series into one block group, stored in ``order``."""
     if not tags:
         raise ValueError("a tagged block group holds 1 to 65535 series, got 0")
-    effort = _compress.EFFORTS[params.effort]
+    effort_policy = _compress.EFFORTS[check_effort(effort)]
+    tols = (
+        [0.0] * len(tags)
+        if tolerances is None
+        else [check_absolute_tolerance(t) for t in tolerances]
+    )
+    tol_exps = np.array([_format.tolerance_exponent(t) for t in tols], np.int16)
+    tol_steps = np.array([_format.tolerance_step(t) for t in tols], np.float64)
     flat_ticks = None if ticks is None else np.concatenate(ticks).astype(np.int64)
     (payload, block_min, block_max, block_mean, starts), stored = (
         _compress._rust.encode_tagged_group(
@@ -100,10 +123,17 @@ def encode_tagged(
             flat_ticks,
             time_unit,
             float(params.time_error),
-            *kernel_args(params),
-            effort.layout,
-            effort.flush,
-            list(effort.zstd_levels),
+            params.min_quantize_bits,
+            params.max_quantize_bits,
+            sum(1 << order_k for order_k in params.diff_orders),
+            float(params.noise_floor_sigma),
+            float(params.target_bits_per_sample or 0.0),
+            _format.GRIDS_LEVELS[params.grids],
+            tol_exps,
+            tol_steps,
+            effort_policy.layout,
+            effort_policy.flush,
+            list(effort_policy.zstd_levels),
             order,
         )
     )
@@ -127,10 +157,15 @@ def encode_series(
     ticks: np.ndarray | None,
     time_unit: int,
     params: Params,
+    *,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
 ) -> EncodedSeries:
     """Encodes an arbitrary-length series as a sequence of fixed-size compressed block
     groups.
     """
+    check_effort(effort)
+    check_absolute_tolerance(absolute_tolerance)
     samples_per_group = blocks_per_group * block_len
     num_blocks = -(-min(samples_per_group, samples.shape[0]) // block_len)
     _args.check_group_counts(num_blocks, min(samples_per_group, samples.shape[0]))
@@ -157,6 +192,8 @@ def encode_series(
                 None if ticks is None else ticks[idx : idx + samples_per_group],
                 time_unit,
                 snap=False,
+                absolute_tolerance=absolute_tolerance,
+                effort=effort,
             )
         )
     return EncodedSeries(parts)
@@ -177,6 +214,9 @@ def update(
     params: Params,
     times: Mapping[int, npt.ArrayLike] | None,
     time_unit: str | None = None,
+    *,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
 ) -> UpdatedGroup:
     """Validates block-update arguments and splices replacement/appended blocks into
     ``group``.
@@ -186,7 +226,7 @@ def update(
     indices, samples, sizes, ticks = _args.update_blocks(
         blocks, times, header.time_unit
     )
-    effort = _compress.EFFORTS[params.effort]
+    effort_policy = _compress.EFFORTS[check_effort(effort)]
     payload, out_indices, block_min, block_max, block_mean, starts = (
         _compress._rust.update_group(
             group,
@@ -195,10 +235,10 @@ def update(
             np.ascontiguousarray(sizes, np.int64),
             None if ticks is None else np.ascontiguousarray(ticks, np.int64),
             float(params.time_error),
-            *kernel_args(params),
-            effort.layout,
-            effort.flush,
-            list(effort.zstd_levels),
+            *kernel_args(params, absolute_tolerance),
+            effort_policy.layout,
+            effort_policy.flush,
+            list(effort_policy.zstd_levels),
         )
     )
     start_times = None if starts is None else starts.view(time_dtype(header.time_unit))

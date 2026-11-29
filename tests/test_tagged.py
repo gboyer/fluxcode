@@ -47,14 +47,30 @@ def _plant(num_series: int = 12, seed: int = 0):
     return series, sizes, times
 
 
-def _check(series, sizes, times, decoded):
+def _inputs(series, sizes, times, tolerances=None):
+    return {
+        tag: fluxcode.SeriesInput(
+            series[tag],
+            times[tag],
+            sizes[tag],
+            absolute_tolerance=0.0 if tolerances is None else tolerances[tag],
+        )
+        for tag in series
+    }
+
+
+def _check(series, sizes, times, decoded, tolerances=None):
     """Each series decodes exactly as it does encoded alone (blocks are independent)."""
     split = decoded.series()
     assert set(split) == set(series)
     for tag, part in split.items():
+        tol = 0.0 if tolerances is None else tolerances[tag]
         alone = fluxcode.decode_group(
             fluxcode.encode_blocks(
-                series[tag], sizes[tag], times=None if times is None else times[tag]
+                series[tag],
+                sizes[tag],
+                times=None if times is None else times[tag],
+                absolute_tolerance=tol,
             ).payload
         )
         assert part.block_sizes.tolist() == list(sizes[tag])
@@ -64,12 +80,9 @@ def _check(series, sizes, times, decoded):
 
 
 @pytest.mark.parametrize("order", ["shape", "tag", "input"])
-@pytest.mark.parametrize("timed", [True, False])
-def test_round_trip_rust_and_reference(order, timed):
+def test_round_trip_rust_and_reference(order):
     series, sizes, times = _plant()
-    enc = fluxcode.encode_tagged(
-        series, block_sizes=sizes, times=times if timed else None, order=order
-    )
+    enc = fluxcode.encode_tagged(_inputs(series, sizes, times), order=order)
     if order == "input":
         assert enc.tags == tuple(series)
     assert enc.tags is not None and enc.series_block_counts is not None
@@ -79,11 +92,52 @@ def test_round_trip_rust_and_reference(order, timed):
         dec = decode(enc.payload)
         assert dec.tags == enc.tags and dec.series_block_counts is not None
         assert dec.series_block_counts.tolist() == enc.series_block_counts.tolist()
-        _check(series, sizes, times if timed else None, dec)
+        _check(series, sizes, times, dec)
     rust, ref = fluxcode.decode_group(enc.payload), ref_decode_group(enc.payload)
     np.testing.assert_array_equal(rust.values, ref.values)
-    if timed:
-        np.testing.assert_array_equal(rust.times, ref.times)
+    np.testing.assert_array_equal(rust.times, ref.times)
+
+
+def test_per_series_absolute_tolerance():
+    """Each SeriesInput applies its own absolute_tolerance independently."""
+    rng = np.random.default_rng(42)
+    t = (T0 + np.arange(1000) * NS).view("datetime64[ns]")
+    temp = 20.0 + 0.5 * np.sin(np.arange(1000) / 40.0) + rng.normal(0, 0.005, 1000)
+    press = 1000.0 + 50.0 * np.sin(np.arange(1000) / 30.0) + rng.normal(0, 0.5, 1000)
+    inputs = {
+        "TI-101": fluxcode.SeriesInput(temp, t, [1000], absolute_tolerance=0.2),
+        "PI-202": fluxcode.SeriesInput(press, t, [1000], absolute_tolerance=10.0),
+        "EXACT": fluxcode.SeriesInput(
+            np.round(temp, 2), t, [1000], absolute_tolerance=0.0
+        ),
+    }
+    params = fluxcode.Params(noise_floor_sigma=0.0)
+    enc = fluxcode.encode_tagged(inputs, params, order="input")
+    assert verify.encode_tagged(enc, inputs, params, order="input") == []
+    assert (
+        verify.fixed_point(
+            enc.payload,
+            params,
+            absolute_tolerance={k: v.absolute_tolerance for k, v in inputs.items()},
+        )
+        == []
+    )
+    split = fluxcode.decode_group(enc.payload).series()
+    assert np.abs(split["TI-101"].values - temp).max() <= 0.2 + 1e-12
+    assert np.abs(split["PI-202"].values - press).max() <= 10.0 + 1e-12
+    np.testing.assert_array_equal(split["EXACT"].values, np.round(temp, 2))
+    # Matches standalone encoding with each series' own tolerance
+    for tag, item in inputs.items():
+        alone = fluxcode.decode_group(
+            fluxcode.encode_blocks(
+                item.values,
+                [1000],
+                params,
+                times=item.times,
+                absolute_tolerance=item.absolute_tolerance,
+            ).payload
+        )
+        np.testing.assert_array_equal(split[tag].values, alone.values)
 
 
 def test_single_tagged_series_keeps_its_tag_and_updates():
@@ -170,7 +224,7 @@ def test_update_of_several_series_is_rejected():
     start = np.datetime64(T0, "ns")
     dur = np.timedelta64(60, "s")
     series, sizes, times = _plant(3)
-    enc = fluxcode.encode_tagged(series, block_sizes=sizes, times=times)
+    enc = fluxcode.encode_tagged(_inputs(series, sizes, times))
     with pytest.raises(ValueError, match="several series"):
         fluxcode.update(
             enc.payload, {0: np.zeros(3)}, times={0: np.zeros(3, "<M8[ns]")}
@@ -197,16 +251,15 @@ def test_update_of_several_series_is_rejected():
         )
 
 
-@pytest.mark.parametrize("timed", [True, False])
-def test_zero_block_series_between_nonempty(timed):
+def test_zero_block_series_between_nonempty():
     """A series with 0 blocks (block_sizes=[]) between non-empty series round-trips."""
     t_a = (T0 + np.arange(10) * NS).view("datetime64[ns]")
     t_b = np.empty(0, dtype="datetime64[ns]")
     t_c = (T0 - 500 * NS + np.arange(8) * NS).view("datetime64[ns]")
     series = {"A": np.arange(10.0), "EMPTY": np.empty(0), "C": np.arange(8.0) * 2.0}
     sizes = {"A": [4, 6], "EMPTY": [], "C": [8]}
-    times = {"A": t_a, "EMPTY": t_b, "C": t_c} if timed else None
-    enc = fluxcode.encode_tagged(series, block_sizes=sizes, times=times, order="input")
+    times = {"A": t_a, "EMPTY": t_b, "C": t_c}
+    enc = fluxcode.encode_tagged(_inputs(series, sizes, times), order="input")
     assert enc.tags == ("A", "EMPTY", "C")
     assert enc.series_block_counts is not None
     assert enc.series_block_counts.tolist() == [2, 0, 1]
@@ -216,10 +269,7 @@ def test_zero_block_series_between_nonempty(timed):
         empty = dec.series()["EMPTY"]
         assert empty.values.shape == (0,)
         assert empty.block_sizes.shape == (0,)
-        if timed:
-            assert empty.times is not None and empty.times.shape == (0,)
-        else:
-            assert empty.times is None
+        assert empty.times is not None and empty.times.shape == (0,)
 
 
 def test_group_time_step_with_empty_leading_blocks_at_series_boundary():
@@ -230,7 +280,7 @@ def test_group_time_step_with_empty_leading_blocks_at_series_boundary():
     series = {"A": np.arange(10.0), "B": np.arange(12.0)}
     sizes = {"A": [0, 5, 0, 5], "B": [0, 0, 6, 6]}
     times = {"A": t_a, "B": t_b}
-    enc = fluxcode.encode_tagged(series, block_sizes=sizes, times=times, order="input")
+    enc = fluxcode.encode_tagged(_inputs(series, sizes, times), order="input")
     assert _format.unpack_header(enc.payload).group_time_step
     for decode in (fluxcode.decode_group, ref_decode_group):
         dec = decode(enc.payload)
@@ -240,7 +290,7 @@ def test_group_time_step_with_empty_leading_blocks_at_series_boundary():
 def test_lazy_series_view_mapping_semantics():
     """DecodedGroup.series() returns a lazy Mapping with full Mapping operations."""
     series, sizes, times = _plant(5, seed=7)
-    enc = fluxcode.encode_tagged(series, block_sizes=sizes, times=times, order="input")
+    enc = fluxcode.encode_tagged(_inputs(series, sizes, times), order="input")
     dec = fluxcode.decode_group(enc.payload)
     ref = ref_decode_group(enc.payload)
 
@@ -281,13 +331,17 @@ def test_lazy_series_view_mapping_semantics():
 
 
 def test_limits_num_blocks_and_num_series_rejected():
+    empty_t = np.empty(0, dtype="datetime64[s]")
     # num_blocks > 65535
     with pytest.raises(ValueError, match="65535"):
         fluxcode.encode_tagged(
-            {"A": np.empty(0), "B": np.empty(0)},
-            block_sizes={
-                "A": np.zeros(40_000, np.int64),
-                "B": np.zeros(30_000, np.int64),
+            {
+                "A": fluxcode.SeriesInput(
+                    np.empty(0), empty_t, np.zeros(40_000, np.int64)
+                ),
+                "B": fluxcode.SeriesInput(
+                    np.empty(0), empty_t, np.zeros(30_000, np.int64)
+                ),
             },
         )
     # num_series > 65535
@@ -305,7 +359,7 @@ def test_limits_num_blocks_and_num_series_rejected():
         )
     # 0 series
     with pytest.raises(ValueError, match="1 to 65535"):
-        fluxcode.encode_tagged({}, block_sizes={})
+        fluxcode.encode_tagged({})
 
 
 @pytest.mark.parametrize(
@@ -331,8 +385,9 @@ def test_bad_tags_are_rejected(tags, msg):
                 "input",
             )
         return
+    t2 = np.array([0, 1], dtype="datetime64[s]")
     with pytest.raises(ValueError, match=msg):
-        fluxcode.encode_tagged({tags[0]: np.zeros(2)}, block_sizes={tags[0]: [2]})
+        fluxcode.encode_tagged({tags[0]: fluxcode.SeriesInput(np.zeros(2), t2, [2])})
 
 
 def _rebuild(payload: bytes, edit) -> bytes:
@@ -344,9 +399,14 @@ def _rebuild(payload: bytes, edit) -> bytes:
 
 
 def test_corrupt_series_tables_are_rejected():
-    series = {"A": np.arange(10.0), "B": np.arange(5.0)}
+    t10 = np.arange(10, dtype=np.int64).view("datetime64[s]")
+    t5 = np.arange(5, dtype=np.int64).view("datetime64[s]")
     enc = fluxcode.encode_tagged(
-        series, block_sizes={"A": [10], "B": [5]}, order="input"
+        {
+            "A": fluxcode.SeriesInput(np.arange(10.0), t10, [10]),
+            "B": fluxcode.SeriesInput(np.arange(5.0), t5, [5]),
+        },
+        order="input",
     )
     assert _format.unpack_header(enc.payload).num_series == 2
 
@@ -399,7 +459,7 @@ def test_time_chain_restarts_per_series():
     series = {"A": np.ones(a.shape[0]), "B": np.zeros(b.shape[0])}
     times = {"A": a, "B": b}
     sizes = {"A": [50, 0, 50], "B": [b.shape[0]]}
-    enc = fluxcode.encode_tagged(series, block_sizes=sizes, times=times, order="input")
+    enc = fluxcode.encode_tagged(_inputs(series, sizes, times), order="input")
     for decode in (fluxcode.decode_group, ref_decode_group):
         _check(series, sizes, times, decode(enc.payload))
 
@@ -428,14 +488,20 @@ def test_multi_series_escaped_values_match_separate_encode(order):
 
     series = {"U1.TI-101": s1, "U1.PIC-202": s2, "U2.FI-303": s3}
     sizes = {"U1.TI-101": [100, 100], "U1.PIC-202": [90, 90], "U2.FI-303": [160]}
+    times = {
+        tag: (T0 + np.arange(arr.shape[0]) * NS).view("datetime64[ns]")
+        for tag, arr in series.items()
+    }
     params = fluxcode.Params(noise_floor_sigma=0.0)
-    enc = fluxcode.encode_tagged(series, params, block_sizes=sizes, order=order)
+    enc = fluxcode.encode_tagged(_inputs(series, sizes, times), params, order=order)
     for decode in (fluxcode.decode_group, ref_decode_group):
         dec = decode(enc.payload)
         split = dec.series()
         for tag, part in split.items():
             alone = fluxcode.decode_group(
-                fluxcode.encode_blocks(series[tag], sizes[tag], params).payload
+                fluxcode.encode_blocks(
+                    series[tag], sizes[tag], params, times=times[tag]
+                ).payload
             )
             np.testing.assert_array_equal(part.values, alone.values)
         # Explicitly verify exact non-finite / sentinel values survive across all 3 series
@@ -486,21 +552,82 @@ def test_verify_tagged_single_and_multi_series():
 
     # Multi-series with overlapping timestamps across series.
     series, sizes, times = _plant(num_series=8, seed=3)
+    inputs = _inputs(series, sizes, times)
     for order in ("shape", "tag", "input"):
-        enc = fluxcode.encode_tagged(
-            series, params, block_sizes=sizes, times=times, order=order
-        )
-        assert (
-            verify.encode_tagged(
-                enc, series, params, block_sizes=sizes, times=times, order=order
-            )
-            == []
-        )
+        enc = fluxcode.encode_tagged(inputs, params, order=order)
+        assert verify.encode_tagged(enc, inputs, params, order=order) == []
         assert verify.fixed_point(enc.payload, params) == []
-    # Untimed multi-series as well.
-    enc_u = fluxcode.encode_tagged(series, params, block_sizes=sizes, order="shape")
-    assert (
-        verify.encode_tagged(enc_u, series, params, block_sizes=sizes, order="shape")
-        == []
+
+
+def test_time_block_sizing_heterogeneous_and_burst_subdivision():
+    """TimeBlockSizing picks epoch-aligned durations by log-ratio distance and
+    subdivides bursts by powers of 2."""
+    # 1 Hz for 1 hour -> 3600 samples. 15m = 900 (ratio 0.9), 5m = 300 (ratio 0.3), 1h = 3600 (ratio 3.6) -> picks 15m (4 blocks of 900)
+    t_1hz = np.datetime64("2026-01-01T00:00:00", "s") + np.arange(
+        3600, dtype=np.int64
+    ).astype("timedelta64[s]")
+    sizes_1hz = fluxcode.time_block_sizes(t_1hz)
+    assert sizes_1hz.tolist() == [900, 900, 900, 900]
+
+    # 100 Hz for 30s -> 3000 samples. 5s = 500 (ratio 0.5), 15s = 1500 (ratio 1.5) -> 15s (log(1.5) < log(2.0))!
+    t_100hz = np.datetime64("2026-01-01T00:00:00", "ms") + (
+        np.arange(3000, dtype=np.int64) * 10
+    ).astype("timedelta64[ms]")
+    sizes_100hz = fluxcode.time_block_sizes(t_100hz)
+    assert sizes_100hz.tolist() == [1500, 1500]
+
+    # Burst exceeding max_block_len even at smallest preferred duration -> power-of-2 time subdivision!
+    # 200 samples in 1 second (5ms apart), smallest preferred duration 1s, max_block_len=60:
+    # 1000ms -> 200 (>60); 500ms -> 100 (>60); 250ms -> 50 (<=60) -> 4 blocks of 50!
+    t_burst = np.datetime64("2026-01-01T00:00:00", "ms") + (
+        np.arange(200, dtype=np.int64) * 5
+    ).astype("timedelta64[ms]")
+    sizing = fluxcode.TimeBlockSizing(
+        preferred_size=40,
+        preferred_durations=(np.timedelta64(1, "s"),),
+        max_block_len=60,
     )
-    assert verify.fixed_point(enc_u.payload, params) == []
+    assert fluxcode.time_block_sizes(t_burst, sizing).tolist() == [50, 50, 50, 50]
+
+    # Degenerate equal-timestamp burst > max_block_len -> chunk fallback
+    t_dup = np.full(130, np.datetime64("2026-01-01T00:00:00", "ms"))
+    assert fluxcode.time_block_sizes(t_dup, sizing).tolist() == [60, 60, 10]
+
+    # encode_tagged with default TimeBlockSizing() (no block_sizes needed!)
+    enc = fluxcode.encode_tagged(
+        {
+            "SLOW": fluxcode.SeriesInput(np.sin(np.arange(3600) * 0.01), t_1hz),
+            "EMPTY": fluxcode.SeriesInput(
+                np.empty(0), np.empty(0, dtype="datetime64[s]")
+            ),
+        },
+        order="input",
+    )
+    dec = fluxcode.decode_group(enc.payload).series()
+    assert dec["SLOW"].block_sizes.tolist() == [900, 900, 900, 900]
+    assert dec["EMPTY"].block_sizes.tolist() == []
+
+
+def test_time_blocks_end_time_guard():
+    start = np.datetime64("2026-01-01T00:00:00", "s")
+    end = np.datetime64("2026-01-01T00:02:00", "s")
+    dur = np.timedelta64(60, "s")
+    t_ok = start + np.array([0, 59, 119], dtype="timedelta64[s]")
+    t_bad = start + np.array([0, 59, 120], dtype="timedelta64[s]")
+    enc = fluxcode.encode_time_blocks(
+        [1.0, 2.0, 3.0], t_ok, start_time=start, block_duration=dur, end_time=end
+    )
+    assert fluxcode.decode_group(enc.payload).values.size == 3
+    with pytest.raises(ValueError, match="end_time"):
+        fluxcode.encode_time_blocks(
+            [1.0, 2.0, 3.0], t_bad, start_time=start, block_duration=dur, end_time=end
+        )
+    with pytest.raises(ValueError, match="end_time"):
+        fluxcode.update_time_blocks(
+            enc.payload,
+            [4.0],
+            [end],
+            start_time=start,
+            block_duration=dur,
+            end_time=end,
+        )

@@ -35,12 +35,12 @@ SIGNALS = KINDS + [
 EXTRA_SIGNALS = HIDDEN_GRIDS
 """Reported after each table's total, outside it (it stays comparable with earlier runs)."""
 CONFIGS = {
-    "default": Params(),
-    "noise floor off": Params(noise_floor_sigma=0),
-    "target 6": Params(target_bits_per_sample=6.0),
-    "effort 1": Params(effort=1),
-    "effort 5": Params(effort=5),
-    "effort 9": Params(effort=9),
+    "default": (Params(), 4),
+    "noise floor off": (Params(noise_floor_sigma=0), 4),
+    "target 6": (Params(target_bits_per_sample=6.0), 4),
+    "effort 1": (Params(), 1),
+    "effort 5": (Params(), 5),
+    "effort 9": (Params(), 9),
 }
 
 
@@ -95,10 +95,10 @@ def main():
     extra = {s: series(s, minutes) for s in EXTRA_SIGNALS}
     print(f"(generated in {time.perf_counter() - t0:.0f} s)\n")
     warm = data[SIGNALS[0]][:MINUTE]
-    for p in CONFIGS.values():
-        decode_series(encode_series(warm, p)[0])
+    for p, eff in CONFIGS.values():
+        decode_series(encode_series(warm, p, effort=eff)[0])
 
-    for name, p in CONFIGS.items():
+    for name, (p, eff) in CONFIGS.items():
         print(f"## {name}\n")
         print(
             "| signal | bits/sample | ratio | worst max err (% range) | encode MB/s | decode MB/s | "
@@ -114,7 +114,9 @@ def main():
                     f"{64 * total_bytes / 8 / bits:.1f} | | {total_bytes / 1e6 / te_sum:.0f} | "
                     f"{total_bytes / 1e6 / td_sum:.0f} | {1e6 * te_sum / nb:.2f} | {1e6 * td_sum / nb:.2f} |"
                 )
-            te, (groups, lo, hi, _) = best(lambda x=x, p=p: encode_series(x, p), a.reps)
+            te, (groups, lo, hi, _) = best(
+                lambda x=x, p=p, eff=eff: encode_series(x, p, effort=eff), a.reps
+            )
             td, ys = best(
                 lambda groups=groups: fluxcode.decode(groups), a.reps
             )  # one DecodedGroup per block group, as rows are read
@@ -143,14 +145,16 @@ def main():
         )
         print("| threads | encode MB/s | decode MB/s | encode speedup |")
         print("|---|---|---|---|")
-        p = CONFIGS["default"]
-        encoded = {s: encode_series(x, p)[0] for s, x in data.items()}
+        p, eff = CONFIGS["default"]
+        encoded = {s: encode_series(x, p, effort=eff)[0] for s, x in data.items()}
         base = None
         for t in threads:
             with ThreadPoolExecutor(t) as pool:
                 te, _ = best(
                     lambda: list(
-                        pool.map(lambda x: encode_series(x, p), data.values())
+                        pool.map(
+                            lambda x: encode_series(x, p, effort=eff), data.values()
+                        )
                     ),
                     a.reps,
                 )

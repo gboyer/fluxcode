@@ -38,9 +38,12 @@ def main():
     row = make_time_report.measure(values, ticks, plain, 0, (0.0, 0.0))
     assert row["irregular"].tolist() == [False, False, True, False], row
 
+    t1000 = np.arange(1000, dtype=np.int64).view("datetime64[s]")
     tagged = fluxcode.encode_tagged(
-        {"S0": X[0], "S1": X[1]},
-        block_sizes={"S0": [1000], "S1": [1000]},
+        {
+            "S0": fluxcode.SeriesInput(X[0], t1000, block_sizes=[1000]),
+            "S1": fluxcode.SeriesInput(X[1], t1000, block_sizes=[1000]),
+        },
     )
     assert set(fluxcode.decode_group(tagged.payload).series()) == {"S0", "S1"}
     assert "0.0%" in make_series_report.fmt_pct(0.0)

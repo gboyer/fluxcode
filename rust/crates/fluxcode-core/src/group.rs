@@ -196,6 +196,7 @@ pub fn encode_group(
                 samples,
                 block_sizes,
                 ticks,
+                tolerance: None,
             }],
             time_unit,
             if snap { time_error } else { 0.0 },
@@ -921,6 +922,8 @@ pub struct TaggedSeries<'a> {
     pub block_sizes: &'a [i64],
     /// Its timestamps (all series of a group are timed, or none).
     pub ticks: Option<&'a [i64]>,
+    /// Optional per-series `(tolerance_exp, tol_step)` overriding `EncodeParams`.
+    pub tolerance: Option<(i16, f64)>,
 }
 
 /// Order in which a tagged group stores its series (any order decodes).
@@ -1042,7 +1045,15 @@ pub fn encode_tagged_group(
             }
             other => other,
         };
-        let cols = encode_columns(s.samples, s.block_sizes, params, ticks)
+        let series_params = match s.tolerance {
+            Some((tolerance_exp, tol_step)) => EncodeParams {
+                tolerance_exp,
+                tol_step,
+                ..*params
+            },
+            None => *params,
+        };
+        let cols = encode_columns(s.samples, s.block_sizes, &series_params, ticks)
             .map_err(|e| err(format!("series {:?}: {e}", s.tag)))?;
         encoded.push(cols);
     }

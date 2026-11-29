@@ -47,14 +47,26 @@ from typing import Literal
 import numpy as np
 import numpy.typing as npt
 
-from . import _api, _args, _verify_common, _verify_decode, _verify_times, _verify_values
+from . import (
+    _api,
+    _args,
+    _group,
+    _sizing,
+    _verify_common,
+    _verify_decode,
+    _verify_times,
+    _verify_values,
+)
 from ._args import DurationLike, RangesLike, TimeLike
+from ._sizing import DEFAULT_TIME_BLOCK_SIZING, TimeBlockSizing
 from ._types import (
+    DEFAULT_EFFORT,
     DEFAULT_PARAMS,
     DecodedGroup,
     EncodedGroup,
     EncodedSeries,
     Params,
+    SeriesInput,
     TimeUnit,
     UpdatedGroup,
 )
@@ -90,6 +102,8 @@ def encode_group(
     times: npt.ArrayLike | None = None,
     time_unit: TimeUnit | None = None,
     tag: str | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
     decimals: int | None = None,
 ) -> list[Violation]:
     """Verifies the result of ``fluxcode.encode_group(samples, params, ...)``.
@@ -102,11 +116,14 @@ def encode_group(
         times: Optional timestamps passed to ``encode_group``.
         time_unit: Optional time unit passed to ``encode_group``.
         tag: Optional series tag passed to ``encode_group``.
+        absolute_tolerance: Acceptable absolute error passed to ``encode_group``.
+        effort: Ignored (effort never affects decoded values).
         decimals: Optional decimal places to verify bit-exact decimal preservation.
 
     Returns:
         List of detected ``Violation`` records (empty if all guarantees hold).
     """
+    del effort
     series = _args.as_series(samples)
     ticks, unit = _args.series_ticks(times, time_unit, series.shape[0])
     return _check_encode(
@@ -117,6 +134,7 @@ def encode_group(
         unit,
         params,
         tag=tag,
+        absolute_tolerance=absolute_tolerance,
         decimals=decimals,
     )
 
@@ -130,6 +148,8 @@ def encode_blocks(
     times: npt.ArrayLike | None = None,
     time_unit: TimeUnit | None = None,
     tag: str | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
     decimals: int | None = None,
 ) -> list[Violation]:
     """Verifies the result of ``fluxcode.encode_blocks(samples, block_sizes, params,
@@ -143,11 +163,14 @@ def encode_blocks(
         times: Optional timestamps passed to ``encode_blocks``.
         time_unit: Optional time unit passed to ``encode_blocks``.
         tag: Optional series tag passed to ``encode_blocks``.
+        absolute_tolerance: Acceptable absolute error passed to ``encode_blocks``.
+        effort: Ignored (effort never affects decoded values).
         decimals: Optional decimal places to verify bit-exact decimal preservation.
 
     Returns:
         List of detected ``Violation`` records (empty if all guarantees hold).
     """
+    del effort
     series = _args.as_series(samples, allow_empty=True)
     ticks, unit = _args.series_ticks(times, time_unit, series.shape[0])
     return _check_encode(
@@ -158,18 +181,19 @@ def encode_blocks(
         unit,
         params,
         tag=tag,
+        absolute_tolerance=absolute_tolerance,
         decimals=decimals,
     )
 
 
 def encode_tagged(
     result: EncodedGroup,
-    series: Mapping[str, npt.ArrayLike],
+    series: Mapping[str, SeriesInput],
     params: Params = DEFAULT_PARAMS,
     *,
-    block_sizes: Mapping[str, npt.ArrayLike],
-    times: Mapping[str, npt.ArrayLike] | None = None,
+    block_sizing: int | TimeBlockSizing = DEFAULT_TIME_BLOCK_SIZING,
     time_unit: TimeUnit | None = None,
+    effort: int = DEFAULT_EFFORT,
     order: Literal["shape", "tag", "input"] = "shape",
     decimals: int | None = None,
 ) -> list[Violation]:
@@ -177,11 +201,11 @@ def encode_tagged(
 
     Args:
         result: ``EncodedGroup`` returned by ``fluxcode.encode_tagged``.
-        series: Original tag -> samples mapping passed to ``encode_tagged``.
+        series: Original tag -> ``SeriesInput`` mapping passed to ``encode_tagged``.
         params: Encoder parameters passed to ``encode_tagged``.
-        block_sizes: Tag -> per-block sample counts mapping passed to ``encode_tagged``.
-        times: Optional tag -> timestamps mapping passed to ``encode_tagged``.
+        block_sizing: Fallback block sizing passed to ``encode_tagged``.
         time_unit: Optional time unit passed to ``encode_tagged``.
+        effort: Ignored (effort never affects decoded values).
         order: Storage order passed to ``encode_tagged`` (``"shape"``, ``"tag"``, or
             ``"input"``).
         decimals: Optional decimal places to verify bit-exact decimal preservation.
@@ -189,29 +213,39 @@ def encode_tagged(
     Returns:
         List of detected ``Violation`` records (empty if all guarantees hold).
     """
+    del effort
     tags = list(series)
-    if set(block_sizes) != set(tags) or (times is not None and set(times) != set(tags)):
-        raise ValueError("series, block_sizes and times must have the same tags")
     arrays: dict[str, np.ndarray] = {}
     sizes_map: dict[str, np.ndarray] = {}
-    ticks_map: dict[str, np.ndarray] | None = {} if times is not None else None
+    ticks_map: dict[str, np.ndarray] = {}
+    tol_map: dict[str, float] = {}
     unit_code: int | None = None
     for tag in tags:
-        arr = _args.as_series(series[tag], allow_empty=True)
-        sizes = _args.as_block_sizes(block_sizes[tag])
-        if int(sizes.sum()) != arr.shape[0]:
-            raise ValueError(f"series {tag!r}: block_sizes don't add up to its samples")
-        ticks, code = _args.series_ticks(
-            None if times is None else times[tag], time_unit, arr.shape[0]
-        )
+        item = series[tag]
+        arr = _args.as_series(item.values, allow_empty=True)
+        ticks, code = _args.series_ticks(item.times, time_unit, arr.shape[0])
+        assert ticks is not None
         if unit_code is not None and code != unit_code:
             raise ValueError("all series must have times of the same unit")
         unit_code = code
+        if item.block_sizes is not None:
+            sizes = _args.as_block_sizes(item.block_sizes)
+            if int(sizes.sum()) != arr.shape[0]:
+                raise ValueError(
+                    f"series {tag!r}: block_sizes don't add up to its samples"
+                )
+        elif isinstance(block_sizing, TimeBlockSizing):
+            sizes = _sizing.ticks_to_block_sizes(ticks, code, block_sizing)
+        else:
+            sizes = (
+                np.empty(0, np.int64)
+                if arr.shape[0] == 0
+                else _args.fixed_sizes(arr.shape[0], block_sizing)
+            )
         arrays[tag] = arr
         sizes_map[tag] = sizes
-        if ticks_map is not None:
-            assert ticks is not None
-            ticks_map[tag] = ticks
+        ticks_map[tag] = ticks
+        tol_map[tag] = float(item.absolute_tolerance)
     expected_unit = unit_code or 0
 
     found: list[Violation] = []
@@ -297,14 +331,35 @@ def encode_tagged(
         else np.empty(0, np.float64)
     )
     encoded = np.ones(all_sizes.shape[0], np.bool_)
+    block_tols = (
+        np.concatenate(
+            [np.full(sizes_map[t].shape[0], tol_map[t], np.float64) for t in new.tags]
+        )
+        if all_sizes.shape[0]
+        else np.empty(0, np.float64)
+    )
     _verify_values.check_values(
-        found, all_values, new, all_sizes, encoded, params, result
+        found,
+        all_values,
+        new,
+        all_sizes,
+        encoded,
+        params,
+        result,
+        absolute_tolerance=block_tols,
     )
     if decimals is not None:
         _verify_values.check_decimals(
-            found, all_values, new, all_sizes, encoded, params, decimals
+            found,
+            all_values,
+            new,
+            all_sizes,
+            encoded,
+            params,
+            decimals,
+            absolute_tolerance=block_tols,
         )
-    if ticks_map is not None and new.ticks is not None:
+    if new.ticks is not None:
         block_off = 0
         sample_off = 0
         for tag in new.tags:
@@ -355,8 +410,11 @@ def encode_time_blocks(
     *,
     start_time: TimeLike,
     block_duration: DurationLike,
+    end_time: TimeLike | None = None,
     time_unit: TimeUnit | None = None,
     tag: str | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
     decimals: int | None = None,
 ) -> list[Violation]:
     """Verifies the result of ``fluxcode.encode_time_blocks(samples, times, params,
@@ -369,13 +427,17 @@ def encode_time_blocks(
         params: Encoder parameters passed to ``encode_time_blocks``.
         start_time: Block 0 anchor time passed to ``encode_time_blocks``.
         block_duration: Fixed block duration passed to ``encode_time_blocks``.
+        end_time: Optional exclusive upper bound passed to ``encode_time_blocks``.
         time_unit: Optional time unit passed to ``encode_time_blocks``.
         tag: Optional series tag passed to ``encode_time_blocks``.
+        absolute_tolerance: Acceptable absolute error passed to ``encode_time_blocks``.
+        effort: Ignored (effort never affects decoded values).
         decimals: Optional decimal places to verify bit-exact decimal preservation.
 
     Returns:
         List of detected ``Violation`` records (empty if all guarantees hold).
     """
+    del end_time, effort
     series = _args.as_series(samples, allow_empty=True)
     ticks, unit = _args.series_ticks(times, time_unit, series.shape[0])
     assert ticks is not None
@@ -396,6 +458,7 @@ def encode_time_blocks(
         params,
         time_blocks=(start, duration),
         tag=tag,
+        absolute_tolerance=absolute_tolerance,
         decimals=decimals,
     )
 
@@ -409,6 +472,8 @@ def encode(
     blocks_per_group: int,
     times: npt.ArrayLike | None = None,
     time_unit: TimeUnit | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
     decimals: int | None = None,
 ) -> list[Violation]:
     """Verifies the result of ``fluxcode.encode(samples, params, ...)`` across all block
@@ -422,12 +487,15 @@ def encode(
         blocks_per_group: Blocks per group passed to ``encode``.
         times: Optional timestamps passed to ``encode``.
         time_unit: Optional time unit passed to ``encode``.
+        absolute_tolerance: Acceptable absolute error passed to ``encode``.
+        effort: Ignored (effort never affects decoded values).
         decimals: Optional decimal places to verify bit-exact decimal preservation.
 
     Returns:
         List of detected ``Violation`` records, with each message prefixed by its group
         index.
     """
+    del effort
     series = _args.as_series(samples)
     ticks, unit = _args.series_ticks(times, time_unit, series.shape[0])
     per_group = block_len * blocks_per_group
@@ -449,6 +517,7 @@ def encode(
             None if ticks is None else ticks[part],
             unit,
             params,
+            absolute_tolerance=absolute_tolerance,
             decimals=decimals,
         ):
             found.append(
@@ -472,6 +541,8 @@ def update(
     *,
     times: Mapping[int, npt.ArrayLike] | None = None,
     time_unit: TimeUnit | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
     decimals: int | None = None,
 ) -> list[Violation]:
     """Verifies the result of ``fluxcode.update(group, blocks, params, ...)``.
@@ -483,11 +554,14 @@ def update(
         params: Encoder parameters passed to ``update``.
         times: Optional timestamp mapping passed to ``update``.
         time_unit: Optional time unit passed to ``update``.
+        absolute_tolerance: Acceptable absolute error passed to ``update``.
+        effort: Ignored (effort never affects decoded values).
         decimals: Optional decimal places to verify bit-exact decimal preservation.
 
     Returns:
         List of detected ``Violation`` records (empty if all guarantees hold).
     """
+    del effort
     # Reconstruct the expected series by combining decoded untouched blocks from `group`
     # with the new blocks, then verify untouched blocks bit-for-bit and new blocks
     # against bounds.
@@ -531,6 +605,7 @@ def update(
         params.time_error,
         allowance=allowance,
         expected_tags=old.tags,
+        absolute_tolerance=absolute_tolerance,
         decimals=decimals,
     )
 
@@ -544,8 +619,11 @@ def update_time_blocks(
     *,
     start_time: TimeLike,
     block_duration: DurationLike,
+    end_time: TimeLike | None = None,
     delete_ranges: RangesLike | None = None,
     time_unit: TimeUnit | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
     decimals: int | None = None,
 ) -> list[Violation]:
     """Verifies the result of ``fluxcode.update_time_blocks(group, samples, times,
@@ -559,13 +637,17 @@ def update_time_blocks(
         params: Encoder parameters passed to ``update_time_blocks``.
         start_time: Block 0 anchor time.
         block_duration: Fixed block duration.
+        end_time: Optional exclusive upper bound passed to ``update_time_blocks``.
         delete_ranges: Optional deletion ranges passed to ``update_time_blocks``.
         time_unit: Optional time unit passed to ``update_time_blocks``.
+        absolute_tolerance: Acceptable absolute error passed to ``update_time_blocks``.
+        effort: Ignored (effort never affects decoded values).
         decimals: Optional decimal places to verify bit-exact decimal preservation.
 
     Returns:
         List of detected ``Violation`` records (empty if all guarantees hold).
     """
+    del end_time, effort
     # Compute the reference post-update series directly by filtering old samples against
     # delete_ranges and incoming timestamps, then stable-sorting survivors with new
     # samples.
@@ -624,6 +706,7 @@ def update_time_blocks(
         0.0,
         time_blocks=(start, duration),
         expected_tags=old.tags,
+        absolute_tolerance=absolute_tolerance,
         decimals=decimals,
     )
 
@@ -638,7 +721,10 @@ def replace_time_blocks(
     *,
     start_time: TimeLike,
     block_duration: DurationLike,
+    end_time: TimeLike | None = None,
     time_unit: TimeUnit | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
     decimals: int | None = None,
 ) -> list[Violation]:
     """Verifies the result of ``fluxcode.replace_time_blocks(group, blocks, samples,
@@ -653,12 +739,16 @@ def replace_time_blocks(
         params: Encoder parameters passed to ``replace_time_blocks``.
         start_time: Block 0 anchor time.
         block_duration: Fixed block duration.
+        end_time: Optional exclusive upper bound passed to ``replace_time_blocks``.
         time_unit: Optional time unit passed to ``replace_time_blocks``.
+        absolute_tolerance: Acceptable absolute error passed to ``replace_time_blocks``.
+        effort: Ignored (effort never affects decoded values).
         decimals: Optional decimal places to verify bit-exact decimal preservation.
 
     Returns:
         List of detected ``Violation`` records (empty if all guarantees hold).
     """
+    del end_time, effort
     old = _verify_decode.decode(group)
     if old.ticks is None:
         raise ValueError("the block group has no time axis")
@@ -707,11 +797,18 @@ def replace_time_blocks(
         params.time_error,
         time_blocks=(start, duration),
         expected_tags=old.tags,
+        absolute_tolerance=absolute_tolerance,
         decimals=decimals,
     )
 
 
-def fixed_point(group: bytes, params: Params = DEFAULT_PARAMS) -> list[Violation]:
+def fixed_point(
+    group: bytes,
+    params: Params = DEFAULT_PARAMS,
+    *,
+    absolute_tolerance: float | Mapping[str, float] = 0.0,
+    effort: int = DEFAULT_EFFORT,
+) -> list[Violation]:
     """Verifies that re-encoding a decoded block group is a fixed point (ENCODER.md §6).
 
     Skipped (returns empty) when ``params.target_bits_per_sample`` is set.
@@ -719,6 +816,9 @@ def fixed_point(group: bytes, params: Params = DEFAULT_PARAMS) -> list[Violation
     Args:
         group: Compressed block group bytes to test.
         params: Encoder parameters used to produce ``group``.
+        absolute_tolerance: Scalar tolerance, or tag -> tolerance mapping for tagged
+            groups.
+        effort: Compression effort for re-encoding.
 
     Returns:
         List of detected ``Violation`` records (empty if values and third-encode bytes
@@ -731,10 +831,20 @@ def fixed_point(group: bytes, params: Params = DEFAULT_PARAMS) -> list[Violation
     exact = replace(params, time_error=0.0)
     first = _api.decode_group(group)
 
+    def _tol_for(tag: str | None) -> float:
+        if isinstance(absolute_tolerance, Mapping):
+            return float(absolute_tolerance.get(tag, 0.0)) if tag is not None else 0.0
+        return float(absolute_tolerance)
+
     def _reencode(decoded: DecodedGroup) -> bytes:
         if decoded.tags is None:
             return _api.encode_blocks(
-                decoded.values, decoded.block_sizes, exact, times=decoded.times
+                decoded.values,
+                decoded.block_sizes,
+                exact,
+                times=decoded.times,
+                absolute_tolerance=_tol_for(None),
+                effort=effort,
             ).payload
         if len(decoded.tags) == 1:
             return _api.encode_blocks(
@@ -743,21 +853,36 @@ def fixed_point(group: bytes, params: Params = DEFAULT_PARAMS) -> list[Violation
                 exact,
                 times=decoded.times,
                 tag=decoded.tags[0],
+                absolute_tolerance=_tol_for(decoded.tags[0]),
+                effort=effort,
             ).payload
         split = decoded.series()
+        if decoded.times is None:
+            tags_list = list(split)
+            return _group.encode_tagged(
+                tags_list,
+                [split[t].values for t in tags_list],
+                [split[t].block_sizes for t in tags_list],
+                exact,
+                None,
+                0,
+                "input",
+                tolerances=[_tol_for(t) for t in tags_list],
+                effort=effort,
+            ).payload
         return _api.encode_tagged(
-            {tag: part.values for tag, part in split.items()},
+            {
+                tag: SeriesInput(
+                    part.values,
+                    part.times,
+                    part.block_sizes,
+                    absolute_tolerance=_tol_for(tag),
+                )
+                for tag, part in split.items()
+                if part.times is not None
+            },
             exact,
-            block_sizes={tag: part.block_sizes for tag, part in split.items()},
-            times=(
-                None
-                if decoded.times is None
-                else {
-                    tag: part.times
-                    for tag, part in split.items()
-                    if part.times is not None
-                }
-            ),
+            effort=effort,
             order="input",
         ).payload
 
@@ -802,6 +927,7 @@ def _check_encode(
     params: Params,
     time_blocks: tuple[int, int] | None = None,
     tag: str | None = None,
+    absolute_tolerance: float = 0.0,
     decimals: int | None = None,
 ) -> list[Violation]:
     """Verifies a fresh encode where every block was encoded from ``series``."""
@@ -816,6 +942,7 @@ def _check_encode(
         params.time_error,
         time_blocks=time_blocks,
         expected_tags=(tag,) if tag is not None else None,
+        absolute_tolerance=absolute_tolerance,
         decimals=decimals,
     )
 
@@ -833,6 +960,7 @@ def _check_result(
     allowance: np.ndarray | None = None,
     time_blocks: tuple[int, int] | None = None,
     expected_tags: tuple[str, ...] | None = None,
+    absolute_tolerance: float = 0.0,
     decimals: int | None = None,
 ) -> list[Violation]:
     """Decodes ``result.payload`` and verifies layout, untouched blocks, value bounds,
@@ -917,10 +1045,26 @@ def _check_result(
             new.offsets,
             "samples of a block not re-encoded changed",
         )
-    _verify_values.check_values(found, values, new, sizes, encoded, params, result)
+    _verify_values.check_values(
+        found,
+        values,
+        new,
+        sizes,
+        encoded,
+        params,
+        result,
+        absolute_tolerance=absolute_tolerance,
+    )
     if decimals is not None:
         _verify_values.check_decimals(
-            found, values, new, sizes, encoded, params, decimals
+            found,
+            values,
+            new,
+            sizes,
+            encoded,
+            params,
+            decimals,
+            absolute_tolerance=absolute_tolerance,
         )
     if ticks is not None and new.ticks is not None:
         _verify_times.check_times(

@@ -27,3 +27,7 @@ rust/fuzz/artifacts/
 # Experimental local data
 experimental/.golden*/
 experimental/public_datasets/data/
+
+# Local git worktrees
+.worktree/
+.worktrees/

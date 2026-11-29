@@ -26,7 +26,11 @@ def test_every_effort_has_settings():
     assert sorted(_compress.EFFORTS) == list(EFFORTS)
     for bad in (0, MAX_EFFORT + 1, 5.0, True, "5"):
         with pytest.raises(ValueError, match="effort"):
-            Params(effort=bad)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+            fluxcode.encode_group(
+                [1.0, 2.0],
+                block_len=2,
+                effort=bad,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+            )
 
 
 @pytest.mark.parametrize("kind", ["random-walk", "sin-9.87hz", "linear", "noisy-sine"])
@@ -36,7 +40,7 @@ def test_efforts_decode_the_same(kind):
     reference = None
     for effort in EFFORTS:
         (group,) = fluxcode.encode(
-            x, Params(effort=effort), block_len=1000, blocks_per_group=60
+            x, block_len=1000, blocks_per_group=60, effort=effort
         ).payloads
         frame = group[_format.HEADER_BYTES :]
         assert zstandard.frame_content_size(frame) == len(body_of(group))
@@ -51,7 +55,7 @@ def test_efforts_decode_the_same(kind):
 
 def test_large_group_is_smaller_flushed():
     (group,) = fluxcode.encode(
-        minute("random-walk", 3), Params(effort=5), block_len=1000, blocks_per_group=60
+        minute("random-walk", 3), block_len=1000, blocks_per_group=60, effort=5
     ).payloads
     assert len(group) - _format.HEADER_BYTES < len(
         zstandard.ZstdCompressor(level=3).compress(bytes(body_of(group)))
@@ -68,9 +72,10 @@ def test_heuristic_choice():
     ):
         (group,) = fluxcode.encode(
             minute(kind, 5),
-            Params(effort=2, noise_floor_sigma=floor),
+            Params(noise_floor_sigma=floor),
             block_len=1000,
             blocks_per_group=60,
+            effort=2,
         ).payloads
         assert _format.unpack_header(group).byte_planes is byte, kind
 
@@ -88,7 +93,7 @@ def test_higher_efforts_are_never_larger(kind):
         sizes = [
             len(
                 fluxcode.encode(
-                    x, Params(effort=effort), block_len=1000, blocks_per_group=60
+                    x, block_len=1000, blocks_per_group=60, effort=effort
                 ).payloads[0]
             )
             for effort in (9, 5)
@@ -104,9 +109,9 @@ def test_efforts_trade_size():
             len(
                 fluxcode.encode(
                     minute(kind, 6),
-                    Params(effort=effort),
                     block_len=1000,
                     blocks_per_group=60,
+                    effort=effort,
                 ).payloads[0]
             )
             for kind in kinds

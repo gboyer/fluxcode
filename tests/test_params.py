@@ -33,20 +33,37 @@ from tests._signals import KINDS, minute
         {"target_bits_per_sample": 0},
         {"target_bits_per_sample": 5.99},
         {"target_bits_per_sample": True},
-        {"effort": 0},
-        {"effort": 10},
-        {"effort": True},
-        {"effort": 5.0},
-        {"effort": None},
-        {"absolute_tolerance": -0.1},
-        {"absolute_tolerance": float("nan")},
-        {"absolute_tolerance": float("inf")},
-        {"absolute_tolerance": True},
     ],
 )
 def test_invalid(kw):
     with pytest.raises(ValueError):
         Params(**kw)
+
+
+@pytest.mark.parametrize("bad_effort", [0, 10, True, 5.0, None])
+def test_invalid_effort(bad_effort):
+    with pytest.raises(ValueError, match="effort"):
+        fluxcode.encode_group(
+            [1.0, 2.0],
+            block_len=2,
+            effort=bad_effort,  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize("bad_tol", [-0.1, float("nan"), float("inf"), True])
+def test_invalid_absolute_tolerance(bad_tol):
+    with pytest.raises(ValueError, match="absolute_tolerance"):
+        fluxcode.encode_group(
+            [1.0, 2.0],
+            block_len=2,
+            absolute_tolerance=bad_tol,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="absolute_tolerance"):
+        fluxcode.SeriesInput(
+            [1.0, 2.0],
+            np.array([0, 1], dtype="datetime64[s]"),
+            absolute_tolerance=bad_tol,  # type: ignore[arg-type]
+        )
 
 
 def test_valid_and_normalized():
@@ -155,54 +172,73 @@ def test_absolute_tolerance_coarsens_and_is_fixed_point(grids):
     rng = np.random.default_rng(17)
     # 1) Moderate range: 0..100, absolute_tolerance=0.3 (step <= 0.6)
     x = 50.0 + 50.0 * np.sin(np.arange(2000) / 150.0) + rng.normal(0, 0.01, 2000)
-    params = Params(noise_floor_sigma=0, grids=grids, absolute_tolerance=0.3)
-    res = fluxcode.encode_group(x, params, block_len=1000)
+    params = Params(noise_floor_sigma=0, grids=grids)
+    res = fluxcode.encode_group(x, params, block_len=1000, absolute_tolerance=0.3)
     y = fluxcode.decode_group(res.payload).values
     assert np.abs(y - x).max() <= 0.3 + 1e-12
-    assert verify.encode_group(res, x, params, block_len=1000) == []
-    assert verify.fixed_point(res.payload, params) == []
+    assert (
+        verify.encode_group(res, x, params, block_len=1000, absolute_tolerance=0.3)
+        == []
+    )
+    assert verify.fixed_point(res.payload, params, absolute_tolerance=0.3) == []
 
     # 2) Quiet block spanning 0.1 °C with absolute_tolerance=0.5: coarsens past min_quantize_bits (6)
     quiet = 20.0 + 0.1 * np.sin(np.arange(1000) / 80.0)
-    p_quiet = Params(
-        min_quantize_bits=6, noise_floor_sigma=0, grids=grids, absolute_tolerance=0.5
+    p_quiet = Params(min_quantize_bits=6, noise_floor_sigma=0, grids=grids)
+    res_q = fluxcode.encode_group(
+        quiet, p_quiet, block_len=1000, absolute_tolerance=0.5
     )
-    res_q = fluxcode.encode_group(quiet, p_quiet, block_len=1000)
     y_q = fluxcode.decode_group(res_q.payload).values
     assert np.abs(y_q - quiet).max() <= 0.5 + 1e-12
     assert np.unique(y_q).size <= 2  # NOT forced to 64 levels!
-    assert verify.encode_group(res_q, quiet, p_quiet, block_len=1000) == []
-    assert verify.fixed_point(res_q.payload, p_quiet) == []
+    assert (
+        verify.encode_group(
+            res_q, quiet, p_quiet, block_len=1000, absolute_tolerance=0.5
+        )
+        == []
+    )
+    assert verify.fixed_point(res_q.payload, p_quiet, absolute_tolerance=0.5) == []
 
     # 3) Quiet block straddling a midpoint [20.45, 20.55] with absolute_tolerance=0.6 (scaled under rational)
     straddle = np.linspace(20.45, 20.55, 1000)
-    p_straddle = Params(
-        min_quantize_bits=6, noise_floor_sigma=0, grids=grids, absolute_tolerance=0.6
+    p_straddle = Params(min_quantize_bits=6, noise_floor_sigma=0, grids=grids)
+    res_s = fluxcode.encode_group(
+        straddle, p_straddle, block_len=1000, absolute_tolerance=0.6
     )
-    res_s = fluxcode.encode_group(straddle, p_straddle, block_len=1000)
     y_s = fluxcode.decode_group(res_s.payload).values
     assert np.abs(y_s - straddle).max() <= 0.6 + 1e-12
-    assert verify.encode_group(res_s, straddle, p_straddle, block_len=1000) == []
-    assert verify.fixed_point(res_s.payload, p_straddle) == []
+    assert (
+        verify.encode_group(
+            res_s, straddle, p_straddle, block_len=1000, absolute_tolerance=0.6
+        )
+        == []
+    )
+    assert verify.fixed_point(res_s.payload, p_straddle, absolute_tolerance=0.6) == []
 
     # 4) Short block (<= 8 samples) honours absolute_tolerance
     short = np.array([10.0, 10.03, 10.07, 10.09])
-    res_short = fluxcode.encode_blocks(short, [4], p_quiet)
+    res_short = fluxcode.encode_blocks(short, [4], p_quiet, absolute_tolerance=0.5)
     assert (
         np.abs(fluxcode.decode_group(res_short.payload).values - short).max()
         <= 0.5 + 1e-12
     )
-    assert verify.encode_blocks(res_short, short, [4], p_quiet) == []
-    assert verify.fixed_point(res_short.payload, p_quiet) == []
+    assert (
+        verify.encode_blocks(res_short, short, [4], p_quiet, absolute_tolerance=0.5)
+        == []
+    )
+    assert verify.fixed_point(res_short.payload, p_quiet, absolute_tolerance=0.5) == []
 
 
 def test_absolute_tolerance_huge_value_is_safe():
     """Huge absolute_tolerance (near DBL_MAX) does not overflow and remains a fixed point."""
     x = np.linspace(1.0, 2.0, 1000)
-    params = Params(noise_floor_sigma=0, absolute_tolerance=1e308)
-    res = fluxcode.encode_group(x, params, block_len=1000)
-    assert verify.encode_group(res, x, params, block_len=1000) == []
-    assert verify.fixed_point(res.payload, params) == []
+    params = Params(noise_floor_sigma=0)
+    res = fluxcode.encode_group(x, params, block_len=1000, absolute_tolerance=1e308)
+    assert (
+        verify.encode_group(res, x, params, block_len=1000, absolute_tolerance=1e308)
+        == []
+    )
+    assert verify.fixed_point(res.payload, params, absolute_tolerance=1e308) == []
 
 
 def test_absolute_tolerance_scaled_grid_fixed_point_even_gcd():
@@ -210,10 +246,13 @@ def test_absolute_tolerance_scaled_grid_fixed_point_even_gcd():
     rng = np.random.default_rng(42)
     x = rng.normal(10.0, 0.02, 1000)
     for nf in (0.0, 0.25):
-        params = Params(grids="rational", absolute_tolerance=0.05, noise_floor_sigma=nf)
-        res = fluxcode.encode_group(x, params, block_len=1000)
-        assert verify.encode_group(res, x, params, block_len=1000) == []
-        assert verify.fixed_point(res.payload, params) == []
+        params = Params(grids="rational", noise_floor_sigma=nf)
+        res = fluxcode.encode_group(x, params, block_len=1000, absolute_tolerance=0.05)
+        assert (
+            verify.encode_group(res, x, params, block_len=1000, absolute_tolerance=0.05)
+            == []
+        )
+        assert verify.fixed_point(res.payload, params, absolute_tolerance=0.05) == []
 
 
 def test_constant_bulk_with_glitches_escapes_and_fixed_point():
@@ -223,9 +262,19 @@ def test_constant_bulk_with_glitches_escapes_and_fixed_point():
         x = np.concatenate([bulk, [-9999.0, 1e6, np.nan, np.inf, -np.inf]])
         for grids in ("binary", "decimal", "rational"):
             for tol in (0.0, 0.05, 0.5):
-                params = Params(grids=grids, absolute_tolerance=tol)
-                res = fluxcode.encode_group(x, params, block_len=1000)
+                params = Params(grids=grids)
+                res = fluxcode.encode_group(
+                    x, params, block_len=1000, absolute_tolerance=tol
+                )
                 y = fluxcode.decode_group(res.payload).values
                 assert np.abs(y[:995] - bulk).max() <= max(0.01, tol) + 1e-12
-                assert verify.encode_group(res, x, params, block_len=1000) == []
-                assert verify.fixed_point(res.payload, params) == []
+                assert (
+                    verify.encode_group(
+                        res, x, params, block_len=1000, absolute_tolerance=tol
+                    )
+                    == []
+                )
+                assert (
+                    verify.fixed_point(res.payload, params, absolute_tolerance=tol)
+                    == []
+                )

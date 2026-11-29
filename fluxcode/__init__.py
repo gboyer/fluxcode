@@ -30,8 +30,10 @@ Typical usage:
 
     # Pack multiple tagged series into one block group and access lazily by tag:
     tagged = fluxcode.encode_tagged(
-        {"TI-101": x1, "PI-202": x2},
-        block_sizes={"TI-101": [1000], "PI-202": [1000]},
+        {
+            "TI-101": fluxcode.SeriesInput(x1, t1),
+            "PI-202": fluxcode.SeriesInput(x2, t2, absolute_tolerance=0.05),
+        },
     )
     series_map = fluxcode.decode_group(tagged.payload).series()
 
@@ -68,22 +70,35 @@ from ._api import (
     update,
     update_time_blocks,
 )
+from ._sizing import (
+    DEFAULT_PREFERRED_DURATIONS,
+    DEFAULT_TIME_BLOCK_SIZING,
+    TimeBlockSizing,
+    time_block_sizes,
+)
 from ._types import (
+    DEFAULT_EFFORT,
     DEFAULT_NOISE_FLOOR_SIGMA,
     DecodedGroup,
     EncodedGroup,
     EncodedSeries,
     Params,
+    SeriesInput,
     TimeUnit,
     UpdatedGroup,
 )
 
 __all__ = [
+    "DEFAULT_EFFORT",
     "DEFAULT_NOISE_FLOOR_SIGMA",
+    "DEFAULT_PREFERRED_DURATIONS",
+    "DEFAULT_TIME_BLOCK_SIZING",
     "DecodedGroup",
     "EncodedGroup",
     "EncodedSeries",
     "Params",
+    "SeriesInput",
+    "TimeBlockSizing",
     "TimeUnit",
     "UpdatedGroup",
     "decode",
@@ -94,6 +109,7 @@ __all__ = [
     "encode_tagged",
     "encode_time_blocks",
     "replace_time_blocks",
+    "time_block_sizes",
     "update",
     "update_time_blocks",
 ]

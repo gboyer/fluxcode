@@ -244,6 +244,7 @@ fuzz_target!(|data: &[u8]| {
                 samples: &samples[s_off..s_off + n],
                 block_sizes: sz,
                 ticks: ticks_vec.as_deref().map(|t| &t[s_off..s_off + n]),
+                tolerance: None,
             });
             b_off += c;
             s_off += n;

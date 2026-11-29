@@ -540,9 +540,9 @@ def planes(layout: str):
         _compress._rust = real
 
 
-def encode_series(x, params=Params()):
+def encode_series(x, params=Params(), *, effort=fluxcode.DEFAULT_EFFORT):
     encoded = fluxcode.encode(
-        x, params, block_len=BLOCK_LEN, blocks_per_group=PER_GROUP
+        x, params, block_len=BLOCK_LEN, blocks_per_group=PER_GROUP, effort=effort
     )
     return encoded.payloads, encoded.block_min, encoded.block_max, encoded.block_mean
 

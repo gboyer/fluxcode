@@ -22,7 +22,7 @@ use pyo3::types::PyBytes;
 ///
 /// `fluxcode` and `fluxcode_rs` are always developed and deployed in lockstep—no cross-version
 /// ABI compatibility is intended. Bump this freely whenever the Python↔Rust boundary changes.
-const INTERFACE_VERSION: u32 = 13;
+const INTERFACE_VERSION: u32 = 14;
 
 /// Converts a `DecodeError` into a Python `ValueError` or `zstandard.ZstdError`.
 fn decode_err_to_py(py: Python<'_>, err: DecodeError) -> PyErr {
@@ -192,7 +192,7 @@ fn encode_group<'py>(
 #[pyfunction]
 #[pyo3(signature = (
     tags, samples, block_sizes, series_block_counts, ticks, time_unit, time_error, min_bits,
-    max_bits, orders_mask, noise_factor, target_bits, grids, tolerance_exp, tol_step, layout,
+    max_bits, orders_mask, noise_factor, target_bits, grids, tolerance_exps, tol_steps, layout,
     flush, zstd_levels, order
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -211,8 +211,8 @@ fn encode_tagged_group<'py>(
     noise_factor: f64,
     target_bits: f64,
     grids: u8,
-    tolerance_exp: i16,
-    tol_step: f64,
+    tolerance_exps: PyReadonlyArray1<i16>,
+    tol_steps: PyReadonlyArray1<f64>,
     layout: &str,
     flush: bool,
     zstd_levels: Vec<i32>,
@@ -221,6 +221,8 @@ fn encode_tagged_group<'py>(
     let samples = samples.as_slice()?;
     let block_sizes = block_sizes.as_slice()?;
     let counts = series_block_counts.as_slice()?;
+    let tol_exps = tolerance_exps.as_slice()?;
+    let tol_steps = tol_steps.as_slice()?;
     let ticks_slice = match &ticks {
         Some(t) => Some(t.as_slice()?),
         None => None,
@@ -228,6 +230,11 @@ fn encode_tagged_group<'py>(
     if counts.len() != tags.len() || counts.iter().any(|&c| c < 0) {
         return Err(PyValueError::new_err(
             "one non-negative block count per tag is required",
+        ));
+    }
+    if tol_exps.len() != tags.len() || tol_steps.len() != tags.len() {
+        return Err(PyValueError::new_err(
+            "one tolerance_exp and tol_step per tag is required",
         ));
     }
     if counts.iter().sum::<i64>() as usize != block_sizes.len()
@@ -248,12 +255,12 @@ fn encode_tagged_group<'py>(
         noise_factor,
         target_bits,
         grids,
-        tolerance_exp,
-        tol_step,
+        tolerance_exp: i16::MIN,
+        tol_step: 0.0,
     };
     let mut series = Vec::with_capacity(tags.len());
     let (mut block_pos, mut sample_pos) = (0usize, 0usize);
-    for (tag, &count) in tags.iter().zip(counts) {
+    for (i, (tag, &count)) in tags.iter().zip(counts).enumerate() {
         let sizes = &block_sizes[block_pos..block_pos + count as usize];
         let n = sizes.iter().sum::<i64>() as usize;
         series.push(group::TaggedSeries {
@@ -261,6 +268,7 @@ fn encode_tagged_group<'py>(
             samples: &samples[sample_pos..sample_pos + n],
             block_sizes: sizes,
             ticks: ticks_slice.map(|t| &t[sample_pos..sample_pos + n]),
+            tolerance: Some((tol_exps[i], tol_steps[i])),
         });
         block_pos += count as usize;
         sample_pos += n;

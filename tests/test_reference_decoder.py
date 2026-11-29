@@ -80,7 +80,7 @@ def test_golden_cases_bit_identical(name: str) -> None:
 
 def test_grid_families_and_extremes() -> None:
     rng = np.random.default_rng(101)
-    cases: list[tuple[np.ndarray, Params]] = [
+    cases: list[tuple[np.ndarray, Params] | tuple[np.ndarray, Params, float]] = [
         # Binary grid
         (np.linspace(-50.0, 50.0, 256), Params(grids="binary")),
         # Decimal grids (negative and positive exponents)
@@ -107,7 +107,8 @@ def test_grid_families_and_extremes() -> None:
         # Tolerance-scaled
         (
             np.sin(np.linspace(0, 20, 400)),
-            Params(absolute_tolerance=0.03, grids="rational"),
+            Params(grids="rational"),
+            0.03,
         ),
         # Subnormals
         (
@@ -125,8 +126,12 @@ def test_grid_families_and_extremes() -> None:
             Params(min_quantize_bits=6, max_quantize_bits=10),
         ),
     ]
-    for values, params in cases:
-        enc = fluxcode.encode_group(values, params, block_len=64)
+    for case in cases:
+        values, params = case[0], case[1]
+        tol = case[2] if len(case) > 2 else 0.0
+        enc = fluxcode.encode_group(
+            values, params, block_len=64, absolute_tolerance=tol
+        )
         _check_payload(enc.payload)
 
 
@@ -160,13 +165,13 @@ def test_empty_and_short_blocks_and_efforts() -> None:
     values = rng.normal(10.0, 2.0, sum(sizes))
     seen_layouts: set[bool] = set()
     for effort in range(1, 10):
-        enc = fluxcode.encode_blocks(values, sizes, Params(effort=effort))
+        enc = fluxcode.encode_blocks(values, sizes, Params(), effort=effort)
         seen_layouts.add(bool(enc.payload[1] & 0x01))
         _check_payload(enc.payload)
     # Also force both bit-plane and byte-plane layouts directly via a wider signal
     wide_sig = rng.uniform(-1000.0, 1000.0, 512)
     for effort in (1, 9):
-        enc = fluxcode.encode_group(wide_sig, Params(effort=effort), block_len=128)
+        enc = fluxcode.encode_group(wide_sig, Params(), block_len=128, effort=effort)
         seen_layouts.add(bool(enc.payload[1] & 0x01))
         _check_payload(enc.payload)
     assert seen_layouts == {False, True}
@@ -301,6 +306,8 @@ def test_randomized_differential_120_cases() -> None:
 
         min_bits = int(rng.integers(2, 10))
         max_bits = int(rng.integers(min_bits, 17))
+        effort = int(rng.integers(1, 10))
+        abs_tol = float(rng.choice([0.0, 0.0, 0.05]))
         params = Params(
             min_quantize_bits=min_bits,
             max_quantize_bits=max_bits,
@@ -311,8 +318,6 @@ def test_randomized_differential_120_cases() -> None:
             ),
             noise_floor_sigma=float(rng.choice([0.0, 0.25, 0.5])),
             grids=grids_opts[case_idx % 3],
-            effort=int(rng.integers(1, 10)),
-            absolute_tolerance=float(rng.choice([0.0, 0.0, 0.05])),
             time_error=float(rng.choice([0.0, 0.0, 0.1])),
         )
 
@@ -336,9 +341,18 @@ def test_randomized_differential_120_cases() -> None:
                 deltas[0] = 0
                 base = int(rng.integers(-1_000_000, 1_000_000))
                 times = (base + np.cumsum(deltas)).view(f"datetime64[{unit}]")
-            enc = fluxcode.encode_blocks(vals, sizes, params, times=times)
+            enc = fluxcode.encode_blocks(
+                vals,
+                sizes,
+                params,
+                times=times,
+                absolute_tolerance=abs_tol,
+                effort=effort,
+            )
         else:
-            enc = fluxcode.encode_blocks(vals, sizes, params)
+            enc = fluxcode.encode_blocks(
+                vals, sizes, params, absolute_tolerance=abs_tol, effort=effort
+            )
 
         _check_payload(enc.payload)
 

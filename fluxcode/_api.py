@@ -25,16 +25,23 @@ arguments and call _group (groups and blocks) or _time_blocks (time division).
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Literal
 
+import numpy as np
 import numpy.typing as npt
 
-from . import _args, _group, _time_blocks
+from . import _args, _group, _sizing, _time_blocks
 from ._args import DurationLike, RangesLike, TimeLike
+from ._sizing import (
+    DEFAULT_TIME_BLOCK_SIZING,
+    TimeBlockSizing,
+)
 from ._types import (
+    DEFAULT_EFFORT,
     DEFAULT_PARAMS,
     DecodedGroup,
     EncodedGroup,
     EncodedSeries,
     Params,
+    SeriesInput,
     TimeUnit,
     UpdatedGroup,
 )
@@ -52,6 +59,8 @@ def encode_group(
     times: npt.ArrayLike | None = None,
     time_unit: TimeUnit | None = None,
     tag: str | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
 ) -> EncodedGroup:
     """Encodes a time series into a single compressed block group (one storage row).
 
@@ -75,6 +84,10 @@ def encode_group(
             datetime64 times.
         tag: Optional series tag (1 to 255 UTF-8 bytes, no NUL) to store a 1-series
             tagged group whose tag is preserved across updates.
+        absolute_tolerance: Acceptable absolute error in the series' physical units
+            (default 0.0, meaning none).
+        effort: Compression effort from MIN_EFFORT (1, fastest) to MAX_EFFORT (9,
+            smallest); never changes decoded values.
 
     Returns:
         ``EncodedGroup`` containing:
@@ -100,7 +113,16 @@ def encode_group(
     series_arr = _args.as_series(samples)
     sizes = _args.fixed_sizes(series_arr.shape[0], block_len)
     ticks, time_unit_code = _args.series_ticks(times, time_unit, series_arr.shape[0])
-    return _group.encode(series_arr, sizes, params, ticks, time_unit_code, tag=tag)
+    return _group.encode(
+        series_arr,
+        sizes,
+        params,
+        ticks,
+        time_unit_code,
+        tag=tag,
+        absolute_tolerance=absolute_tolerance,
+        effort=effort,
+    )
 
 
 def encode_blocks(
@@ -111,6 +133,8 @@ def encode_blocks(
     times: npt.ArrayLike | None = None,
     time_unit: TimeUnit | None = None,
     tag: str | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
 ) -> EncodedGroup:
     """Encodes a series divided into blocks of the given sizes into a single group.
 
@@ -132,6 +156,8 @@ def encode_blocks(
         time_unit: Unit of integer times (see encode_group).
         tag: Optional series tag (1 to 255 UTF-8 bytes, no NUL) to store a 1-series
             tagged group whose tag is preserved across updates.
+        absolute_tolerance: Acceptable absolute error in the series' physical units.
+        effort: Compression effort from MIN_EFFORT (1) to MAX_EFFORT (9).
 
     Returns:
         ``EncodedGroup`` with payload, per-block min/max/mean, optional
@@ -151,33 +177,47 @@ def encode_blocks(
             f"not the {series_arr.shape[0]} samples of input"
         )
     ticks, time_unit_code = _args.series_ticks(times, time_unit, series_arr.shape[0])
-    return _group.encode(series_arr, sizes, params, ticks, time_unit_code, tag=tag)
+    return _group.encode(
+        series_arr,
+        sizes,
+        params,
+        ticks,
+        time_unit_code,
+        tag=tag,
+        absolute_tolerance=absolute_tolerance,
+        effort=effort,
+    )
 
 
 def encode_tagged(
-    series: Mapping[str, npt.ArrayLike],
+    series: Mapping[str, SeriesInput],
     params: Params = DEFAULT_PARAMS,
     *,
-    block_sizes: Mapping[str, npt.ArrayLike],
-    times: Mapping[str, npt.ArrayLike] | None = None,
+    block_sizing: int | TimeBlockSizing = DEFAULT_TIME_BLOCK_SIZING,
     time_unit: TimeUnit | None = None,
+    effort: int = DEFAULT_EFFORT,
     order: Literal["shape", "tag", "input"] = "shape",
 ) -> EncodedGroup:
-    """Encodes several tagged series into one block group.
+    """Encodes several tagged timed series into one block group.
 
-    Each series is divided into blocks as in encode_blocks. The group stores every tag;
-    decode_group returns them with ``DecodedGroup.series()``. Series are stored in
-    ``order``: ``"shape"`` (by residual width, the default), ``"tag"`` (bytewise by
-    tag), or ``"input"`` (caller order).
+    Each entry maps a unique tag to a ``SeriesInput`` holding its samples, timestamps,
+    optional explicit ``block_sizes``, and optional per-series ``absolute_tolerance``.
+    Series without explicit ``block_sizes`` are divided using ``block_sizing``: either
+    a ``TimeBlockSizing`` (default: epoch-aligned durations targeting ~1,000 samples)
+    or a fixed integer ``block_len``.
+
+    The group stores every tag; ``decode_group`` returns them via
+    ``DecodedGroup.series()``. Series are stored in ``order``: ``"shape"`` (by residual
+    width, the default), ``"tag"`` (bytewise by tag), or ``"input"`` (caller order).
 
     Args:
-        series: Tag -> 1D array-like of float64 samples. Tags are unique, 1 to 255
-            UTF-8 bytes, without NUL.
-        params: Encoder configuration parameters.
-        block_sizes: Tag -> that series' block sizes (see encode_blocks).
-        times: Optional tag -> that series' timestamps (all series or none; see
-            encode_group). Each series' times are non-decreasing; series may overlap.
+        series: Tag -> ``SeriesInput``. Tags are unique, 1 to 255 UTF-8 bytes, without
+            NUL. All series must have timestamps in the same time unit.
+        params: Scale-free encoder configuration parameters shared across the group.
+        block_sizing: Fallback block sizing for series without explicit
+            ``block_sizes``: a ``TimeBlockSizing`` or a fixed integer ``block_len``.
         time_unit: Unit of integer times (see encode_group).
+        effort: Compression effort from MIN_EFFORT (1) to MAX_EFFORT (9).
         order: Storage order of the series (``"shape"``, ``"tag"``, or ``"input"``).
 
     Returns:
@@ -185,33 +225,50 @@ def encode_tagged(
         stored ``tags`` and ``series_block_counts``.
     """
     tags = list(series)
-    if set(block_sizes) != set(tags) or (times is not None and set(times) != set(tags)):
-        raise ValueError("series, block_sizes and times must have the same tags")
-    arrays, sizes_list, ticks_list = [], [], []
-    unit_code = None
+    arrays, sizes_list, ticks_list, tolerances = [], [], [], []
+    unit_code: int | None = None
     for tag in tags:
-        arr = _args.as_series(series[tag], allow_empty=True)
-        sizes = _args.as_block_sizes(block_sizes[tag])
-        if int(sizes.sum()) != arr.shape[0]:
-            raise ValueError(f"series {tag!r}: block_sizes don't add up to its samples")
-        ticks, code = _args.series_ticks(
-            None if times is None else times[tag], time_unit, arr.shape[0]
-        )
+        item = series[tag]
+        if not isinstance(item, SeriesInput):
+            raise TypeError(
+                f"series[{tag!r}] must be a SeriesInput, got {type(item).__name__}"
+            )
+        if item.times is None:
+            raise ValueError(f"series {tag!r}: times is required for encode_tagged")
+        arr = _args.as_series(item.values, allow_empty=True)
+        ticks, code = _args.series_ticks(item.times, time_unit, arr.shape[0])
+        assert ticks is not None
         if unit_code is not None and code != unit_code:
             raise ValueError("all series must have times of the same unit")
         unit_code = code
+        if item.block_sizes is not None:
+            sizes = _args.as_block_sizes(item.block_sizes)
+            if int(sizes.sum()) != arr.shape[0]:
+                raise ValueError(
+                    f"series {tag!r}: block_sizes don't add up to its samples"
+                )
+        elif isinstance(block_sizing, TimeBlockSizing):
+            sizes = _sizing.ticks_to_block_sizes(ticks, code, block_sizing)
+        else:
+            sizes = (
+                np.empty(0, np.int64)
+                if arr.shape[0] == 0
+                else _args.fixed_sizes(arr.shape[0], block_sizing)
+            )
         arrays.append(arr)
         sizes_list.append(sizes)
-        if ticks is not None:
-            ticks_list.append(ticks)
+        ticks_list.append(ticks)
+        tolerances.append(item.absolute_tolerance)
     return _group.encode_tagged(
         tags,
         arrays,
         sizes_list,
         params,
-        None if times is None else ticks_list,
+        ticks_list,
         unit_code or 0,
         order,
+        tolerances=tolerances,
+        effort=effort,
     )
 
 
@@ -222,8 +279,11 @@ def encode_time_blocks(
     *,
     start_time: TimeLike,
     block_duration: DurationLike,
+    end_time: TimeLike | None = None,
     time_unit: TimeUnit | None = None,
     tag: str | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
 ) -> EncodedGroup:
     """Encodes a timed series into a single block group of blocks of a fixed duration.
 
@@ -247,9 +307,13 @@ def encode_time_blocks(
             of ticks.
         block_duration: Length of every block: a timedelta64, a timedelta (or pandas
             Timedelta), or integer ticks. It must be a positive whole number of ticks.
+        end_time: Optional strict exclusive upper bound on input timestamps
+            (``start_time <= t < end_time``).
         time_unit: Unit of integer times (see encode_group).
         tag: Optional series tag (1 to 255 UTF-8 bytes, no NUL) to store a 1-series
             tagged group whose tag is preserved across updates.
+        absolute_tolerance: Acceptable absolute error in the series' physical units.
+        effort: Compression effort from MIN_EFFORT (1) to MAX_EFFORT (9).
 
     Returns:
         ``EncodedGroup`` with payload, per-block min/max/mean (NaN for empty blocks),
@@ -257,12 +321,22 @@ def encode_time_blocks(
         ``series_block_counts``.
 
     Raises:
-        ValueError: If a time is before start_time or 65,535 blocks or more after it, a
-            block would hold more than 65,535 samples, the block group more than 2^26,
-            or the times or time arguments are invalid.
+        ValueError: If a time is before start_time, at or after end_time, or 65,535
+            blocks or more after start_time, a block would hold more than 65,535
+            samples, the block group more than 2^26, or the times or time arguments are
+            invalid.
     """
     return _time_blocks.encode_time_blocks(
-        samples, times, params, start_time, block_duration, time_unit, tag=tag
+        samples,
+        times,
+        params,
+        start_time,
+        block_duration,
+        time_unit,
+        tag=tag,
+        end_time=end_time,
+        absolute_tolerance=absolute_tolerance,
+        effort=effort,
     )
 
 
@@ -274,6 +348,8 @@ def encode(
     blocks_per_group: int,
     times: npt.ArrayLike | None = None,
     time_unit: TimeUnit | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
 ) -> EncodedSeries:
     """Encodes an arbitrary-length series into a sequence of compressed block groups.
 
@@ -289,6 +365,8 @@ def encode(
             at least 1.
         times: Optional timestamps, one per sample (see encode_group).
         time_unit: Unit of integer times (see encode_group).
+        absolute_tolerance: Acceptable absolute error in the series' physical units.
+        effort: Compression effort from MIN_EFFORT (1) to MAX_EFFORT (9).
 
     Returns:
         ``EncodedSeries`` holding ``groups: list[EncodedGroup]``, with flattening
@@ -303,7 +381,14 @@ def encode(
     _args.check_chunking(block_len, blocks_per_group)
     ticks, time_unit_code = _args.series_ticks(times, time_unit, series_arr.shape[0])
     return _group.encode_series(
-        series_arr, block_len, blocks_per_group, ticks, time_unit_code, params
+        series_arr,
+        block_len,
+        blocks_per_group,
+        ticks,
+        time_unit_code,
+        params,
+        absolute_tolerance=absolute_tolerance,
+        effort=effort,
     )
 
 
@@ -361,6 +446,8 @@ def update(
     *,
     times: Mapping[int, npt.ArrayLike] | None = None,
     time_unit: TimeUnit | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
 ) -> UpdatedGroup:
     """Replaces or appends whole blocks within an existing block group.
 
@@ -379,6 +466,8 @@ def update(
             block group's time unit, or integer ticks in it. The updated block group's
             times must be non-decreasing throughout.
         time_unit: Optional: the block group's time unit, checked if given.
+        absolute_tolerance: Acceptable absolute error in the series' physical units.
+        effort: Compression effort from MIN_EFFORT (1) to MAX_EFFORT (9).
 
     Returns:
         ``UpdatedGroup`` with the new payload and the re-encoded blocks (the keys of
@@ -392,7 +481,15 @@ def update(
             order.
         zstandard.ZstdError: If the zstd frame is corrupt.
     """
-    return _group.update(payload, blocks, params, times, time_unit)
+    return _group.update(
+        payload,
+        blocks,
+        params,
+        times,
+        time_unit,
+        absolute_tolerance=absolute_tolerance,
+        effort=effort,
+    )
 
 
 def update_time_blocks(
@@ -403,8 +500,11 @@ def update_time_blocks(
     *,
     start_time: TimeLike,
     block_duration: DurationLike,
+    end_time: TimeLike | None = None,
     delete_ranges: RangesLike | None = None,
     time_unit: TimeUnit | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
 ) -> UpdatedGroup:
     """Upserts samples into, and deletes time ranges from, a time-block group.
 
@@ -439,10 +539,14 @@ def update_time_blocks(
         params: Encoder configuration parameters.
         start_time: Start of block 0 (see encode_time_blocks).
         block_duration: Length of every block (see encode_time_blocks).
+        end_time: Optional strict exclusive upper bound on input timestamps
+            (``start_time <= t < end_time``).
         delete_ranges: Optional time ranges to delete, each [start, end) with start and
             end like start_time: one (start, end) pair, an iterable of pairs, or an
             array of shape (k, 2) (datetime64 or integer ticks). Ranges may overlap.
         time_unit: Optional: the block group's time unit, checked if given.
+        absolute_tolerance: Acceptable absolute error in the series' physical units.
+        effort: Compression effort from MIN_EFFORT (1) to MAX_EFFORT (9).
 
     Returns:
         ``UpdatedGroup`` with the new payload, re-encoded block indices (including
@@ -452,9 +556,9 @@ def update_time_blocks(
 
     Raises:
         ValueError: If the block group is corrupt or has no time axis, samples are given
-            with params.time_error > 0, a sample is timed before start_time, the times
-            decrease, a block or the block group would hold too many samples, or the
-            time arguments are invalid.
+            with params.time_error > 0, a sample is timed before start_time or at/after
+            end_time, the times decrease, a block or the block group would hold too many
+            samples, or the time arguments are invalid.
         zstandard.ZstdError: If the zstd frame is corrupt.
     """
     return _time_blocks.update_time_blocks(
@@ -466,6 +570,9 @@ def update_time_blocks(
         block_duration,
         delete_ranges,
         time_unit,
+        end_time=end_time,
+        absolute_tolerance=absolute_tolerance,
+        effort=effort,
     )
 
 
@@ -478,7 +585,10 @@ def replace_time_blocks(
     *,
     start_time: TimeLike,
     block_duration: DurationLike,
+    end_time: TimeLike | None = None,
     time_unit: TimeUnit | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
 ) -> UpdatedGroup:
     """Replaces whole blocks of a block group made by encode_time_blocks.
 
@@ -502,7 +612,11 @@ def replace_time_blocks(
         params: Encoder configuration parameters.
         start_time: Start of block 0 (see encode_time_blocks).
         block_duration: Length of every block (see encode_time_blocks).
+        end_time: Optional strict exclusive upper bound on input timestamps
+            (``start_time <= t < end_time``).
         time_unit: Optional: the block group's time unit, checked if given.
+        absolute_tolerance: Acceptable absolute error in the series' physical units.
+        effort: Compression effort from MIN_EFFORT (1) to MAX_EFFORT (9).
 
     Returns:
         ``UpdatedGroup`` with the new payload, re-encoded block indices (the declared
@@ -511,8 +625,8 @@ def replace_time_blocks(
 
     Raises:
         ValueError: If the block group is corrupt or has no time axis, a sample is timed
-            outside the declared blocks, the times decrease, a block or the block group
-            would hold too many samples, or the arguments are invalid.
+            outside the declared blocks or at/after end_time, the times decrease, a block
+            or the block group would hold too many samples, or the arguments are invalid.
         zstandard.ZstdError: If the zstd frame is corrupt.
     """
     return _time_blocks.replace_time_blocks(
@@ -524,4 +638,7 @@ def replace_time_blocks(
         start_time,
         block_duration,
         time_unit,
+        end_time=end_time,
+        absolute_tolerance=absolute_tolerance,
+        effort=effort,
     )

@@ -26,6 +26,7 @@ def check_values(
     encoded: np.ndarray,
     params: Params,
     result: EncodedGroup | UpdatedGroup,
+    absolute_tolerance: float | np.ndarray = 0.0,
 ) -> None:
     """Checks non-finite preservation, range/fine/step error bounds, and per-block
     statistics.
@@ -49,12 +50,13 @@ def check_values(
         half_ulps = 2 * np.spacing(magnitude)
         grid_half = _grid_bounds(new) / 2
         bulk_error, escaped_error = _split_errors(given, new, half_error)
+        tol_half = np.asarray(absolute_tolerance, np.float64) / 2
         bounds = [
             (
                 "range_bound",
                 np.maximum(
                     half_range / (2.0**params.min_quantize_bits - 0.5),
-                    params.absolute_tolerance / 2,
+                    tol_half,
                 ),
                 "range / (2^min_quantize_bits - 1/2), or absolute_tolerance",
                 half_error,
@@ -75,7 +77,7 @@ def check_values(
                 fine,
                 np.maximum(
                     half_range / (2.0**params.max_quantize_bits - 0.5),
-                    params.absolute_tolerance / 2,
+                    tol_half,
                 ),
                 np.inf,
             )
@@ -109,6 +111,7 @@ def check_decimals(
     encoded: np.ndarray,
     params: Params,
     decimals: int,
+    absolute_tolerance: float | np.ndarray = 0.0,
 ) -> None:
     """Checks bit-exact decimal preservation on blocks where ENCODER.md §6 guarantees
     it.
@@ -125,7 +128,8 @@ def check_decimals(
         or not given.shape[0]
     ):
         return
-    if params.absolute_tolerance > 10.0**-decimals / 2:
+    tol_ok = np.asarray(absolute_tolerance, np.float64) <= 10.0**-decimals / 2
+    if not np.any(tol_ok):
         return
     finite = np.isfinite(given)
     with np.errstate(all="ignore"):
@@ -144,6 +148,7 @@ def check_decimals(
     np.fmax.at(k_hi, block_ids, k)
     checked = (
         encoded
+        & tol_ok
         & (np.bincount(block_ids, off, sizes.shape[0]) == 0)
         & (k_hi - k_lo < 2.0 ** (params.max_quantize_bits - 1))
         & ((params.noise_floor_sigma == 0) | (sizes < NOISE_FLOOR_MIN_SAMPLES))

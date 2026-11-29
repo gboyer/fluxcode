@@ -660,14 +660,14 @@ def test_best_planes_is_the_smaller_and_decodes_the_same(kind):
     for bits in (10, 16):
         with planes("bit"):
             bit_group = fluxcode.encode_group(
-                x, Params(max_quantize_bits=bits, effort=4), block_len=1000
+                x, Params(max_quantize_bits=bits), block_len=1000, effort=4
             ).payload
         with planes("byte"):
             byte_group = fluxcode.encode_group(
-                x, Params(max_quantize_bits=bits, effort=4), block_len=1000
+                x, Params(max_quantize_bits=bits), block_len=1000, effort=4
             ).payload
         best_group = fluxcode.encode_group(
-            x, Params(max_quantize_bits=bits, effort=4), block_len=1000
+            x, Params(max_quantize_bits=bits), block_len=1000, effort=4
         ).payload
         assert (
             not _format.unpack_header(bit_group).byte_planes
@@ -684,12 +684,12 @@ def test_best_planes_is_the_smaller_and_decodes_the_same(kind):
 @pytest.mark.parametrize("effort", [1, 5, 9])
 def test_byte_planes_on_repeating_cycles(effort):
     group = fluxcode.encode_group(
-        _periodic(), Params(max_quantize_bits=10, effort=effort), block_len=1000
+        _periodic(), Params(max_quantize_bits=10), block_len=1000, effort=effort
     ).payload
     assert _format.unpack_header(group).byte_planes
     with planes("bit"):
         bit_group = fluxcode.encode_group(
-            _periodic(), Params(max_quantize_bits=10, effort=effort), block_len=1000
+            _periodic(), Params(max_quantize_bits=10), block_len=1000, effort=effort
         ).payload
     assert len(group) < len(bit_group)
     if effort >= 5:

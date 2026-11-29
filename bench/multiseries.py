@@ -395,31 +395,26 @@ def best_time(fn, min_reps: int = 5, min_seconds: float = 0.05) -> float:
 
 
 def _prep_inputs(sc: Scenario):
-    values_map = {s.tag: s.values for s in sc.series}
-    sizes_map = {s.tag: s.sizes for s in sc.series}
-    times_map = {s.tag: s.ticks.view("datetime64[ns]") for s in sc.series}
+    inputs = {
+        s.tag: fluxcode.SeriesInput(s.values, s.ticks.view("datetime64[ns]"), s.sizes)
+        for s in sc.series
+    }
     sep_items = [(s.values, s.sizes, s.ticks.view("datetime64[ns]")) for s in sc.series]
-    return values_map, sizes_map, times_map, sep_items
+    return inputs, sep_items
 
 
 def run(sc: Scenario, min_reps: int) -> dict:
     tag_bytes = sum(len(s.tag.encode()) + 1 for s in sc.series)
-    values_map, sizes_map, times_map, sep_items = _prep_inputs(sc)
+    inputs, sep_items = _prep_inputs(sc)
 
     def enc_tagged(
-        params: fluxcode.Params, order: Literal["shape", "tag", "input"]
+        effort: int, order: Literal["shape", "tag", "input"]
     ) -> fluxcode.EncodedGroup:
-        return fluxcode.encode_tagged(
-            values_map,
-            params,
-            block_sizes=sizes_map,
-            times=times_map,
-            order=order,
-        )
+        return fluxcode.encode_tagged(inputs, effort=effort, order=order)
 
-    def enc_separate(params: fluxcode.Params) -> list[bytes]:
+    def enc_separate(effort: int) -> list[bytes]:
         return [
-            fluxcode.encode_blocks(v, sz, params, times=t).payload
+            fluxcode.encode_blocks(v, sz, times=t, effort=effort).payload
             for v, sz, t in sep_items
         ]
 
@@ -431,30 +426,28 @@ def run(sc: Scenario, min_reps: int) -> dict:
         "samples": sc.samples,
         "tag_bytes": tag_bytes,
     }
-    p4 = fluxcode.Params(effort=4)
-    sep4 = enc_separate(p4)
+    sep4 = enc_separate(4)
     row["separate"] = sum(len(g) for g in sep4) + tag_bytes
     for order in ("input", "tag", "shape"):
-        g = enc_tagged(p4, order).payload
+        g = enc_tagged(4, order).payload
         row[f"tagged_{order}"] = len(g)
         row[f"tagged_{order}_byte_planes"] = bool(g[1] & 1)
 
     for effort in (1, 2, 4):
-        params = fluxcode.Params(effort=effort)
         key = f"e{effort}"
-        g = enc_tagged(params, "shape").payload
+        g = enc_tagged(effort, "shape").payload
         row[f"{key}_tagged"] = len(g)
         row[f"{key}_tagged_enc_s"] = best_time(
-            lambda p=params: enc_tagged(p, "shape"), min_reps
+            lambda e=effort: enc_tagged(e, "shape"), min_reps
         )
-        sep = sep4 if effort == 4 else enc_separate(params)
+        sep = sep4 if effort == 4 else enc_separate(effort)
         row[f"{key}_separate"] = sum(len(x) for x in sep) + tag_bytes
         row[f"{key}_separate_enc_s"] = best_time(
-            lambda p=params: enc_separate(p), min_reps
+            lambda e=effort: enc_separate(e), min_reps
         )
 
     # Decode times at effort 4 (shape order)
-    g = enc_tagged(p4, "shape").payload
+    g = enc_tagged(4, "shape").payload
     probe_tag = sc.series[len(sc.series) // 2].tag
     row["decode_tagged_s"] = best_time(lambda: fluxcode.decode_group(g), min_reps)
     row["decode_tagged_view_s"] = best_time(

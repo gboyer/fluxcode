@@ -8,13 +8,15 @@ from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
+import numpy.typing as npt
 
 MIN_TARGET_BITS: float = 6.0
 """Minimum allowed per-block-group bit target per sample."""
 
 MIN_EFFORT: int = 1
 MAX_EFFORT: int = 9
-"""The range of Params.effort."""
+DEFAULT_EFFORT: int = 4
+"""The range and default of encoder ``effort``."""
 
 DEFAULT_NOISE_FLOOR_SIGMA: float = 0.25
 """The default noise_floor_sigma."""
@@ -307,18 +309,6 @@ class Params:
             too), "rational" (the default: scaled grids too, a step N / D times a power
             of ten or two with N and D up to 65,535: 0.05, thirds, ADC counts of
             10 V / 4095, a calibration's gain and offset, stored exactly).
-        effort: Encoder effort, MIN_EFFORT (fastest) to MAX_EFFORT (smallest). It
-            changes how the block group is compressed (the residual layout, zstd block
-            boundaries and level), never the decoded values; ENCODER.md lists what each
-            effort does.
-        absolute_tolerance: An absolute error acceptable for every value (in the values'
-            units), 0.0 (the default) for none. Each block's step may coarsen up to
-            2 * absolute_tolerance, even past min_quantize_bits (so quiet blocks
-            spanning less than 2 * absolute_tolerance are not forced to finer levels),
-            while the noise floor may still coarsen further where noise dominates. With
-            grids "rational" a step set by absolute_tolerance uses 94-100% of the
-            allowance (a scaled grid); with "binary" or "decimal", 50-100% (a power of
-            two).
         time_error: How far timestamps may move, as a share of an interval (0 to
             MAX_TIME_ERROR); 0 (the default) stores times exactly. Each block's times
             are rounded to one 1-2-5 step: the largest of at most 2 * time_error mean
@@ -347,9 +337,7 @@ class Params:
     noise_floor_sigma: float = DEFAULT_NOISE_FLOOR_SIGMA
     target_bits_per_sample: float | None = None
     grids: str = "rational"
-    effort: int = 4
     time_error: float = 0.0
-    absolute_tolerance: float = 0.0
 
     def __post_init__(self) -> None:
         """Validates parameter types, domains, and structural constraints.
@@ -397,20 +385,10 @@ class Params:
                 f"target_bits_per_sample must be None or a finite number "
                 f">= {MIN_TARGET_BITS:g}, got {target_bits!r}"
             )
-        abs_tol = self.absolute_tolerance
-        if not (is_real(abs_tol) and abs_tol >= 0 and np.isfinite(abs_tol)):
-            raise ValueError(
-                f"absolute_tolerance must be a finite number >= 0, got {abs_tol!r}"
-            )
         if self.grids not in GRIDS:
             raise ValueError(
                 f"grids must be one of {', '.join(map(repr, GRIDS))}, "
                 f"got {self.grids!r}"
-            )
-        if not (is_int(self.effort) and MIN_EFFORT <= self.effort <= MAX_EFFORT):
-            raise ValueError(
-                f"effort must be an integer from {MIN_EFFORT} to {MAX_EFFORT}, "
-                f"got {self.effort!r}"
             )
         time_error = self.time_error
         if not (is_real(time_error) and 0 <= time_error <= MAX_TIME_ERROR):
@@ -418,6 +396,54 @@ class Params:
                 f"time_error must be a number from 0 to {MAX_TIME_ERROR:g}, "
                 f"got {time_error!r}"
             )
+
+
+def check_effort(effort: int) -> int:
+    """Validates an encoder ``effort`` level (``MIN_EFFORT``..``MAX_EFFORT``)."""
+    if not (is_int(effort) and MIN_EFFORT <= effort <= MAX_EFFORT):
+        raise ValueError(
+            f"effort must be an integer from {MIN_EFFORT} to {MAX_EFFORT}, "
+            f"got {effort!r}"
+        )
+    return int(effort)
+
+
+def check_absolute_tolerance(absolute_tolerance: float) -> float:
+    """Validates a non-negative finite ``absolute_tolerance`` value."""
+    if not (
+        is_real(absolute_tolerance)
+        and absolute_tolerance >= 0
+        and np.isfinite(absolute_tolerance)
+    ):
+        raise ValueError(
+            f"absolute_tolerance must be a finite number >= 0, "
+            f"got {absolute_tolerance!r}"
+        )
+    return float(absolute_tolerance)
+
+
+@dataclass(frozen=True)
+class SeriesInput:
+    """Input data and per-series options for one series in ``encode_tagged``.
+
+    Attributes:
+        values: 1D array-like of float64 samples.
+        times: Timestamps, one per sample (``datetime64[s|ms|us|ns]``, or integer ticks
+            paired with ``encode_tagged(..., time_unit=...)``).
+        block_sizes: Optional 1D integer array-like of per-block sample counts summing
+            to ``len(values)``. When omitted, ``encode_tagged``'s ``block_sizing``
+            divides the series into blocks.
+        absolute_tolerance: Acceptable absolute error in this series' physical units
+            (default ``0.0``, meaning none).
+    """
+
+    values: npt.ArrayLike
+    times: npt.ArrayLike
+    block_sizes: npt.ArrayLike | None = None
+    absolute_tolerance: float = 0.0
+
+    def __post_init__(self) -> None:
+        check_absolute_tolerance(self.absolute_tolerance)
 
 
 def is_int(val: object) -> bool:

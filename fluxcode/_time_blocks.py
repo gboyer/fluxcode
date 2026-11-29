@@ -9,7 +9,13 @@ import numpy.typing as npt
 
 from . import _args, _compress, _format, _group
 from ._args import DurationLike, RangesLike, TimeLike
-from ._types import EncodedGroup, Params, UpdatedGroup
+from ._types import (
+    DEFAULT_EFFORT,
+    EncodedGroup,
+    Params,
+    UpdatedGroup,
+    check_effort,
+)
 
 
 def encode_time_blocks(
@@ -20,6 +26,10 @@ def encode_time_blocks(
     block_duration: DurationLike,
     time_unit: str | None,
     tag: str | None = None,
+    *,
+    end_time: TimeLike | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
 ) -> EncodedGroup:
     """Encodes a timed series into fixed-duration blocks within a single block group,
     tagged when ``tag`` is given.
@@ -31,7 +41,13 @@ def encode_time_blocks(
     duration = _args.to_ticks(
         block_duration, unit_code, "block_duration", duration=True
     )
-    effort = _compress.EFFORTS[params.effort]
+    if end_time is not None:
+        end = _args.to_ticks(end_time, unit_code, "end_time")
+        if end < start:
+            raise ValueError("end_time must be >= start_time")
+        if ticks.shape[0] and int(ticks.max()) >= end:
+            raise ValueError("all sample times must be strictly before end_time")
+    effort_policy = _compress.EFFORTS[check_effort(effort)]
     payload, block_min, block_max, block_mean, starts = (
         _compress._rust.encode_time_blocks(
             np.ascontiguousarray(series_arr, np.float64),
@@ -40,10 +56,10 @@ def encode_time_blocks(
             duration,
             unit_code,
             float(params.time_error),
-            *_group.kernel_args(params),
-            effort.layout,
-            effort.flush,
-            list(effort.zstd_levels),
+            *_group.kernel_args(params, absolute_tolerance),
+            effort_policy.layout,
+            effort_policy.flush,
+            list(effort_policy.zstd_levels),
             tag,
         )
     )
@@ -65,6 +81,10 @@ def update_time_blocks(
     block_duration: DurationLike,
     delete_ranges: RangesLike | None,
     time_unit: str | None,
+    *,
+    end_time: TimeLike | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
 ) -> UpdatedGroup:
     """Applies timestamp-keyed upserts and range deletions to a time-partitioned block
     group.
@@ -81,7 +101,13 @@ def update_time_blocks(
         time_unit,
         header.time_unit,
     )
-    effort = _compress.EFFORTS[params.effort]
+    if end_time is not None:
+        end = _args.to_ticks(end_time, header.time_unit, "end_time")
+        if end < start:
+            raise ValueError("end_time must be >= start_time")
+        if ticks.shape[0] and int(ticks.max()) >= end:
+            raise ValueError("all sample times must be strictly before end_time")
+    effort_policy = _compress.EFFORTS[check_effort(effort)]
     payload, out_indices, block_min, block_max, block_mean, starts = (
         _compress._rust.update_time_blocks(
             group,
@@ -91,10 +117,10 @@ def update_time_blocks(
             duration,
             np.ascontiguousarray(ranges, np.int64).ravel(),
             float(params.time_error),
-            *_group.kernel_args(params),
-            effort.layout,
-            effort.flush,
-            list(effort.zstd_levels),
+            *_group.kernel_args(params, absolute_tolerance),
+            effort_policy.layout,
+            effort_policy.flush,
+            list(effort_policy.zstd_levels),
         )
     )
     start_times = (
@@ -114,6 +140,10 @@ def replace_time_blocks(
     start_time: TimeLike,
     block_duration: DurationLike,
     time_unit: str | None,
+    *,
+    end_time: TimeLike | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
 ) -> UpdatedGroup:
     """Replaces whole declared blocks of a time-partitioned block group from source
     samples.
@@ -131,7 +161,13 @@ def replace_time_blocks(
         time_unit,
         header.time_unit,
     )
-    effort = _compress.EFFORTS[params.effort]
+    if end_time is not None:
+        end = _args.to_ticks(end_time, header.time_unit, "end_time")
+        if end < start:
+            raise ValueError("end_time must be >= start_time")
+        if ticks.shape[0] and int(ticks.max()) >= end:
+            raise ValueError("all sample times must be strictly before end_time")
+    effort_policy = _compress.EFFORTS[check_effort(effort)]
     payload, out_indices, block_min, block_max, block_mean, starts = (
         _compress._rust.replace_time_blocks(
             group,
@@ -141,10 +177,10 @@ def replace_time_blocks(
             start,
             duration,
             float(params.time_error),
-            *_group.kernel_args(params),
-            effort.layout,
-            effort.flush,
-            list(effort.zstd_levels),
+            *_group.kernel_args(params, absolute_tolerance),
+            effort_policy.layout,
+            effort_policy.flush,
+            list(effort_policy.zstd_levels),
         )
     )
     start_times = (

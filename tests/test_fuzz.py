@@ -34,14 +34,14 @@ import fluxcode
 from fluxcode import Params, TimeUnit, verify
 from tests._series import group_rows
 
-PARAMS = [
-    Params(),
-    Params(noise_floor_sigma=0),
-    Params(target_bits_per_sample=6.0),
-    Params(min_quantize_bits=1, max_quantize_bits=4),
-    Params(grids="binary"),
-    Params(grids="decimal"),
-    Params(absolute_tolerance=0.01),
+PARAMS: list[tuple[Params, float]] = [
+    (Params(), 0.0),
+    (Params(noise_floor_sigma=0), 0.0),
+    (Params(target_bits_per_sample=6.0), 0.0),
+    (Params(min_quantize_bits=1, max_quantize_bits=4), 0.0),
+    (Params(grids="binary"), 0.0),
+    (Params(grids="decimal"), 0.0),
+    (Params(), 0.01),
 ]
 """Params drawn per case; with a target, the cap is soft and not checked for a fixed point (§7.3).
 The last (absolute_tolerance) is drawn by its own coin, so the others keep the cases they had."""
@@ -101,18 +101,28 @@ def failure(violations: list[verify.Violation]) -> str | None:
     return violations[0].check if violations else None
 
 
-def check_case(x: np.ndarray, params: Params) -> str | None:
+def check_case(
+    x: np.ndarray, params: Params, absolute_tolerance: float = 0.0
+) -> str | None:
     """The first failure of a block group (a verify check, "crash" or "not alone"), or None."""
     try:
         with np.errstate(all="ignore"):
-            result = fluxcode.encode_group(x, params, block_len=BLOCK_LEN)
+            result = fluxcode.encode_group(
+                x, params, block_len=BLOCK_LEN, absolute_tolerance=absolute_tolerance
+            )
             found = verify.encode_group(
-                result, x, params, block_len=BLOCK_LEN
-            ) or verify.fixed_point(result.payload, params)
+                result,
+                x,
+                params,
+                block_len=BLOCK_LEN,
+                absolute_tolerance=absolute_tolerance,
+            ) or verify.fixed_point(
+                result.payload, params, absolute_tolerance=absolute_tolerance
+            )
             if found:
                 return failure(found)
             if params.target_bits_per_sample is None and not encodes_alone(
-                x, result.payload, params
+                x, result.payload, params, absolute_tolerance
             ):
                 return "not alone"  # the target caps the whole group
     except Exception:
@@ -120,7 +130,9 @@ def check_case(x: np.ndarray, params: Params) -> str | None:
     return None
 
 
-def encodes_alone(x: np.ndarray, group: bytes, params: Params) -> bool:
+def encodes_alone(
+    x: np.ndarray, group: bytes, params: Params, absolute_tolerance: float = 0.0
+) -> bool:
     """Whether each block of a group has the grid, anchor and residuals it gets encoded alone.
 
     Today's encoder keeps no state between blocks (not a guarantee, ENCODER §6): this catches
@@ -132,7 +144,10 @@ def encodes_alone(x: np.ndarray, group: bytes, params: Params) -> bool:
     for block, start in enumerate(range(0, x.size, BLOCK_LEN)):
         alone = group_rows(
             fluxcode.encode_group(
-                x[start : start + BLOCK_LEN], params, block_len=BLOCK_LEN
+                x[start : start + BLOCK_LEN],
+                params,
+                block_len=BLOCK_LEN,
+                absolute_tolerance=absolute_tolerance,
             ).payload
         )
         for field in ("block_flags", "grid_exponents", "grid_scales", "block_anchors"):
@@ -204,7 +219,8 @@ def check_timed_case(seed: int, case: int) -> tuple[str, str] | None:
     """The first failure of a timed case: (step, check), or None. Steps are "encode" and "update 1"..."""
     x, params_idx = make_case(seed, case)
     rng = np.random.default_rng([seed, case, 1])
-    params = replace(PARAMS[params_idx], time_error=float(rng.choice(TIME_ERRORS)))
+    base_params, abs_tol = PARAMS[params_idx]
+    params = replace(base_params, time_error=float(rng.choice(TIME_ERRORS)))
     ticks, period = make_ticks(rng, x.size)
     unit = UNITS[int(rng.integers(0, len(UNITS)))]
     step = "encode"
@@ -213,10 +229,21 @@ def check_timed_case(seed: int, case: int) -> tuple[str, str] | None:
             if rng.random() < 0.5:
                 block_len = int(rng.choice([1, 7, 64, BLOCK_LEN]))
                 result = fluxcode.encode_group(
-                    x, params, block_len=block_len, times=ticks, time_unit=unit
+                    x,
+                    params,
+                    block_len=block_len,
+                    times=ticks,
+                    time_unit=unit,
+                    absolute_tolerance=abs_tol,
                 )
                 found = verify.encode_group(
-                    result, x, params, block_len=block_len, times=ticks, time_unit=unit
+                    result,
+                    x,
+                    params,
+                    block_len=block_len,
+                    times=ticks,
+                    time_unit=unit,
+                    absolute_tolerance=abs_tol,
                 )
                 if found:
                     return step, cast(str, failure(found))
@@ -236,8 +263,12 @@ def check_timed_case(seed: int, case: int) -> tuple[str, str] | None:
                     "block_duration": duration,
                     "time_unit": unit,
                 }
-                result = fluxcode.encode_time_blocks(x, ticks, params, **hour)
-                found = verify.encode_time_blocks(result, x, ticks, params, **hour)
+                result = fluxcode.encode_time_blocks(
+                    x, ticks, params, absolute_tolerance=abs_tol, **hour
+                )
+                found = verify.encode_time_blocks(
+                    result, x, ticks, params, absolute_tolerance=abs_tol, **hour
+                )
                 if found:
                     return step, cast(str, failure(found))
                 group = result.payload
@@ -460,7 +491,8 @@ def test_fuzz(seed):
     failures = []
     for case in range(500):
         x, params_idx = make_case(seed, case)
-        what = check_case(x, PARAMS[params_idx])
+        params, abs_tol = PARAMS[params_idx]
+        what = check_case(x, params, abs_tol)
         if what:
             failures.append((what, seed, case, params_idx, x.size))
     assert not failures, failures[:5]
@@ -518,7 +550,8 @@ REGRESSIONS = [
 @pytest.mark.parametrize("seed,case", REGRESSIONS)
 def test_fuzz_regressions(seed, case):
     x, params_idx = make_case(seed, case)
-    assert check_case(x, PARAMS[params_idx]) is None
+    params, abs_tol = PARAMS[params_idx]
+    assert check_case(x, params, abs_tol) is None
 
 
 # Timed cases the fuzz found, pinned: (seed, case) of check_timed_case
@@ -569,8 +602,8 @@ def main() -> None:
             elif a.fuzzer == "decimal":
                 what = check_decimal_case(seed, case)
             else:
-                params = PARAMS[params_idx]
-                what = check_case(x, params)
+                params, abs_tol = PARAMS[params_idx]
+                what = check_case(x, params, abs_tol)
                 if (
                     what is None
                     and params.target_bits_per_sample is not None
