@@ -9,7 +9,10 @@
 //!   while copying untouched blocks verbatim at the byte level.
 
 use crate::bitpacking::{to_byte_planes, write_escaped_values, zigzag};
-use crate::body::{pack_body, splice_body, write_body, write_body_from_series, EncodedTimeColumns};
+use crate::body::{
+    copy_block_ranges, pack_body, splice_body, write_body, write_body_from_series, BlockSlice,
+    EncodedTimeColumns,
+};
 use crate::compress::ResidualLayout;
 use crate::decoder::{decompress_body, DecodeError, ParsedGroup};
 use crate::encoder::{
@@ -1127,4 +1130,307 @@ pub fn encode_tagged_group(
         },
         series_order,
     })
+}
+
+/// Normalizes a `ParsedGroup`'s body to byte-planes (zero-copy when already byte-planed).
+fn normalized_byte_plane_body<'a>(parsed: &'a ParsedGroup) -> std::borrow::Cow<'a, [u8]> {
+    if parsed.header.byte_planes {
+        std::borrow::Cow::Borrowed(&parsed.body)
+    } else {
+        std::borrow::Cow::Owned(to_byte_planes(
+            &parsed.body,
+            parsed.block_sizes.len(),
+            parsed.layout.total_plane_bytes(),
+            parsed.has_time(),
+        ))
+    }
+}
+
+/// Losslessly demultiplexes a tagged block group into one standalone block group per requested
+/// series, copying encoded block columns verbatim without decoding or re-quantizing samples.
+#[allow(clippy::too_many_arguments)]
+pub fn split_tagged_group(
+    payload: &[u8],
+    tags_filter: Option<&[&str]>,
+    residual_layout: ResidualLayout,
+    flush: bool,
+    zstd_levels: &[i32],
+    keep_tag: bool,
+) -> Result<Vec<(String, Vec<u8>)>, DecodeError> {
+    let err = DecodeError::InvalidFormat;
+    let parsed = decompress_body(payload)?;
+    let Some(table) = parsed.series.as_ref() else {
+        return Err(err("the block group is untagged".to_string()));
+    };
+
+    let mut offsets = Vec::with_capacity(table.block_counts.len() + 1);
+    offsets.push(0usize);
+    for &c in &table.block_counts {
+        offsets.push(offsets.last().unwrap() + c);
+    }
+
+    let selected: Vec<usize> = match tags_filter {
+        None => (0..table.tags.len()).collect(),
+        Some(wanted) => {
+            let index: std::collections::HashMap<&str, usize> = table
+                .tags
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (t.as_str(), i))
+                .collect();
+            let mut seen = std::collections::HashSet::with_capacity(wanted.len());
+            let mut out = Vec::with_capacity(wanted.len());
+            for &tag in wanted {
+                let Some(&idx) = index.get(tag) else {
+                    return Err(err(format!("unknown series tag {tag:?}")));
+                };
+                if seen.insert(idx) {
+                    out.push(idx);
+                }
+            }
+            out
+        }
+    };
+
+    let has_time = parsed.has_time();
+    let body_cow = normalized_byte_plane_body(&parsed);
+    let time_columns = if has_time {
+        Some(read_parsed_time_columns(&parsed, &[])?)
+    } else {
+        None
+    };
+    let time_starts = time_columns.as_ref().map(|tc| tc.starts.as_slice());
+
+    let mut results = Vec::with_capacity(selected.len());
+    for idx in selected {
+        let b0 = offsets[idx];
+        let b1 = offsets[idx + 1];
+        let num_blocks = b1 - b0;
+        let num_samples: usize = parsed.block_sizes[b0..b1].iter().map(|&s| s as usize).sum();
+        let slice = BlockSlice {
+            body: &body_cow,
+            layout: &parsed.layout,
+            block_flags: parsed.block_flags(),
+            block_sizes: &parsed.block_sizes,
+            time_starts,
+            escaped_values: &parsed.escaped_values,
+            escape_offsets: &parsed.escape_offsets,
+            start_block: b0,
+            end_block: b1,
+        };
+        let (out_body, out_layout) = copy_block_ranges(&[slice], has_time);
+        let tag = table.tags[idx].clone();
+        let series_table = keep_tag.then(|| SeriesTable {
+            tags: vec![tag.clone()],
+            block_counts: vec![num_blocks],
+        });
+        let out_payload = pack_body(
+            out_body,
+            &out_layout,
+            num_blocks,
+            num_samples,
+            parsed.header.time_unit,
+            residual_layout,
+            flush,
+            zstd_levels,
+            series_table.as_ref(),
+        )
+        .map_err(err)?;
+        results.push((tag, out_payload));
+    }
+    Ok(results)
+}
+
+/// Losslessly slices a contiguous range of blocks `[start_block, end_block)` from a single-series
+/// or untagged block group without decoding or re-quantizing.
+pub fn slice_group_blocks(
+    payload: &[u8],
+    start_block: usize,
+    end_block: usize,
+    residual_layout: ResidualLayout,
+    flush: bool,
+    zstd_levels: &[i32],
+) -> Result<Vec<u8>, DecodeError> {
+    let err = DecodeError::InvalidFormat;
+    let parsed = decompress_body(payload)?;
+    if parsed.series.as_ref().is_some_and(|t| t.tags.len() > 1) {
+        return Err(err(
+            "cannot slice blocks from a group of several series; call split_tagged first"
+                .to_string(),
+        ));
+    }
+    let total_blocks = parsed.block_sizes.len();
+    if start_block > end_block || end_block > total_blocks {
+        return Err(err(format!(
+            "block slice [{start_block}, {end_block}) out of range for {total_blocks} blocks"
+        )));
+    }
+    let has_time = parsed.has_time();
+    let body_cow = normalized_byte_plane_body(&parsed);
+    let time_columns = if has_time {
+        Some(read_parsed_time_columns(&parsed, &[])?)
+    } else {
+        None
+    };
+    let slice = BlockSlice {
+        body: &body_cow,
+        layout: &parsed.layout,
+        block_flags: parsed.block_flags(),
+        block_sizes: &parsed.block_sizes,
+        time_starts: time_columns.as_ref().map(|tc| tc.starts.as_slice()),
+        escaped_values: &parsed.escaped_values,
+        escape_offsets: &parsed.escape_offsets,
+        start_block,
+        end_block,
+    };
+    let num_blocks = end_block - start_block;
+    let num_samples: usize = parsed.block_sizes[start_block..end_block]
+        .iter()
+        .map(|&s| s as usize)
+        .sum();
+    let (out_body, out_layout) = copy_block_ranges(&[slice], has_time);
+    let series_table = parsed.series.as_ref().map(|t| SeriesTable {
+        tags: t.tags.clone(),
+        block_counts: vec![num_blocks],
+    });
+    pack_body(
+        out_body,
+        &out_layout,
+        num_blocks,
+        num_samples,
+        parsed.header.time_unit,
+        residual_layout,
+        flush,
+        zstd_levels,
+        series_table.as_ref(),
+    )
+    .map_err(err)
+}
+
+/// Losslessly concatenates one or more single-series (or untagged) block groups into a single
+/// block group, copying encoded block columns verbatim without decoding or re-quantizing.
+///
+/// Requires all inputs to share the same `time_unit`, the same tag (or all untagged), and
+/// (when timed) non-decreasing, non-overlapping timestamps across group boundaries.
+pub fn concat_groups(
+    payloads: &[&[u8]],
+    residual_layout: ResidualLayout,
+    flush: bool,
+    zstd_levels: &[i32],
+) -> Result<Vec<u8>, DecodeError> {
+    let err = DecodeError::InvalidFormat;
+    if payloads.is_empty() {
+        return Err(err("concat requires at least one block group".to_string()));
+    }
+
+    let mut parsed_list = Vec::with_capacity(payloads.len());
+    for &p in payloads {
+        let parsed = decompress_body(p)?;
+        if parsed.series.as_ref().is_some_and(|t| t.tags.len() > 1) {
+            return Err(err(
+                "concat does not support groups of several series; call split_tagged first"
+                    .to_string(),
+            ));
+        }
+        parsed_list.push(parsed);
+    }
+
+    let time_unit = parsed_list[0].header.time_unit;
+    let has_time = time_unit != 0;
+    let first_tag: Option<&str> = parsed_list[0]
+        .series
+        .as_ref()
+        .and_then(|t| t.tags.first().map(String::as_str));
+
+    let mut total_blocks = 0usize;
+    let mut total_samples = 0usize;
+    let mut time_cols_list: Vec<Option<EncodedTimeColumns>> = Vec::with_capacity(parsed_list.len());
+    let mut prev_last_tick: Option<i64> = None;
+
+    for parsed in &parsed_list {
+        if parsed.header.time_unit != time_unit {
+            return Err(err(
+                "all groups in concat must have the same time_unit".to_string()
+            ));
+        }
+        let tag = parsed
+            .series
+            .as_ref()
+            .and_then(|t| t.tags.first().map(String::as_str));
+        if tag != first_tag {
+            return Err(err(
+                "all groups in concat must have the same tag (or all be untagged)".to_string(),
+            ));
+        }
+        total_blocks += parsed.block_sizes.len();
+        total_samples += parsed
+            .block_sizes
+            .iter()
+            .map(|&s| s as usize)
+            .sum::<usize>();
+        if has_time {
+            let mut tc = read_parsed_time_columns(parsed, &[])?;
+            if let Some(first_b) = parsed.block_sizes.iter().position(|&s| s > 0) {
+                let first_start = tc.starts[first_b];
+                if let Some(prev) = prev_last_tick {
+                    if first_start < prev {
+                        return Err(err(format!(
+                            "concat requires non-overlapping, non-decreasing timestamps across groups ({first_start} < {prev})"
+                        )));
+                    }
+                }
+                let last_b = parsed
+                    .block_sizes
+                    .iter()
+                    .rposition(|&s| s > 0)
+                    .expect("has at least one non-empty block");
+                let last_t = last_ticks(parsed, &mut tc, &[last_b])?[0];
+                prev_last_tick = Some(last_t);
+            }
+            time_cols_list.push(Some(tc));
+        } else {
+            time_cols_list.push(None);
+        }
+    }
+
+    check_group_counts(total_blocks, total_samples, None).map_err(err)?;
+
+    let body_cows: Vec<std::borrow::Cow<'_, [u8]>> =
+        parsed_list.iter().map(normalized_byte_plane_body).collect();
+    let mut slices = Vec::with_capacity(parsed_list.len());
+    for ((parsed, body_cow), tc) in parsed_list
+        .iter()
+        .zip(body_cows.iter())
+        .zip(time_cols_list.iter())
+    {
+        slices.push(BlockSlice {
+            body: body_cow,
+            layout: &parsed.layout,
+            block_flags: parsed.block_flags(),
+            block_sizes: &parsed.block_sizes,
+            time_starts: tc.as_ref().map(|t| t.starts.as_slice()),
+            escaped_values: &parsed.escaped_values,
+            escape_offsets: &parsed.escape_offsets,
+            start_block: 0,
+            end_block: parsed.block_sizes.len(),
+        });
+    }
+
+    let (out_body, out_layout) = copy_block_ranges(&slices, has_time);
+    let series_table = first_tag.map(|t| SeriesTable {
+        tags: vec![t.to_string()],
+        block_counts: vec![total_blocks],
+    });
+    pack_body(
+        out_body,
+        &out_layout,
+        total_blocks,
+        total_samples,
+        time_unit,
+        residual_layout,
+        flush,
+        zstd_levels,
+        series_table.as_ref(),
+    )
+    .map_err(err)
 }

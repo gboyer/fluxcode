@@ -642,3 +642,118 @@ def replace_time_blocks(
         absolute_tolerance=absolute_tolerance,
         effort=effort,
     )
+
+
+def upsert(
+    payload: bytes,
+    samples: npt.ArrayLike,
+    times: npt.ArrayLike,
+    params: Params = DEFAULT_PARAMS,
+    *,
+    delete_ranges: RangesLike | None = None,
+    start_time: TimeLike | None = None,
+    end_time: TimeLike | None = None,
+    block_sizing: int | TimeBlockSizing = DEFAULT_TIME_BLOCK_SIZING,
+    time_unit: TimeUnit | None = None,
+    absolute_tolerance: float = 0.0,
+    effort: int = DEFAULT_EFFORT,
+) -> bytes:
+    """Upserts samples into, and deletes time ranges from, any timed single-series (or
+    untagged) block group while carrying untouched blocks over losslessly.
+
+    Unlike ``update_time_blocks``, this works on block groups with variable/non-empty
+    blocks (such as those produced by ``TimeBlockSizing``, ``split_tagged``, or
+    ``concat``) without requiring a fixed ``(start_time, block_duration)`` block index.
+    Blocks whose ``[first_t, last_t]`` interval does not intersect ``delete_ranges`` or
+    incoming ``times`` are copied verbatim at the byte level without re-quantizing.
+
+    To replace shifted or jittered timestamps cleanly without interleaving old and new
+    samples, pass ``delete_ranges=fluxcode.contiguous_ranges(times, ...)``.
+
+    Args:
+        payload: Existing single-series or untagged block group bytes with a time axis.
+        samples: 1D array-like of float64 samples (may be empty for deletion only).
+        times: Their non-decreasing timestamps in the group's time unit.
+        params: Scale-free encoder configuration parameters (``time_error`` must be 0
+            when new samples are given).
+        delete_ranges: Optional half-open ``[start, end)`` time ranges deleted before
+            inserting ``samples``.
+        start_time: Optional inclusive lower bound on incoming ``times``.
+        end_time: Optional exclusive upper bound on incoming ``times``.
+        block_sizing: Block sizing for re-encoded/inserted regions (``TimeBlockSizing``
+            or fixed integer ``block_len``).
+        time_unit: Optional time unit, checked against the group's stored unit.
+        absolute_tolerance: Acceptable absolute error in the series' physical units.
+        effort: Compression effort from MIN_EFFORT (1) to MAX_EFFORT (9).
+
+    Returns:
+        Updated compressed block group bytes.
+    """
+    return _group.upsert(
+        payload,
+        samples,
+        times,
+        params,
+        delete_ranges=delete_ranges,
+        start_time=start_time,
+        end_time=end_time,
+        block_sizing=block_sizing,
+        time_unit=time_unit,
+        absolute_tolerance=absolute_tolerance,
+        effort=effort,
+    )
+
+
+# ======================================================================================
+# Lossless container operations (demux & concatenation)
+# ======================================================================================
+
+
+def split_tagged(
+    payload: bytes,
+    tags: Iterable[str] | None = None,
+    *,
+    effort: int = DEFAULT_EFFORT,
+    keep_tag: bool = True,
+) -> dict[str, bytes]:
+    """Losslessly demultiplexes a tagged block group into per-tag standalone payloads.
+
+    Decompresses the zstd frame once and copies each requested series' already-encoded
+    block columns verbatim into its own zstd frame—zero float64 decoding and zero
+    re-quantization.
+
+    Args:
+        payload: Tagged block group bytes (as returned by ``encode_tagged`` or any
+            single-series encoder with ``tag=...``).
+        tags: Optional subset of tags to extract; if None, all tags in the group are
+            extracted in stored order.
+        effort: Compression effort for the output zstd frames (1..9).
+        keep_tag: If True (default), each output is a 1-series tagged group preserving
+            its tag; if False, outputs are untagged groups.
+
+    Returns:
+        Dict mapping ``tag -> compressed block group bytes``.
+    """
+    return _group.split_tagged(payload, tags, effort=effort, keep_tag=keep_tag)
+
+
+def concat(
+    payloads: Sequence[bytes],
+    *,
+    effort: int = DEFAULT_EFFORT,
+) -> bytes:
+    """Losslessly concatenates one or more non-overlapping single-series (or untagged)
+    block groups into a single block group without re-quantizing.
+
+    All inputs must share the same time unit and tag (or all be untagged). When timed,
+    timestamps must be non-decreasing across group boundaries (no overlap); for
+    overlapping or out-of-order inputs, use ``upsert`` or ``update_time_blocks``.
+
+    Args:
+        payloads: Non-empty sequence of compressed single-series (or untagged) payloads.
+        effort: Compression effort for the combined zstd frame (1..9).
+
+    Returns:
+        Combined compressed block group bytes.
+    """
+    return _group.concat(payloads, effort=effort)

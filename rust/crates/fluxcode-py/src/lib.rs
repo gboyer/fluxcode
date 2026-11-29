@@ -22,7 +22,7 @@ use pyo3::types::PyBytes;
 ///
 /// `fluxcode` and `fluxcode_rs` are always developed and deployed in lockstep—no cross-version
 /// ABI compatibility is intended. Bump this freely whenever the Python↔Rust boundary changes.
-const INTERFACE_VERSION: u32 = 14;
+const INTERFACE_VERSION: u32 = 15;
 
 /// Converts a `DecodeError` into a Python `ValueError` or `zstandard.ZstdError`.
 fn decode_err_to_py(py: Python<'_>, err: DecodeError) -> PyErr {
@@ -599,12 +599,88 @@ fn snap_ticks<'py>(
     Ok((out_ticks, PyArray1::from_vec(py, moves)))
 }
 
+/// Losslessly demultiplexes a tagged block group into per-tag standalone block groups.
+#[pyfunction]
+#[pyo3(signature = (payload, tags, layout, flush, zstd_levels, keep_tag))]
+fn split_tagged_group<'py>(
+    py: Python<'py>,
+    payload: &[u8],
+    tags: Option<Vec<String>>,
+    layout: &str,
+    flush: bool,
+    zstd_levels: Vec<i32>,
+    keep_tag: bool,
+) -> PyResult<Vec<(String, Bound<'py, PyBytes>)>> {
+    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
+    let split = py
+        .detach(|| {
+            let filter_refs: Option<Vec<&str>> = tags
+                .as_ref()
+                .map(|v| v.iter().map(String::as_str).collect());
+            group::split_tagged_group(
+                payload,
+                filter_refs.as_deref(),
+                layout,
+                flush,
+                &zstd_levels,
+                keep_tag,
+            )
+        })
+        .map_err(|err| decode_err_to_py(py, err))?;
+    Ok(split
+        .into_iter()
+        .map(|(tag, bytes)| (tag, PyBytes::new(py, &bytes)))
+        .collect())
+}
+
+/// Losslessly slices blocks `[start_block, end_block)` from a single-series or untagged group.
+#[pyfunction]
+#[pyo3(signature = (payload, start_block, end_block, layout, flush, zstd_levels))]
+fn slice_group_blocks<'py>(
+    py: Python<'py>,
+    payload: &[u8],
+    start_block: usize,
+    end_block: usize,
+    layout: &str,
+    flush: bool,
+    zstd_levels: Vec<i32>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
+    let out = py
+        .detach(|| {
+            group::slice_group_blocks(payload, start_block, end_block, layout, flush, &zstd_levels)
+        })
+        .map_err(|err| decode_err_to_py(py, err))?;
+    Ok(PyBytes::new(py, &out))
+}
+
+/// Losslessly concatenates one or more non-overlapping single-series (or untagged) block groups.
+#[pyfunction]
+#[pyo3(signature = (payloads, layout, flush, zstd_levels))]
+fn concat_groups<'py>(
+    py: Python<'py>,
+    payloads: Vec<Bound<'py, PyBytes>>,
+    layout: &str,
+    flush: bool,
+    zstd_levels: Vec<i32>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
+    let slices: Vec<&[u8]> = payloads.iter().map(|b| b.as_bytes()).collect();
+    let out = py
+        .detach(|| group::concat_groups(&slices, layout, flush, &zstd_levels))
+        .map_err(|err| decode_err_to_py(py, err))?;
+    Ok(PyBytes::new(py, &out))
+}
+
 /// Registers the `fluxcode_rs` Python extension functions and policy constants.
 #[pymodule]
 fn fluxcode_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(decode_group, m)?)?;
     m.add_function(wrap_pyfunction!(encode_group, m)?)?;
     m.add_function(wrap_pyfunction!(encode_tagged_group, m)?)?;
+    m.add_function(wrap_pyfunction!(split_tagged_group, m)?)?;
+    m.add_function(wrap_pyfunction!(slice_group_blocks, m)?)?;
+    m.add_function(wrap_pyfunction!(concat_groups, m)?)?;
     m.add_function(wrap_pyfunction!(update_group, m)?)?;
     m.add_function(wrap_pyfunction!(encode_time_blocks, m)?)?;
     m.add_function(wrap_pyfunction!(update_time_blocks, m)?)?;

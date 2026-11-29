@@ -59,6 +59,7 @@ Typical usage:
 """
 
 from ._api import (
+    concat,
     decode,
     decode_group,
     encode,
@@ -67,13 +68,16 @@ from ._api import (
     encode_tagged,
     encode_time_blocks,
     replace_time_blocks,
+    split_tagged,
     update,
     update_time_blocks,
+    upsert,
 )
 from ._sizing import (
     DEFAULT_PREFERRED_DURATIONS,
     DEFAULT_TIME_BLOCK_SIZING,
     TimeBlockSizing,
+    contiguous_ranges,
     time_block_sizes,
 )
 from ._types import (
@@ -101,6 +105,8 @@ __all__ = [
     "TimeBlockSizing",
     "TimeUnit",
     "UpdatedGroup",
+    "concat",
+    "contiguous_ranges",
     "decode",
     "decode_group",
     "encode",
@@ -109,9 +115,11 @@ __all__ = [
     "encode_tagged",
     "encode_time_blocks",
     "replace_time_blocks",
+    "split_tagged",
     "time_block_sizes",
     "update",
     "update_time_blocks",
+    "upsert",
 ]
 
 __version__: str = "0.1.0"

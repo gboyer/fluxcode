@@ -186,6 +186,28 @@ def replace_time_blocks(
     npt.NDArray[np.float64],
     npt.NDArray[np.int64] | None,
 ]: ...
+def split_tagged_group(
+    payload: bytes,
+    tags: list[str] | None,
+    layout: str,
+    flush: bool,
+    zstd_levels: Sequence[int],
+    keep_tag: bool,
+) -> list[tuple[str, bytes]]: ...
+def slice_group_blocks(
+    payload: bytes,
+    start_block: int,
+    end_block: int,
+    layout: str,
+    flush: bool,
+    zstd_levels: Sequence[int],
+) -> bytes: ...
+def concat_groups(
+    payloads: list[bytes],
+    layout: str,
+    flush: bool,
+    zstd_levels: Sequence[int],
+) -> bytes: ...
 def snap_ticks(
     ticks: npt.NDArray[np.int64],
     block_sizes: npt.NDArray[np.int64],

@@ -175,3 +175,94 @@ def time_block_sizes(
     """
     ticks, unit_code = _args.as_ticks(times, time_unit)
     return ticks_to_block_sizes(ticks, unit_code, sizing)
+
+
+def _to_nonneg_duration_ticks(value: DurationLike, unit_code: int, name: str) -> int:
+    """Converts a non-negative duration (including 0) into ticks in ``unit_code``."""
+    if isinstance(value, np.timedelta64):
+        if not np.isnat(value) and int(value.astype(np.int64)) == 0:
+            return 0
+        return _args.to_ticks(value, unit_code, name, duration=True)
+    if isinstance(value, (int, np.integer)) and not isinstance(value, (bool, np.bool_)):
+        if int(value) == 0:
+            return 0
+        return _args.to_ticks(value, unit_code, name, duration=True)
+    if hasattr(value, "total_seconds") and getattr(value, "total_seconds")() == 0:
+        return 0
+    return _args.to_ticks(value, unit_code, name, duration=True)
+
+
+def contiguous_ranges(
+    times: npt.ArrayLike,
+    *,
+    max_gap: DurationLike | None = None,
+    deadband: DurationLike | None = None,
+    time_unit: TimeUnit | None = None,
+) -> np.ndarray:
+    """Finds contiguous time regions covered by ``times`` as half-open ``[start, end)``
+    ranges, suitable for passing as ``delete_ranges`` to ``update_time_blocks`` or
+    ``upsert``.
+
+    Adjacent samples separated by more than ``max_gap`` start a new region. Each
+    region's outer boundaries are padded by ``deadband`` on both sides (so shifted or
+    jittered existing samples inside the backfill window are cleanly replaced instead
+    of interleaved), and overlapping padded regions are merged.
+
+    When ``max_gap`` or ``deadband`` is omitted, both are inferred from the median
+    positive inter-sample interval ``dt`` of ``times``: ``max_gap = 2.5 * dt`` and
+    ``deadband = 0.5 * dt``.
+
+    Args:
+        times: 1D non-decreasing timestamps (``datetime64[s|ms|us|ns]``, or integer
+            ticks with ``time_unit``).
+        max_gap: Optional maximum interval between consecutive samples in the same
+            contiguous region.
+        deadband: Optional non-negative padding applied to both edges of each region.
+        time_unit: Unit of integer timestamps; must be None for ``datetime64`` times.
+
+    Returns:
+        2D ``datetime64`` array of shape ``(k, 2)`` containing disjoint, sorted
+        ``[start, end)`` ranges in the timestamps' unit.
+    """
+    ticks, unit_code = _args.as_ticks(times, time_unit)
+    dt_dtype = np.dtype(f"datetime64[{_format.TIME_UNIT_NAMES[unit_code]}]")
+    n = ticks.shape[0]
+    if n == 0:
+        return np.empty((0, 2), dtype=dt_dtype)
+    if n > 1:
+        bad = np.flatnonzero(ticks[1:] < ticks[:-1])
+        if bad.shape[0]:
+            raise _args.decrease_error(ticks, int(bad[0]) + 1)
+
+    diffs = np.diff(ticks) if n > 1 else np.empty(0, np.int64)
+    pos = diffs[diffs > 0]
+    cadence = int(np.median(pos)) if pos.shape[0] else 0
+
+    if max_gap is not None:
+        gap_ticks = _args.to_ticks(max_gap, unit_code, "max_gap", duration=True)
+    else:
+        gap_ticks = max(1, (5 * cadence) // 2) if cadence > 0 else 0
+
+    if deadband is not None:
+        pad_ticks = _to_nonneg_duration_ticks(deadband, unit_code, "deadband")
+    else:
+        pad_ticks = cadence // 2
+
+    if n > 1 and gap_ticks > 0:
+        splits = np.flatnonzero(diffs > gap_ticks) + 1
+    else:
+        splits = np.empty(0, np.int64)
+
+    starts_idx = np.concatenate(([0], splits))
+    ends_idx = np.concatenate((splits, [n]))
+
+    merged: list[tuple[int, int]] = []
+    for s_idx, e_idx in zip(starts_idx.tolist(), ends_idx.tolist(), strict=True):
+        r0 = int(ticks[s_idx]) - pad_ticks
+        r1 = int(ticks[e_idx - 1]) + pad_ticks + 1
+        if merged and r0 <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], r1))
+        else:
+            merged.append((r0, r1))
+
+    return np.array(merged, dtype=np.int64).view(dt_dtype)

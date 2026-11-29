@@ -1,0 +1,194 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Garry Boyer
+"""Tests for lossless container ops (split_tagged, concat), upsert, and contiguous_ranges."""
+
+import numpy as np
+import pytest
+
+import fluxcode
+from fluxcode import Params, SeriesInput, TimeBlockSizing
+from fluxcode._reference_decoder import decode_group as ref_decode_group
+
+T0 = np.datetime64("2026-06-01T00:00:00", "ms")
+MS = np.timedelta64(1, "ms")
+SEC = np.timedelta64(1, "s")
+
+
+def test_split_tagged_lossless_and_bit_identical():
+    """split_tagged demuxes every series bit-identically without re-quantizing."""
+    rng = np.random.default_rng(7)
+    t_a = T0 + np.arange(250, dtype=np.int64) * 1000 * MS
+    t_b = T0 + (np.cumsum(rng.integers(10, 500, 180)) * MS)
+    t_c = np.empty(0, dtype="datetime64[ms]")
+
+    x_a = np.round(20.0 + np.sin(np.arange(250) * 0.05), 2)
+    x_a[10] = np.nan
+    x_a[20] = -9999.0
+    x_a[21] = -9999.0
+    x_b = rng.normal(100.0, 2.5, 180)
+    x_b[0] = np.inf
+    x_b[50] = -np.inf
+    x_c = np.empty(0, dtype=np.float64)
+
+    inputs = {
+        "TI-101": SeriesInput(x_a, t_a, [100, 0, 150], absolute_tolerance=0.0),
+        "PI-202": SeriesInput(x_b, t_b, [90, 90], absolute_tolerance=0.1),
+        "EMPTY": SeriesInput(x_c, t_c, []),
+    }
+    enc = fluxcode.encode_tagged(inputs, order="shape")
+    orig_series = fluxcode.decode_group(enc.payload).series()
+
+    # Full split keeping tags
+    split = fluxcode.split_tagged(enc.payload, keep_tag=True)
+    assert set(split) == {"TI-101", "PI-202", "EMPTY"}
+    for tag, payload in split.items():
+        for dec_fn in (fluxcode.decode_group, ref_decode_group):
+            dec = dec_fn(payload)
+            assert dec.tags == (tag,)
+            np.testing.assert_array_equal(dec.values, orig_series[tag].values)
+            np.testing.assert_array_equal(dec.times, orig_series[tag].times)
+            np.testing.assert_array_equal(dec.block_sizes, orig_series[tag].block_sizes)
+
+    # Subset split stripping tags
+    sub = fluxcode.split_tagged(enc.payload, tags=["PI-202", "TI-101"], keep_tag=False)
+    assert list(sub) == ["PI-202", "TI-101"]
+    for tag, payload in sub.items():
+        dec = fluxcode.decode_group(payload)
+        assert dec.tags is None
+        np.testing.assert_array_equal(dec.values, orig_series[tag].values)
+
+    # Errors
+    with pytest.raises(ValueError, match="unknown series tag"):
+        fluxcode.split_tagged(enc.payload, tags=["NOPE"])
+    untagged = fluxcode.encode_group(x_a, block_len=100, times=t_a).payload
+    with pytest.raises(ValueError, match="untagged"):
+        fluxcode.split_tagged(untagged)
+
+
+def test_concat_lossless_timed_and_untimed():
+    """concat splices non-overlapping payloads bit-identically and rejects overlaps."""
+    rng = np.random.default_rng(13)
+    # 3 timed chunks of a tagged series with escapes and varying cadences
+    chunks = []
+    expected_vals, expected_times, expected_sizes = [], [], []
+    base = T0
+    for i in range(3):
+        n = 120
+        x = rng.normal(50.0 + i * 10, 0.5, n)
+        if i == 1:
+            x[5] = np.nan
+            x[10] = 1e8
+        t = base + np.arange(n, dtype=np.int64) * 1000 * MS
+        base = t[-1] + 5000 * MS
+        enc = fluxcode.encode_blocks(
+            x, [60, 60], times=t, tag="TI-101", absolute_tolerance=0.02
+        )
+        dec = fluxcode.decode_group(enc.payload)
+        chunks.append(enc.payload)
+        expected_vals.append(dec.values)
+        assert dec.times is not None
+        expected_times.append(dec.times)
+        expected_sizes.append(dec.block_sizes)
+
+    combined = fluxcode.concat(chunks)
+    for dec_fn in (fluxcode.decode_group, ref_decode_group):
+        dec = dec_fn(combined)
+        assert dec.tags == ("TI-101",)
+        np.testing.assert_array_equal(dec.values, np.concatenate(expected_vals))
+        np.testing.assert_array_equal(dec.times, np.concatenate(expected_times))
+        np.testing.assert_array_equal(dec.block_sizes, np.concatenate(expected_sizes))
+
+    # Out-of-order / overlapping timestamps rejected
+    with pytest.raises(ValueError, match="non-overlapping"):
+        fluxcode.concat([chunks[1], chunks[0]])
+
+    # Mixed tags rejected
+    other = fluxcode.encode_group(
+        np.ones(10), block_len=10, times=T0 + np.arange(10) * SEC, tag="OTHER"
+    ).payload
+    with pytest.raises(ValueError, match="same tag"):
+        fluxcode.concat([chunks[0], other])
+
+    # Untimed concat works too
+    u1 = fluxcode.encode_group(np.arange(10.0), block_len=5).payload
+    u2 = fluxcode.encode_group(np.arange(10.0, 20.0), block_len=5).payload
+    uc = fluxcode.concat([u1, u2])
+    np.testing.assert_array_equal(fluxcode.decode_group(uc).values, np.arange(20.0))
+
+
+def test_contiguous_ranges_inferred_and_explicit():
+    """contiguous_ranges splits on gaps and pads outer boundaries."""
+    # Two 1-second contiguous bursts separated by a 10-second gap
+    t1 = T0 + np.arange(0, 5, dtype=np.int64) * 1000 * MS
+    t2 = T0 + np.arange(15, 20, dtype=np.int64) * 1000 * MS
+    t = np.concatenate([t1, t2])
+
+    # Inferred cadence = 1000ms -> deadband = 500ms, max_gap = 2500ms
+    ranges = fluxcode.contiguous_ranges(t)
+    assert ranges.shape == (2, 2)
+    assert ranges[0, 0] == T0 - 500 * MS
+    assert ranges[0, 1] == T0 + 4501 * MS
+    assert ranges[1, 0] == T0 + 14500 * MS
+    assert ranges[1, 1] == T0 + 19501 * MS
+
+    # Explicit deadband=0, large max_gap merges both into one range
+    merged = fluxcode.contiguous_ranges(
+        t, max_gap=np.timedelta64(20, "s"), deadband=np.timedelta64(0, "ms")
+    )
+    assert merged.shape == (1, 2)
+    assert merged[0, 0] == t[0]
+    assert merged[0, 1] == t[-1] + 1 * MS
+
+
+def test_upsert_carries_untouched_blocks_losslessly_and_replaces_shifted_backfill():
+    """upsert preserves untouched blocks verbatim and replaces shifted regions cleanly."""
+    rng = np.random.default_rng(99)
+    # 5 blocks of 60 seconds each (1 Hz), stored with a coarse tolerance (0.5)
+    t_all = T0 + np.arange(300, dtype=np.int64) * 1000 * MS
+    x_all = 20.0 + 5.0 * np.sin(np.arange(300) * 0.03) + rng.normal(0, 0.05, 300)
+    base = fluxcode.encode_blocks(
+        x_all,
+        [60, 60, 60, 60, 60],
+        Params(noise_floor_sigma=0.0),
+        times=t_all,
+        tag="TI-101",
+        absolute_tolerance=0.5,
+    ).payload
+    base_dec = fluxcode.decode_group(base)
+
+    # Shifted backfill in block 2 (t = 130s..149s shifted by +12ms)
+    t_fix = T0 + (np.arange(130, 150, dtype=np.int64) * 1000 + 12) * MS
+    x_fix = np.full(20, 42.0)
+    ranges = fluxcode.contiguous_ranges(t_fix)
+
+    # Upsert with tight tolerance (0.0): untouched blocks 0, 1, 3, 4 MUST stay bit-identical
+    # to their original coarse-quantized values!
+    updated = fluxcode.upsert(
+        base,
+        x_fix,
+        t_fix,
+        Params(noise_floor_sigma=0.0),
+        delete_ranges=ranges,
+        start_time=T0,
+        end_time=T0 + 300 * SEC,
+        block_sizing=TimeBlockSizing(preferred_size=60),
+        absolute_tolerance=0.0,
+    )
+    upd_dec = fluxcode.decode_group(updated)
+    assert upd_dec.tags == ("TI-101",)
+    # Blocks 0 & 1 (first 120 samples) and blocks 3 & 4 (last 120 samples) are untouched
+    np.testing.assert_array_equal(upd_dec.values[:120], base_dec.values[:120])
+    np.testing.assert_array_equal(upd_dec.values[-120:], base_dec.values[-120:])
+    # Total sample count unchanged (20 shifted samples replaced 20 old samples, no interleaving!)
+    assert upd_dec.values.size == 300
+    assert upd_dec.times is not None
+    # Verify the replacement samples took effect
+    in_fix = (upd_dec.times >= t_fix[0]) & (upd_dec.times <= t_fix[-1])
+    assert int(in_fix.sum()) == 20
+    np.testing.assert_array_equal(upd_dec.values[in_fix], x_fix)
+
+    # Out-of-bounds start_time / end_time rejected
+    with pytest.raises(ValueError, match="start_time"):
+        fluxcode.upsert(base, [1.0], [T0 - 1 * MS], start_time=T0)
+    with pytest.raises(ValueError, match="end_time"):
+        fluxcode.upsert(base, [1.0], [T0 + 300 * SEC], end_time=T0 + 300 * SEC)

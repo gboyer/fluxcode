@@ -710,6 +710,238 @@ pub fn splice_body(
     Ok((out_body, layout))
 }
 
+/// One contiguous range of blocks `[start_block, end_block)` to copy verbatim from a normalized
+/// byte-plane body into a new body.
+pub struct BlockSlice<'a> {
+    /// Normalized byte-plane body (with `group_time_step` already unscaled).
+    pub body: &'a [u8],
+    /// Layout of `body`.
+    pub layout: &'a BodyLayout,
+    /// Per-block flags of `body`.
+    pub block_flags: &'a [u8],
+    /// Per-block sample counts of `body`.
+    pub block_sizes: &'a [i64],
+    /// Absolute per-block start timestamps of `body` (`None` when untimed).
+    pub time_starts: Option<&'a [i64]>,
+    /// Escaped float64 values trailer of `body`.
+    pub escaped_values: &'a [f64],
+    /// Cumulative escape offsets per block (`len == num_blocks + 1`).
+    pub escape_offsets: &'a [usize],
+    /// First block index to copy (inclusive).
+    pub start_block: usize,
+    /// Last block index to copy (exclusive).
+    pub end_block: usize,
+}
+
+/// Copies contiguous block ranges from one or more normalized byte-plane bodies verbatim into a
+/// single new byte-plane body (including escaped values), re-anchoring `time_starts` across slice
+/// boundaries without decoding or re-quantizing any samples.
+pub fn copy_block_ranges(slices: &[BlockSlice<'_>], has_time: bool) -> (Vec<u8>, BodyLayout) {
+    let num_blocks: usize = slices.iter().map(|s| s.end_block - s.start_block).sum();
+    let mut out_flags = Vec::with_capacity(num_blocks);
+    let mut out_sizes = Vec::with_capacity(num_blocks);
+    let mut total_escaped = 0usize;
+    for sl in slices {
+        out_flags.extend_from_slice(&sl.block_flags[sl.start_block..sl.end_block]);
+        out_sizes.extend_from_slice(&sl.block_sizes[sl.start_block..sl.end_block]);
+        total_escaped += sl.escape_offsets[sl.end_block] - sl.escape_offsets[sl.start_block];
+    }
+
+    let out_layout = compute_body_layout(&out_flags, &out_sizes);
+    let core_size = body_byte_size(num_blocks, &out_layout, has_time);
+    let escaped_bytes = BYTES_PER_ESCAPED_VALUE * total_escaped;
+    let mut out_body = vec![0u8; core_size + escaped_bytes];
+
+    let dst_plane_bytes = out_layout.total_plane_bytes();
+    let dst_code_bytes = out_layout.total_code_plane_bytes();
+    let dst_tlow_bytes = out_layout.total_time_low_bytes();
+    let dst_thigh_bytes = out_layout.total_time_high_bytes();
+
+    let dst_res_start = residual_start(num_blocks, has_time);
+    let dst_code_start = sample_code_planes_start(num_blocks, dst_plane_bytes, has_time);
+    let dst_tlow_start = if has_time {
+        time_low_planes_start(num_blocks, dst_plane_bytes, dst_code_bytes)
+    } else {
+        0
+    };
+    let dst_thigh_start = if has_time {
+        time_high_planes_start(num_blocks, dst_plane_bytes, dst_code_bytes, dst_tlow_bytes)
+    } else {
+        0
+    };
+    let dst_starts_col = time_starts_start(num_blocks);
+
+    let mut dst_block = 0usize;
+    let mut previous_start = 0i64;
+    let mut seen_nonempty = false;
+    let mut out_escaped = Vec::with_capacity(total_escaped);
+
+    for sl in slices {
+        let run_len = sl.end_block - sl.start_block;
+        if run_len == 0 {
+            continue;
+        }
+        let src_num_blocks = sl.block_sizes.len();
+        let src_plane_bytes = sl.layout.total_plane_bytes();
+        let src_code_bytes = sl.layout.total_code_plane_bytes();
+        let src_tlow_bytes = sl.layout.total_time_low_bytes();
+        let src_thigh_bytes = sl.layout.total_time_high_bytes();
+
+        // 1. Metadata columns.
+        let fields = [
+            (0usize, 0usize, 1usize),
+            (
+                block_sizes_start(num_blocks),
+                block_sizes_start(src_num_blocks),
+                BYTES_PER_SIZE,
+            ),
+            (
+                grid_exponents_start(num_blocks),
+                grid_exponents_start(src_num_blocks),
+                BYTES_PER_EXPONENT,
+            ),
+            (
+                grid_scales_start(num_blocks),
+                grid_scales_start(src_num_blocks),
+                BYTES_PER_SCALE,
+            ),
+            (
+                block_anchors_start(num_blocks),
+                block_anchors_start(src_num_blocks),
+                BYTES_PER_ANCHOR,
+            ),
+            (
+                if has_time {
+                    time_starts_start(num_blocks)
+                } else {
+                    0
+                },
+                if has_time {
+                    time_starts_start(src_num_blocks)
+                } else {
+                    0
+                },
+                if has_time { TIME_BYTES_PER_BLOCK } else { 0 },
+            ),
+        ];
+        let n_fields = if has_time { 6 } else { 5 };
+        for &(dst_field, src_field, num_planes) in &fields[..n_fields] {
+            for plane_idx in 0..num_planes {
+                let d = dst_field + plane_idx * num_blocks + dst_block;
+                let s = src_field + plane_idx * src_num_blocks + sl.start_block;
+                out_body[d..d + run_len].copy_from_slice(&sl.body[s..s + run_len]);
+            }
+        }
+
+        // Re-anchor the first non-empty block of this slice in the output time_starts chain.
+        if let Some(src_starts) = sl.time_starts {
+            let mut last_nonempty: Option<usize> = None;
+            for offset in 0..run_len {
+                let src_b = sl.start_block + offset;
+                if sl.block_sizes[src_b] != 0 {
+                    if last_nonempty.is_none() {
+                        let start = src_starts[src_b];
+                        let stored = if seen_nonempty {
+                            (start as u64).wrapping_sub(previous_start as u64) as i64
+                        } else {
+                            start
+                        };
+                        put_int64(
+                            &mut out_body,
+                            dst_starts_col,
+                            num_blocks,
+                            dst_block + offset,
+                            stored,
+                        );
+                    }
+                    last_nonempty = Some(src_b);
+                }
+            }
+            if let Some(last_b) = last_nonempty {
+                previous_start = src_starts[last_b];
+                seen_nonempty = true;
+            }
+        }
+
+        // 2. Per-sample residual, sample-code, and time-residual planes.
+        let src_res_start = residual_start(src_num_blocks, has_time);
+        let run_plane_bytes = sl.layout.plane_byte_offsets[sl.end_block]
+            - sl.layout.plane_byte_offsets[sl.start_block];
+        copy_2d_columns(
+            &mut out_body
+                [dst_res_start..dst_res_start + RESIDUAL_BYTES_PER_PLANE_BYTE * dst_plane_bytes],
+            SAMPLES_PER_PLANE_BYTE * dst_plane_bytes,
+            SAMPLES_PER_PLANE_BYTE * out_layout.plane_byte_offsets[dst_block],
+            &sl.body
+                [src_res_start..src_res_start + RESIDUAL_BYTES_PER_PLANE_BYTE * src_plane_bytes],
+            SAMPLES_PER_PLANE_BYTE * src_plane_bytes,
+            SAMPLES_PER_PLANE_BYTE * sl.layout.plane_byte_offsets[sl.start_block],
+            2,
+            SAMPLES_PER_PLANE_BYTE * run_plane_bytes,
+        );
+
+        let src_code_start = sample_code_planes_start(src_num_blocks, src_plane_bytes, has_time);
+        copy_2d_columns(
+            &mut out_body
+                [dst_code_start..dst_code_start + CODE_BYTES_PER_PLANE_BYTE * dst_code_bytes],
+            dst_code_bytes,
+            out_layout.code_plane_offsets[dst_block],
+            &sl.body[src_code_start..src_code_start + CODE_BYTES_PER_PLANE_BYTE * src_code_bytes],
+            src_code_bytes,
+            sl.layout.code_plane_offsets[sl.start_block],
+            2,
+            sl.layout.code_plane_offsets[sl.end_block]
+                - sl.layout.code_plane_offsets[sl.start_block],
+        );
+
+        if has_time {
+            let src_tlow_start =
+                time_low_planes_start(src_num_blocks, src_plane_bytes, src_code_bytes);
+            let src_thigh_start = time_high_planes_start(
+                src_num_blocks,
+                src_plane_bytes,
+                src_code_bytes,
+                src_tlow_bytes,
+            );
+            copy_2d_columns(
+                &mut out_body[dst_tlow_start..dst_tlow_start + TIME_LOW_PLANES * dst_tlow_bytes],
+                dst_tlow_bytes,
+                out_layout.time_low_offsets[dst_block],
+                &sl.body[src_tlow_start..src_tlow_start + TIME_LOW_PLANES * src_tlow_bytes],
+                src_tlow_bytes,
+                sl.layout.time_low_offsets[sl.start_block],
+                TIME_LOW_PLANES,
+                sl.layout.time_low_offsets[sl.end_block]
+                    - sl.layout.time_low_offsets[sl.start_block],
+            );
+            copy_2d_columns(
+                &mut out_body[dst_thigh_start..dst_thigh_start + TIME_LOW_PLANES * dst_thigh_bytes],
+                dst_thigh_bytes,
+                out_layout.time_high_offsets[dst_block],
+                &sl.body[src_thigh_start..src_thigh_start + TIME_LOW_PLANES * src_thigh_bytes],
+                src_thigh_bytes,
+                sl.layout.time_high_offsets[sl.start_block],
+                TIME_LOW_PLANES,
+                sl.layout.time_high_offsets[sl.end_block]
+                    - sl.layout.time_high_offsets[sl.start_block],
+            );
+        }
+
+        // 3. Escaped float64 values.
+        let esc0 = sl.escape_offsets[sl.start_block];
+        let esc1 = sl.escape_offsets[sl.end_block];
+        out_escaped.extend_from_slice(&sl.escaped_values[esc0..esc1]);
+
+        dst_block += run_len;
+    }
+
+    if !out_escaped.is_empty() {
+        write_escaped_values(&out_escaped, &mut out_body[core_size..]);
+    }
+
+    (out_body, out_layout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
