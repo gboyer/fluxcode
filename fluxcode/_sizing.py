@@ -54,7 +54,8 @@ class TimeBlockSizing:
     def __post_init__(self) -> None:
         if not (is_int(self.preferred_size) and self.preferred_size >= 1):
             raise ValueError(
-                f"preferred_size must be a positive integer, got {self.preferred_size!r}"
+                "preferred_size must be a positive integer, "
+                f"got {self.preferred_size!r}"
             )
         if not (
             is_int(self.max_block_len)
@@ -73,7 +74,7 @@ class TimeBlockSizing:
 
 
 DEFAULT_TIME_BLOCK_SIZING: TimeBlockSizing = TimeBlockSizing()
-"""Default ``TimeBlockSizing`` (target 1,000 samples on the standard duration ladder)."""
+"""Default ``TimeBlockSizing`` (target 1,000 samples on the standard ladder)."""
 
 
 def _bucket_counts(ticks: np.ndarray, duration_ticks: int) -> np.ndarray:
@@ -105,21 +106,48 @@ def _split_oversized(counts: np.ndarray, max_block_len: int) -> np.ndarray:
     return np.array(out, np.int64)
 
 
-def ticks_to_block_sizes(
-    ticks: np.ndarray, unit_code: int, sizing: TimeBlockSizing
-) -> np.ndarray:
-    """Computes epoch-aligned block sizes for a validated 1D int64 ``ticks`` array."""
+def _validate_ticks_1d(ticks: np.ndarray) -> None:
+    """Checks that ``ticks`` is 1-D, has no NaT (INT64_MIN), and is non-decreasing."""
+    if ticks.ndim != 1:
+        raise ValueError(f"times must be 1-D, got shape {ticks.shape}")
     n = ticks.shape[0]
     if n == 0:
-        return np.empty(0, np.int64)
+        return
     if n > 1:
         bad = np.flatnonzero(ticks[1:] < ticks[:-1])
         if bad.shape[0]:
             raise _args.decrease_error(ticks, int(bad[0]) + 1)
+    if int(ticks[0]) == _format.INT64_MIN:
+        raise ValueError("times contain NaT")
+
+
+def _to_pos_duration_ticks(value: DurationLike, unit_code: int, name: str) -> int:
+    """Converts a strictly positive duration into ticks in ``unit_code``."""
+    ticks = _args.to_ticks(value, unit_code, name, duration=True)
+    if ticks <= 0:
+        raise ValueError(f"{name} must be positive, got {value!r}")
+    return ticks
+
+
+def _to_nonneg_duration_ticks(value: DurationLike, unit_code: int, name: str) -> int:
+    """Converts a non-negative duration (including 0) into ticks in ``unit_code``."""
+    ticks = _args.to_ticks(value, unit_code, name, duration=True)
+    if ticks < 0:
+        raise ValueError(f"{name} must be non-negative, got {value!r}")
+    return ticks
+
+
+def ticks_to_block_sizes(
+    ticks: np.ndarray, unit_code: int, sizing: TimeBlockSizing
+) -> np.ndarray:
+    """Computes epoch-aligned block sizes for a validated 1D int64 ``ticks`` array."""
+    _validate_ticks_1d(ticks)
+    if ticks.shape[0] == 0:
+        return np.empty(0, np.int64)
 
     durations = sorted(
         {
-            _args.to_ticks(d, unit_code, "preferred_durations", duration=True)
+            _to_pos_duration_ticks(d, unit_code, "preferred_durations")
             for d in sizing.preferred_durations
         }
     )
@@ -167,29 +195,14 @@ def time_block_sizes(
         times: 1D non-decreasing timestamps (``datetime64[s|ms|us|ns]``, or integer
             ticks with ``time_unit``).
         sizing: ``TimeBlockSizing`` configuration.
-        time_unit: Unit of integer timestamps (``'s'``, ``'ms'``, ``'us'``, or ``'ns'``);
-            must be None for ``datetime64`` times.
+        time_unit: Unit of integer timestamps ('s', 'ms', 'us', or 'ns'); must be None
+            for ``datetime64`` times.
 
     Returns:
         1D int64 array of non-empty block sizes summing to ``len(times)``.
     """
     ticks, unit_code = _args.as_ticks(times, time_unit)
     return ticks_to_block_sizes(ticks, unit_code, sizing)
-
-
-def _to_nonneg_duration_ticks(value: DurationLike, unit_code: int, name: str) -> int:
-    """Converts a non-negative duration (including 0) into ticks in ``unit_code``."""
-    if isinstance(value, np.timedelta64):
-        if not np.isnat(value) and int(value.astype(np.int64)) == 0:
-            return 0
-        return _args.to_ticks(value, unit_code, name, duration=True)
-    if isinstance(value, (int, np.integer)) and not isinstance(value, (bool, np.bool_)):
-        if int(value) == 0:
-            return 0
-        return _args.to_ticks(value, unit_code, name, duration=True)
-    if hasattr(value, "total_seconds") and getattr(value, "total_seconds")() == 0:
-        return 0
-    return _args.to_ticks(value, unit_code, name, duration=True)
 
 
 def contiguous_ranges(
@@ -216,7 +229,7 @@ def contiguous_ranges(
         times: 1D non-decreasing timestamps (``datetime64[s|ms|us|ns]``, or integer
             ticks with ``time_unit``).
         max_gap: Optional maximum interval between consecutive samples in the same
-            contiguous region.
+            contiguous region (must be positive).
         deadband: Optional non-negative padding applied to both edges of each region.
         time_unit: Unit of integer timestamps; must be None for ``datetime64`` times.
 
@@ -225,21 +238,27 @@ def contiguous_ranges(
         ``[start, end)`` ranges in the timestamps' unit.
     """
     ticks, unit_code = _args.as_ticks(times, time_unit)
+    _validate_ticks_1d(ticks)
     dt_dtype = np.dtype(f"datetime64[{_format.TIME_UNIT_NAMES[unit_code]}]")
     n = ticks.shape[0]
     if n == 0:
         return np.empty((0, 2), dtype=dt_dtype)
-    if n > 1:
-        bad = np.flatnonzero(ticks[1:] < ticks[:-1])
-        if bad.shape[0]:
-            raise _args.decrease_error(ticks, int(bad[0]) + 1)
+    if int(ticks[-1]) == _format.INT64_MAX:
+        raise ValueError(
+            "contiguous_ranges cannot form a half-open int64 range containing INT64_MAX"
+        )
 
-    diffs = np.diff(ticks) if n > 1 else np.empty(0, np.int64)
+    # Unsigned differences avoid signed int64 overflow across spans > INT64_MAX.
+    diffs = (
+        ticks[1:].astype(np.uint64) - ticks[:-1].astype(np.uint64)
+        if n > 1
+        else np.empty(0, np.uint64)
+    )
     pos = diffs[diffs > 0]
     cadence = int(np.median(pos)) if pos.shape[0] else 0
 
     if max_gap is not None:
-        gap_ticks = _args.to_ticks(max_gap, unit_code, "max_gap", duration=True)
+        gap_ticks = _to_pos_duration_ticks(max_gap, unit_code, "max_gap")
     else:
         gap_ticks = max(1, (5 * cadence) // 2) if cadence > 0 else 0
 
@@ -249,17 +268,19 @@ def contiguous_ranges(
         pad_ticks = cadence // 2
 
     if n > 1 and gap_ticks > 0:
-        splits = np.flatnonzero(diffs > gap_ticks) + 1
+        splits = np.flatnonzero(diffs > np.uint64(gap_ticks)) + 1
     else:
         splits = np.empty(0, np.int64)
 
     starts_idx = np.concatenate(([0], splits))
     ends_idx = np.concatenate((splits, [n]))
 
+    min_valid = _format.INT64_MIN + 1
+    max_valid = _format.INT64_MAX
     merged: list[tuple[int, int]] = []
     for s_idx, e_idx in zip(starts_idx.tolist(), ends_idx.tolist(), strict=True):
-        r0 = int(ticks[s_idx]) - pad_ticks
-        r1 = int(ticks[e_idx - 1]) + pad_ticks + 1
+        r0 = max(min_valid, int(ticks[s_idx]) - pad_ticks)
+        r1 = min(max_valid, int(ticks[e_idx - 1]) + pad_ticks + 1)
         if merged and r0 <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(merged[-1][1], r1))
         else:

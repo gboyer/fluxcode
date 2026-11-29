@@ -736,6 +736,9 @@ pub struct BlockSlice<'a> {
 /// Copies contiguous block ranges from one or more normalized byte-plane bodies verbatim into a
 /// single new byte-plane body (including escaped values), re-anchoring `time_starts` across slice
 /// boundaries without decoding or re-quantizing any samples.
+///
+/// Precondition: each `BlockSlice` must belong to a single series (no internal `time_starts` chain
+/// restarts within `[start_block, end_block)`).
 pub fn copy_block_ranges(slices: &[BlockSlice<'_>], has_time: bool) -> (Vec<u8>, BodyLayout) {
     let num_blocks: usize = slices.iter().map(|s| s.end_block - s.start_block).sum();
     let mut out_flags = Vec::with_capacity(num_blocks);
@@ -838,6 +841,7 @@ pub fn copy_block_ranges(slices: &[BlockSlice<'_>], has_time: bool) -> (Vec<u8>,
             let mut last_nonempty: Option<usize> = None;
             for offset in 0..run_len {
                 let src_b = sl.start_block + offset;
+                debug_assert!(offset == 0 || !sl.layout.restarts_chain(src_b));
                 if sl.block_sizes[src_b] != 0 {
                     if last_nonempty.is_none() {
                         let start = src_starts[src_b];

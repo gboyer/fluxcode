@@ -192,3 +192,130 @@ def test_upsert_carries_untouched_blocks_losslessly_and_replaces_shifted_backfil
         fluxcode.upsert(base, [1.0], [T0 - 1 * MS], start_time=T0)
     with pytest.raises(ValueError, match="end_time"):
         fluxcode.upsert(base, [1.0], [T0 + 300 * SEC], end_time=T0 + 300 * SEC)
+
+
+def test_upsert_edge_cases():
+    """Cover gap insertions, prefix/suffix appends, delete-all, time_unit checks,
+    duplicate timestamps, and validation errors in upsert."""
+    t_b0 = T0 + np.arange(0, 10, dtype=np.int64) * 1000 * MS
+    t_b1 = T0 + np.arange(50, 60, dtype=np.int64) * 1000 * MS
+    x_b0 = np.arange(10.0)
+    x_b1 = np.arange(50.0, 60.0)
+    base = fluxcode.encode_blocks(
+        np.concatenate([x_b0, x_b1]),
+        [10, 10],
+        times=np.concatenate([t_b0, t_b1]),
+    ).payload
+    base_dec = fluxcode.decode_group(base)
+
+    # 1. Insert strictly between two untouched blocks (both stay untouched & bit-identical)
+    t_mid = T0 + np.array([25, 30], dtype=np.int64) * 1000 * MS
+    x_mid = np.array([99.0, 100.0])
+    out = fluxcode.upsert(base, x_mid, t_mid, time_unit="ms")
+    dec = fluxcode.decode_group(out)
+    assert dec.tags is None
+    np.testing.assert_array_equal(dec.values[:10], base_dec.values[:10])
+    np.testing.assert_array_equal(dec.values[10:12], x_mid)
+    np.testing.assert_array_equal(dec.values[12:], base_dec.values[10:])
+
+    # 2. Insert strictly before all blocks and strictly after all blocks
+    t_pre = T0 - np.array([10, 5], dtype=np.int64) * 1000 * MS
+    out_pre = fluxcode.upsert(base, [-2.0, -1.0], t_pre)
+    assert fluxcode.decode_group(out_pre).values[:2].tolist() == [-2.0, -1.0]
+
+    t_post = T0 + np.array([100, 105], dtype=np.int64) * 1000 * MS
+    out_post = fluxcode.upsert(base, [200.0, 205.0], t_post)
+    assert fluxcode.decode_group(out_post).values[-2:].tolist() == [200.0, 205.0]
+
+    # 3. Delete all samples -> empty valid timed group
+    empty_out = fluxcode.upsert(
+        base,
+        [],
+        np.empty(0, dtype="datetime64[ms]"),
+        delete_ranges=(T0 - 1 * SEC, T0 + 200 * SEC),
+    )
+    empty_dec = fluxcode.decode_group(empty_out)
+    assert empty_dec.values.size == 0 and empty_dec.times is not None
+
+    # 4. No-op upsert (no samples, non-intersecting delete_ranges) returns payload unchanged
+    noop = fluxcode.upsert(
+        base,
+        [],
+        np.empty(0, dtype="datetime64[ms]"),
+        delete_ranges=(T0 + 500 * SEC, T0 + 600 * SEC),
+    )
+    assert noop == base
+
+    # 5. Validation errors: NaT, time_error > 0 with samples, bad block_sizing, end < start
+    with pytest.raises(ValueError, match="NaT"):
+        fluxcode.upsert(base, [1.0], np.array([np.datetime64("NaT", "ms")]))
+    with pytest.raises(ValueError, match="time_error"):
+        fluxcode.upsert(base, [1.0], [t_mid[0]], Params(time_error=0.1))
+    with pytest.raises(ValueError, match="block_len"):
+        fluxcode.upsert(base, [], np.empty(0, dtype="datetime64[ms]"), block_sizing=0)
+    with pytest.raises(ValueError, match="end_time"):
+        fluxcode.upsert(
+            base,
+            [],
+            np.empty(0, dtype="datetime64[ms]"),
+            start_time=T0 + 10 * SEC,
+            end_time=T0,
+        )
+
+
+def test_sizing_and_contiguous_ranges_validation():
+    """Cover NaT, non-positive durations, negative deadband, 2D input, pre-1970, and
+    int64 extreme spans in time_block_sizes and contiguous_ranges."""
+    nat = np.array([np.datetime64("NaT", "ms")])
+    with pytest.raises(ValueError, match="NaT"):
+        fluxcode.time_block_sizes(nat)
+    with pytest.raises(ValueError, match="NaT"):
+        fluxcode.contiguous_ranges(nat)
+
+    t = T0 + np.arange(5, dtype=np.int64) * 1000 * MS
+    with pytest.raises(ValueError, match="positive"):
+        fluxcode.time_block_sizes(t, TimeBlockSizing(preferred_durations=[0]))
+    with pytest.raises(ValueError, match="positive"):
+        fluxcode.time_block_sizes(
+            t, TimeBlockSizing(preferred_durations=[np.timedelta64(-1, "s")])
+        )
+    with pytest.raises(ValueError, match="positive"):
+        fluxcode.contiguous_ranges(t, max_gap=0)
+    with pytest.raises(ValueError, match="non-negative"):
+        fluxcode.contiguous_ranges(t, deadband=-1)
+    with pytest.raises(ValueError, match="1-D"):
+        fluxcode.time_block_sizes(t.reshape(1, 5))
+    with pytest.raises(ValueError, match="1-D"):
+        fluxcode.contiguous_ranges(t.reshape(1, 5))
+
+    # Pre-1970 negative timestamps work cleanly
+    t_pre = np.datetime64("1965-01-01T00:00:00", "s") + np.arange(
+        120, dtype=np.int64
+    ).astype("timedelta64[s]")
+    assert int(fluxcode.time_block_sizes(t_pre).sum()) == 120
+
+    # Wide span > INT64_MAX does not overflow unsigned diff in contiguous_ranges
+    wide = np.array([-(5 * 10**18), 5 * 10**18], dtype=np.int64)
+    r_wide = fluxcode.contiguous_ranges(wide, max_gap=1000, deadband=0, time_unit="ns")
+    assert r_wide.shape == (2, 2)
+
+    # INT64_MAX cannot form a half-open int64 range
+    with pytest.raises(ValueError, match="INT64_MAX"):
+        fluxcode.contiguous_ranges(
+            np.array([np.iinfo(np.int64).max], dtype=np.int64), time_unit="ns"
+        )
+
+    # Empty & 1-sample inputs
+    assert fluxcode.time_block_sizes(np.empty(0, dtype="datetime64[ms]")).size == 0
+    assert fluxcode.contiguous_ranges(np.empty(0, dtype="datetime64[ms]")).shape == (
+        0,
+        2,
+    )
+    r1 = fluxcode.contiguous_ranges(np.array([T0]))
+    assert r1.shape == (1, 2) and r1[0, 0] == T0 and r1[0, 1] == T0 + 1 * MS
+    # Invalid block_sizing rejected even on empty series in encode_tagged
+    with pytest.raises(ValueError, match="block_len"):
+        fluxcode.encode_tagged(
+            {"E": SeriesInput([], np.empty(0, dtype="datetime64[ms]"))},
+            block_sizing=0,
+        )

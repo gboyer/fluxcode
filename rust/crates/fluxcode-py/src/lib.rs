@@ -237,9 +237,20 @@ fn encode_tagged_group<'py>(
             "one tolerance_exp and tol_step per tag is required",
         ));
     }
-    if counts.iter().sum::<i64>() as usize != block_sizes.len()
-        || block_sizes.iter().any(|&b| b < 0)
-        || block_sizes.iter().sum::<i64>() as usize != samples.len()
+    let total_blocks = counts
+        .iter()
+        .try_fold(0usize, |acc, &c| {
+            usize::try_from(c).ok().and_then(|v| acc.checked_add(v))
+        })
+        .ok_or_else(|| PyValueError::new_err("series block counts overflow"))?;
+    let total_samples = block_sizes
+        .iter()
+        .try_fold(0usize, |acc, &b| {
+            usize::try_from(b).ok().and_then(|v| acc.checked_add(v))
+        })
+        .ok_or_else(|| PyValueError::new_err("block_sizes overflow"))?;
+    if total_blocks != block_sizes.len()
+        || total_samples != samples.len()
         || ticks_slice.is_some_and(|t| t.len() != samples.len())
     {
         return Err(PyValueError::new_err(
@@ -255,7 +266,7 @@ fn encode_tagged_group<'py>(
         noise_factor,
         target_bits,
         grids,
-        tolerance_exp: i16::MIN,
+        tolerance_exp: fluxcode_core::grids::NO_FLOOR_EXP,
         tol_step: 0.0,
     };
     let mut series = Vec::with_capacity(tags.len());

@@ -22,6 +22,7 @@ use crate::escapes::splice_escaped_values;
 use crate::format::{
     check_tag, compute_body_layout, SeriesTable, BLOCK_FLAG_IRREGULAR_TIME,
     BYTES_PER_ESCAPED_VALUE, MAX_BLOCKS, MAX_BLOCK_LEN, MAX_GROUP_SAMPLES, MAX_SERIES,
+    MAX_VALID_TIME_UNIT,
 };
 use crate::time::{
     encode_times, expand_times, read_time_columns, read_time_residuals, TimeEncodeError, INT64_MIN,
@@ -1008,6 +1009,9 @@ pub fn encode_tagged_group(
         )));
     }
     let timed = series[0].ticks.is_some();
+    if timed && !(1..=MAX_VALID_TIME_UNIT).contains(&time_unit) {
+        return Err(err(format!("invalid time_unit code {time_unit}")));
+    }
     let mut seen = std::collections::HashSet::with_capacity(series.len());
     for s in series {
         check_tag(s.tag).map_err(err)?;
@@ -1132,6 +1136,34 @@ pub fn encode_tagged_group(
     })
 }
 
+struct TimeMetadata {
+    starts: Vec<i64>,
+    steps: Vec<i64>,
+    refs: Vec<u64>,
+}
+
+/// Reads only the per-block time metadata (`starts`, `steps`, `refs`) without allocating a
+/// per-sample `residuals` buffer.
+fn read_parsed_time_metadata(parsed: &ParsedGroup) -> Result<TimeMetadata, DecodeError> {
+    let n = parsed.header.num_blocks;
+    let mut starts = vec![0i64; n];
+    let mut steps = vec![0i64; n];
+    let mut refs = vec![0u64; n];
+    read_time_columns(
+        &parsed.body,
+        &parsed.layout,
+        &mut starts,
+        &mut steps,
+        &mut refs,
+    )
+    .map_err(|e| DecodeError::InvalidFormat(e.message()))?;
+    Ok(TimeMetadata {
+        starts,
+        steps,
+        refs,
+    })
+}
+
 /// Normalizes a `ParsedGroup`'s body to byte-planes (zero-copy when already byte-planed).
 fn normalized_byte_plane_body<'a>(parsed: &'a ParsedGroup) -> std::borrow::Cow<'a, [u8]> {
     if parsed.header.byte_planes {
@@ -1194,12 +1226,12 @@ pub fn split_tagged_group(
 
     let has_time = parsed.has_time();
     let body_cow = normalized_byte_plane_body(&parsed);
-    let time_columns = if has_time {
-        Some(read_parsed_time_columns(&parsed, &[])?)
+    let time_starts_vec = if has_time {
+        Some(read_parsed_time_metadata(&parsed)?.starts)
     } else {
         None
     };
-    let time_starts = time_columns.as_ref().map(|tc| tc.starts.as_slice());
+    let time_starts = time_starts_vec.as_deref();
 
     let mut results = Vec::with_capacity(selected.len());
     for idx in selected {
@@ -1267,8 +1299,8 @@ pub fn slice_group_blocks(
     }
     let has_time = parsed.has_time();
     let body_cow = normalized_byte_plane_body(&parsed);
-    let time_columns = if has_time {
-        Some(read_parsed_time_columns(&parsed, &[])?)
+    let time_starts_vec = if has_time {
+        Some(read_parsed_time_metadata(&parsed)?.starts)
     } else {
         None
     };
@@ -1277,7 +1309,7 @@ pub fn slice_group_blocks(
         layout: &parsed.layout,
         block_flags: parsed.block_flags(),
         block_sizes: &parsed.block_sizes,
-        time_starts: time_columns.as_ref().map(|tc| tc.starts.as_slice()),
+        time_starts: time_starts_vec.as_deref(),
         escaped_values: &parsed.escaped_values,
         escape_offsets: &parsed.escape_offsets,
         start_block,
@@ -1344,7 +1376,7 @@ pub fn concat_groups(
 
     let mut total_blocks = 0usize;
     let mut total_samples = 0usize;
-    let mut time_cols_list: Vec<Option<EncodedTimeColumns>> = Vec::with_capacity(parsed_list.len());
+    let mut time_starts_list: Vec<Option<Vec<i64>>> = Vec::with_capacity(parsed_list.len());
     let mut prev_last_tick: Option<i64> = None;
 
     for parsed in &parsed_list {
@@ -1362,16 +1394,17 @@ pub fn concat_groups(
                 "all groups in concat must have the same tag (or all be untagged)".to_string(),
             ));
         }
-        total_blocks += parsed.block_sizes.len();
-        total_samples += parsed
-            .block_sizes
-            .iter()
-            .map(|&s| s as usize)
-            .sum::<usize>();
+        total_blocks = total_blocks.saturating_add(parsed.block_sizes.len());
+        total_samples = total_samples.saturating_add(parsed.header.num_samples);
+        check_group_counts(total_blocks, total_samples, None).map_err(err)?;
         if has_time {
-            let mut tc = read_parsed_time_columns(parsed, &[])?;
+            let TimeMetadata {
+                starts,
+                steps,
+                refs,
+            } = read_parsed_time_metadata(parsed)?;
             if let Some(first_b) = parsed.block_sizes.iter().position(|&s| s > 0) {
-                let first_start = tc.starts[first_b];
+                let first_start = starts[first_b];
                 if let Some(prev) = prev_last_tick {
                     if first_start < prev {
                         return Err(err(format!(
@@ -1384,31 +1417,36 @@ pub fn concat_groups(
                     .iter()
                     .rposition(|&s| s > 0)
                     .expect("has at least one non-empty block");
-                let last_t = last_ticks(parsed, &mut tc, &[last_b])?[0];
+                let last_t = if (parsed.block_flags()[last_b] & BLOCK_FLAG_IRREGULAR_TIME) == 0 {
+                    let count = (parsed.block_sizes[last_b] as i128) - 1;
+                    let delta = count * (steps[last_b] as i128) * (refs[last_b] as i128);
+                    (starts[last_b] as i128 + delta) as i64
+                } else {
+                    let mut tc = read_parsed_time_columns(parsed, &[last_b])?;
+                    last_ticks(parsed, &mut tc, &[last_b])?[0]
+                };
                 prev_last_tick = Some(last_t);
             }
-            time_cols_list.push(Some(tc));
+            time_starts_list.push(Some(starts));
         } else {
-            time_cols_list.push(None);
+            time_starts_list.push(None);
         }
     }
-
-    check_group_counts(total_blocks, total_samples, None).map_err(err)?;
 
     let body_cows: Vec<std::borrow::Cow<'_, [u8]>> =
         parsed_list.iter().map(normalized_byte_plane_body).collect();
     let mut slices = Vec::with_capacity(parsed_list.len());
-    for ((parsed, body_cow), tc) in parsed_list
+    for ((parsed, body_cow), starts_opt) in parsed_list
         .iter()
         .zip(body_cows.iter())
-        .zip(time_cols_list.iter())
+        .zip(time_starts_list.iter())
     {
         slices.push(BlockSlice {
             body: body_cow,
             layout: &parsed.layout,
             block_flags: parsed.block_flags(),
             block_sizes: &parsed.block_sizes,
-            time_starts: tc.as_ref().map(|t| t.starts.as_slice()),
+            time_starts: starts_opt.as_deref(),
             escaped_values: &parsed.escaped_values,
             escape_offsets: &parsed.escape_offsets,
             start_block: 0,

@@ -256,7 +256,7 @@ def split_tagged(
     effort: int = DEFAULT_EFFORT,
     keep_tag: bool = True,
 ) -> dict[str, bytes]:
-    """Losslessly demultiplexes a tagged block group into per-tag standalone payloads."""
+    """Losslessly demultiplexes a tagged group into per-tag standalone payloads."""
     effort_policy = _compress.EFFORTS[check_effort(effort)]
     tag_list = None if tags is None else list(tags)
     pairs = _compress._rust.split_tagged_group(
@@ -339,9 +339,11 @@ def upsert(
     _args.check_stored_time_unit(time_unit, unit_code)
     effort_policy = _compress.EFFORTS[check_effort(effort)]
     tol = check_absolute_tolerance(absolute_tolerance)
+    if not isinstance(block_sizing, TimeBlockSizing):
+        _args.fixed_sizes(0, block_sizing)
 
     new_vals = _args.as_series(samples, allow_empty=True)
-    new_ticks, _ = _args.as_ticks(times, time_unit, stored_unit=unit_code)
+    new_ticks, _ = _args.as_ticks(times, None, stored_unit=unit_code)
     if new_ticks.shape != (new_vals.shape[0],):
         raise ValueError(
             f"times must be 1-D with one entry per sample ({new_vals.shape[0]}), "
@@ -351,6 +353,8 @@ def upsert(
         bad = np.flatnonzero(new_ticks[1:] < new_ticks[:-1])
         if bad.shape[0]:
             raise _args.decrease_error(new_ticks, int(bad[0]) + 1)
+    if new_ticks.shape[0] and int(new_ticks[0]) == _format.INT64_MIN:
+        raise ValueError("times contain NaT")
     if new_vals.shape[0] > 0 and params.time_error > 0:
         raise ValueError("upsert stores new times exactly: params.time_error must be 0")
 
@@ -374,12 +378,12 @@ def upsert(
         if delete_ranges is None
         else _args.to_ranges(delete_ranges, unit_code)
     )
+    if new_vals.shape[0] == 0 and ranges.shape[0] == 0:
+        return payload
 
     old = decode(payload)
     assert old.times is not None
     tag = old.tags[0] if old.tags is not None else None
-    if new_vals.shape[0] == 0 and ranges.shape[0] == 0:
-        return payload
 
     old_vals = old.values
     old_ticks = old.times.view(np.int64)
@@ -393,6 +397,7 @@ def upsert(
     touched = np.zeros(num_blocks, dtype=np.bool_)
     b_start = np.zeros(num_blocks, dtype=np.int64)
     b_end = np.zeros(num_blocks, dtype=np.int64)
+    ranges_list = ranges.tolist()
     for b in range(num_blocks):
         sz = int(old_sizes[b])
         if sz == 0:
@@ -402,7 +407,7 @@ def upsert(
         b_start[b] = first_t
         b_end[b] = last_t
         # Overlaps any delete range [r0, r1)?
-        for r0, r1 in ranges.tolist():
+        for r0, r1 in ranges_list:
             if r0 <= last_t and r1 > first_t:
                 touched[b] = True
                 break
@@ -411,6 +416,9 @@ def upsert(
             hi = int(np.searchsorted(new_ticks, last_t, side="right"))
             if lo < hi:
                 touched[b] = True
+
+    if not np.any(touched) and new_ticks.shape[0] == 0:
+        return payload
 
     pieces: list[bytes] = []
     dirty_vals: list[np.ndarray] = []

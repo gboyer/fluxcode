@@ -121,7 +121,9 @@ Rust (`fluxcode-core`):
 
 - `encode_tagged_group(series: &[TaggedSeries], time_unit, time_error, params, …, order)` →
   `EncodedTaggedGroup { group: EncodedGroup, series_order }`, with
-  `TaggedSeries { tag, samples, block_sizes, ticks }` and `SeriesOrder::{Shape, Tag, Input}`.
+  `TaggedSeries { tag, samples, block_sizes, ticks, tolerance }` and `SeriesOrder::{Shape, Tag, Input}`.
+- `split_tagged_group`, `concat_groups`, and `slice_group_blocks` copy encoded block columns
+  verbatim via `body::copy_block_ranges` without decoding or re-quantizing.
 - `write_body_from_series` serializes directly from per-series columns in `series_order` without an
   intermediate group-sized column copy (collecting escaped values across series into one trailer).
 - `decode_group` returns `DecodedGroup { …, series: Option<SeriesTable> }`
@@ -129,9 +131,13 @@ Rust (`fluxcode-core`):
 
 Python (`fluxcode`):
 
-- `encode_tagged({tag: samples}, params, *, block_sizes={tag: sizes}, times={tag: times},
-  time_unit=None, order="shape") -> EncodedGroup`, with `tags` and `series_block_counts` in stored
-  order (per-block statistics are in stored block order).
+- `encode_tagged(series: Mapping[str, SeriesInput], params=Params(), *,
+  block_sizing=TimeBlockSizing(), time_unit=None, effort=4, order="shape") -> EncodedGroup`, with
+  `SeriesInput(values, times, block_sizes=None, absolute_tolerance=0.0)`, `tags`, and
+  `series_block_counts` in stored order (per-block statistics are in stored block order).
+- `split_tagged(payload, tags=None, *, effort=4, keep_tag=True) -> dict[str, bytes]`,
+  `concat(payloads, *, effort=4) -> bytes`, `upsert(...) -> bytes`, `time_block_sizes(...)`, and
+  `contiguous_ranges(...)`.
 - `encode_group(..., tag=...)`, `encode_blocks(..., tag=...)`, and `encode_time_blocks(...,
   tag=...)`: a tagged series is a one-series tagged group, so the tag survives round-trips and
   single-series updates; without `tag` the group is untagged, as today.

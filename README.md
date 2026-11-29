@@ -89,14 +89,18 @@ upd_tb = fluxcode.update_time_blocks(
 )
 assert fluxcode.decode_group(upd_tb.payload).block_sizes.tolist() == [1000] * 20
 
-# Multi-series tagged group: pack several series into one payload and read via lazy .series().
+# Multi-series tagged group: pack several timed series into one payload and read via lazy .series().
 tagged = fluxcode.encode_tagged(
-    {"TI-101": price, "PI-202": x[:5_000]},
-    block_sizes={"TI-101": [5_000], "PI-202": [2_500, 2_500]},
+    {
+        "TI-101": fluxcode.SeriesInput(price, ms[:5_000]),
+        "PI-202": fluxcode.SeriesInput(x[:5_000], ms[:5_000], absolute_tolerance=0.2),
+    },
 )
 assert np.array_equal(
     fluxcode.decode_group(tagged.payload).series()["TI-101"].values, price
 )
+# Demux losslessly into per-tag payloads (zero re-quantization):
+per_tag = fluxcode.split_tagged(tagged.payload)
 
 # Long series: encode() splits into block groups; decode() accepts EncodedSeries or payloads.
 series = fluxcode.encode(np.tile(x, 5), block_len=1000, blocks_per_group=60)
@@ -107,28 +111,34 @@ This prints `5.77 bits/sample, max error 0.125`: the σ = 1 noise triggers the n
 
 ## API overview
 
-All encode functions return per-block summary statistics alongside the compressed payload; decoding does not need them. A block group holds up to 65,535 blocks and 2²⁶ (67,108,864) samples.
+All encode functions return per-block summary statistics alongside the compressed payload; decoding does not need them. A block group holds up to 65,535 blocks and 2²⁶ (67,108,864) samples. All encode/update functions accept `effort=4` (`1–9`, container compression effort; never changes decoded values) and single-series encode/update functions accept `absolute_tolerance=0.0` (physical-unit error bound).
 
-- `encode_group(samples, params=Params(), *, block_len, times=None, time_unit=None, tag=None) -> EncodedGroup`
+- `encode_group(samples, params=Params(), *, block_len, times=None, time_unit=None, tag=None, absolute_tolerance=0.0, effort=4) -> EncodedGroup`
   Encodes a 1D series into fixed-size blocks (`1..65,535`; final block may be short). Pass `tag=` to store a series tag in the group. Returns `EncodedGroup(payload, block_min, block_max, block_mean, block_start_times, tags, series_block_counts)`.
-- `encode_blocks(samples, block_sizes, params=Params(), *, times=None, time_unit=None, tag=None) -> EncodedGroup`
+- `encode_blocks(samples, block_sizes, params=Params(), *, times=None, time_unit=None, tag=None, absolute_tolerance=0.0, effort=4) -> EncodedGroup`
   Encodes explicit block sizes (`0..65,535` each) from a flat sample array (like Arrow list arrays). Empty blocks get `NaN` stats and `NaT` start times; blocks of ≤ 8 samples skip analysis and use the finest step.
-- `encode_tagged(series, params=Params(), *, block_sizes, times=None, time_unit=None, order="shape") -> EncodedGroup`
-  Packs 1 to 65,535 tagged series into one block group (ordered by residual shape, tag, or input order), preserving bit-for-bit parity with encoding each series alone.
-- `encode_time_blocks(samples, times, params=Params(), *, start_time, block_duration, time_unit=None, tag=None) -> EncodedGroup`
-  Partitions timed samples into fixed-duration buckets `[start_time + b·block_duration, start_time + (b+1)·block_duration)`. `start_time` and `block_duration` are not stored in the payload; keep them alongside the group (e.g. in its storage key).
-- `encode(samples, params=Params(), *, block_len, blocks_per_group, times=None, time_unit=None) -> EncodedSeries`
+- `encode_tagged(series: Mapping[str, SeriesInput], params=Params(), *, block_sizing=TimeBlockSizing(), time_unit=None, effort=4, order="shape") -> EncodedGroup`
+  Packs 1 to 65,535 tagged timed series into one block group (ordered by residual shape, tag, or input order), preserving bit-for-bit parity with encoding each series alone. Each `SeriesInput(values, times, block_sizes=None, absolute_tolerance=0.0)` can specify explicit block sizes and its own physical-unit tolerance; otherwise `block_sizing` (epoch-aligned `TimeBlockSizing` or fixed `int` `block_len`) divides it automatically.
+- `encode_time_blocks(samples, times, params=Params(), *, start_time, block_duration, end_time=None, time_unit=None, tag=None, absolute_tolerance=0.0, effort=4) -> EncodedGroup`
+  Partitions timed samples into fixed-duration buckets `[start_time + b·block_duration, start_time + (b+1)·block_duration)` with optional strict `end_time` guard. `start_time` and `block_duration` are not stored in the payload; keep them alongside the group (e.g. in its storage key).
+- `encode(samples, params=Params(), *, block_len, blocks_per_group, times=None, time_unit=None, absolute_tolerance=0.0, effort=4) -> EncodedSeries`
   Splits a long series into multiple block groups, returning `EncodedSeries(groups)` with flattening properties `payloads`, `block_min`, `block_max`, `block_mean`, and `block_start_times`.
 - `decode_group(payload) -> DecodedGroup` / `decode(groups) -> list[DecodedGroup]`
   Returns `DecodedGroup(values, times, block_sizes, tags, series_block_counts)`. `times` is a `datetime64` array in the encoded unit (`s`, `ms`, `us`, or `ns`), or `None` if untimed. For tagged groups, `decoded.series()` returns a lazy zero-copy `Mapping[str, DecodedGroup]` view by tag.
-- `update(payload, blocks, params=Params(), *, times=None, time_unit=None) -> UpdatedGroup`
+- `split_tagged(payload, tags=None, *, effort=4, keep_tag=True) -> dict[str, bytes]` / `concat(payloads, *, effort=4) -> bytes`
+  Lossless container operations (zero decoding, zero re-quantization): demux a tagged group into per-tag payloads, or concatenate non-overlapping single-series payloads into one zstd frame.
+- `upsert(payload, samples, times, params=Params(), *, delete_ranges=None, start_time=None, end_time=None, block_sizing=TimeBlockSizing(), time_unit=None, absolute_tolerance=0.0, effort=4) -> bytes`
+  Timestamp-keyed upsert and range deletion for any timed single-series block group, carrying untouched blocks over verbatim without re-quantizing. Pair with `contiguous_ranges(times, *, max_gap=None, deadband=None)` to replace shifted/jittered backfill windows cleanly.
+- `update(payload, blocks, params=Params(), *, times=None, time_unit=None, absolute_tolerance=0.0, effort=4) -> UpdatedGroup`
   Replaces or appends whole blocks by index (`{index: samples}`) without decoding untouched blocks. Returns `UpdatedGroup(payload, indices, block_min, block_max, block_mean, block_start_times)` for the re-encoded blocks.
-- `update_time_blocks(payload, samples, times, params=Params(), *, start_time, block_duration, delete_ranges=None, time_unit=None) -> UpdatedGroup`
+- `update_time_blocks(payload, samples, times, params=Params(), *, start_time, block_duration, end_time=None, delete_ranges=None, time_unit=None, absolute_tolerance=0.0, effort=4) -> UpdatedGroup`
   Deletes samples in `delete_ranges` (`[start, end)` pairs) and upserts new samples (exact timestamps only; untouched blocks are carried over directly).
-- `replace_time_blocks(payload, blocks, samples, times, params=Params(), *, start_time, block_duration, time_unit=None) -> UpdatedGroup`
+- `replace_time_blocks(payload, blocks, samples, times, params=Params(), *, start_time, block_duration, end_time=None, time_unit=None, absolute_tolerance=0.0, effort=4) -> UpdatedGroup`
   Re-encodes the specified block indices from source samples; use this to update time-block groups when `time_error > 0`.
-- `Params`:
-  `min_quantize_bits=6`, `max_quantize_bits=16`, `diff_orders=frozenset({0, 1, 2, 3})`, `noise_floor_sigma=0.25`, `target_bits_per_sample=None`, `grids="rational"` (`"binary" | "decimal" | "rational"`), `effort=4` (`1–9`), `time_error=0.0` (`0–0.5`), `absolute_tolerance=0.0`. See [docs/TUNING.md](docs/TUNING.md) for the rationale behind the defaults.
+- `time_block_sizes(times, sizing=TimeBlockSizing(), *, time_unit=None) -> np.ndarray` / `contiguous_ranges(times, *, max_gap=None, deadband=None, time_unit=None) -> np.ndarray`
+  Epoch-aligned automatic time-block sizing (log-ratio distance to `preferred_size`, power-of-2 time subdivision on bursts) and contiguous region detection for shifted-timestamp backfills.
+- `Params` (scale-free fidelity policy):
+  `min_quantize_bits=6`, `max_quantize_bits=16`, `diff_orders=frozenset({0, 1, 2, 3})`, `noise_floor_sigma=0.25`, `target_bits_per_sample=None`, `grids="rational"` (`"binary" | "decimal" | "rational"`), `time_error=0.0` (`0–0.5`). See [docs/TUNING.md](docs/TUNING.md) for the rationale behind the defaults.
 
 Timestamps must be naive (store UTC) and non-decreasing; duplicate timestamps are allowed. Pass `datetime64[s|ms|us|ns]` directly, or integer ticks with `time_unit`.
 

@@ -7,19 +7,22 @@ into independent, self-describing block groups (storage rows) and decompressing 
 back. Encoding also returns per-block summary statistics (min, max, mean, and block
 start timestamps when timed), which decoding doesn't need.
 
-Blocks can have any size from 0 to 65,535 samples. Three ways to divide a series into
+Blocks can have any size from 0 to 65,535 samples. Four ways to divide a series into
 them:
 
 - encode_group / encode: fixed-size blocks of dense, regularly sampled data (the last
   block may be short).
 - encode_blocks: explicit block sizes.
-- encode_tagged: pack multiple tagged series into a single block group, each with
-  explicit block sizes, decoded via ``DecodedGroup.series()``.
+- encode_tagged: pack multiple tagged timed series (``SeriesInput``) into a single
+  block group with automatic epoch-aligned ``TimeBlockSizing`` or explicit block sizes,
+  decoded via ``DecodedGroup.series()`` or demuxed losslessly via ``split_tagged``.
 - encode_time_blocks / update_time_blocks: blocks of a fixed duration of time, for data
   that arrives incomplete or late.
 
-The functions come in three groups: encoding, decoding and updating. They validate their
-arguments and call _group (groups and blocks) or _time_blocks (time division).
+The functions come in four groups: encoding, decoding, updating (``update``,
+``update_time_blocks``, ``replace_time_blocks``, ``upsert``), and lossless container
+operations (``split_tagged``, ``concat``). They validate their arguments and call
+_group (groups and blocks) or _time_blocks (time division).
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -224,6 +227,8 @@ def encode_tagged(
         ``EncodedGroup`` with per-block statistics in stored block order, and the
         stored ``tags`` and ``series_block_counts``.
     """
+    if not isinstance(block_sizing, TimeBlockSizing):
+        _args.fixed_sizes(0, block_sizing)
     tags = list(series)
     arrays, sizes_list, ticks_list, tolerances = [], [], [], []
     unit_code: int | None = None
@@ -624,9 +629,9 @@ def replace_time_blocks(
         declared, the payload is returned as is.
 
     Raises:
-        ValueError: If the block group is corrupt or has no time axis, a sample is timed
-            outside the declared blocks or at/after end_time, the times decrease, a block
-            or the block group would hold too many samples, or the arguments are invalid.
+        ValueError: If the block group is corrupt or has no time axis, a sample is
+            timed outside the declared blocks or at/after end_time, the times decrease,
+            a block or group would hold too many samples, or the arguments are invalid.
         zstandard.ZstdError: If the zstd frame is corrupt.
     """
     return _time_blocks.replace_time_blocks(
