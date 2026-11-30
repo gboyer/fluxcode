@@ -7,9 +7,9 @@ How the `fluxcode` package encodes. The format it writes is specified in [SPEC.m
 - **Not format rules:** any writer of valid block groups conforms. This encoder's choices (the step,
   the anchor, the order, the time reference) are its own.
 - **API:**
-  - encoding: `encode_group`, `encode_blocks`, `encode_time_blocks`, `encode_tagged`, bulk `encode`;
+  - encoding: `encode_group`, `encode_blocks`, `encode_tagged`, bulk `encode`;
   - decoding: `decode_group`, bulk `decode`;
-  - updating: `update`, `update_time_blocks`, `replace_time_blocks`, `upsert`;
+  - updating: `update`, `upsert`;
   - lossless container ops & time helpers: `split_tagged`, `concat`, `time_block_sizes`, `contiguous_ranges`;
   - parameters & inputs: `Params`, `SeriesInput`, `TimeBlockSizing`.
 - **Related:**
@@ -142,14 +142,6 @@ Every block records its size (SPEC.md §2), so a series can be divided in whatev
   - The bulk `encode` splits a long series into block groups of `blocks_per_group` blocks (60 of
     1000 by default: one channel-minute at 1 kHz).
 - **Explicit sizes** (`encode_blocks`): one flat array of samples and each block's size.
-- **Fixed duration** (`encode_time_blocks`): block b holds the samples timed in
-  `[start + b·duration, start + (b+1)·duration)`.
-  - For irregular data, or data that arrives incomplete: a minute with no samples is an empty block.
-  - `update_time_blocks` later replaces what the block group holds in given time ranges, and
-    `replace_time_blocks` re-encodes whole blocks (§6).
-  - `start` and `duration` belong to the caller (typically the start is part of the block group's
-    storage key). The block group doesn't store them. Optional `end_time` enforces a strict
-    exclusive upper bound (`start_time <= t < end_time`).
 - **Epoch-aligned automatic sizing** (`TimeBlockSizing`, `time_block_sizes`, default for
   `encode_tagged` and `upsert`): picks a single epoch-aligned duration `D` from
   `preferred_durations` (default ladder `1s, 5s, 15s, 1m, 5m, 15m, 1h, 6h, 1D`) whose non-empty
@@ -224,8 +216,8 @@ The format stores a 2-bit code per non-finite sample (SPEC.md §4). The encoder:
   blocks, ns ticks on whole seconds): tank level 577 → 473 bytes a day (−18%), valve 461 → 355
   (−23%), dense tags −0.1 to −0.5%.
 - **Time error** (`time_error` = e > 0): each block's ticks are rounded before the analysis
-  above, once, from the values given (never again: `update_time_blocks` stores new times exactly,
-  and `replace_time_blocks` re-encodes whole blocks). The format is unchanged.
+  above, once, from the values given (never again: `upsert` stores new times exactly). The format
+  is unchanged.
   - **Which blocks:** a block of at least 3 ticks that isn't exactly regular. A regular block
     stores as cheaply as it can already, so rounding could only move its times (and blocks of 1
     or 2 ticks are regular).
@@ -292,22 +284,7 @@ The format stores a 2-bit code per non-finite sample (SPEC.md §4). The encoder:
       multiple of q/10 from the epoch.
   - **Rounding:** to the nearest point of the grid or lattice (ties up). The ticks' order is
     checked before rounding, which could hide a decrease.
-  - **Bounds:** in time blocks (`encode_time_blocks`, `replace_time_blocks`) each block's ticks
-    are clamped to its range, its end included: a tick that rounds up to (or past) the block's
-    end is set to the end itself, the next block's start, and stays in its block (its grid stays
-    whole; a block's last time can equal the next block's first). One that would round below the
-    block's start is raised to it. Clamping moves a tick back towards where it was, so the check
-    still holds, and blocks never cross.
-  - **Updates at a block's end.** `update_time_blocks` replaces and deletes by time, so it must
-    find a time stored at its block's end, although that time's block index is the next block's.
-    For each boundary it reaches (a new time on it, a range starting or ending on it), it reads
-    the last stored time of the block before (from the time columns of a regular block, the
-    residuals of an irregular one; no values) and, if it is the boundary, decodes that block too,
-    and doesn't treat it as covered by a range that stops at the boundary. A new sample at that
-    time goes to the block its time is in, the later one. Groups without a time error never hold
-    such a time, so they pay only those reads. A reader taking a time range by block index should
-    filter by time.
-  - **Order across blocks** (blocks without bounds): rounding keeps each block in order. Where a
+  - **Order across blocks:** rounding keeps each block in order. Where a
     block's first tick rounded below the ticks before it, the boundary gets a point m between the
     two ticks next to it as given; every earlier tick above m is lowered to it, and the block's
     ticks below m are raised to it (`clamp_block_boundaries`). Every earlier tick was given at or below
@@ -321,9 +298,6 @@ The format stores a 2-bit code per non-finite sample (SPEC.md §4). The encoder:
     two blocks' moves of it (a stored block's: e·1.02 times its mean interval). Re-sending a
     block's original times gives the original block group; larger overlaps are rejected as
     decreases.
-  - **`replace_time_blocks`** re-encodes the declared blocks from the samples given, as
-    `encode_time_blocks` would, each continuing the clock of the stored block before it: blocks
-    replaced in order give the same block group as one encode.
   - Measured sizes and times are in [TUNING.md](TUNING.md#time-error).
 - **Cost.**
   - A regular series costs only its per-block start, step and reference: about 65 bytes per
@@ -583,7 +557,7 @@ sensitive to jitter, and a jittered clock's slope must cancel.
   Fixed time buckets often hold that few: the slow 1 s tags in 4-minute blocks of 240 average
   5.0 → 3.6 bits/sample (white noise 15.7 → 5.3, pH 14.0 → 6.0, motor current 9.3 → 5.3).
   Irregular times keep 254 one-scan triplets: their chords' gate still separates random walks.
-- **Re-encoding decoded data** (a merging `update_time_blocks`) computes the noise floor again
+- **Re-encoding decoded data** (a merging `upsert`) computes the noise floor again
   from the merged block: kept samples, now decoded, plus the new ones. Nothing is reused, as when
   encoding from scratch.
   - Quantizing adds white noise of variance s²/12 with s ≤ f·σ, so σ can rise by at most
@@ -894,7 +868,7 @@ N their total samples.
   - Supporting lower targets would need a check of the actual compressed size (currently enforced
     at `MIN_TARGET_BITS = 6.0` in `fluxcode/_types.py`).
   - Validate on real data (`bench/estimate.py`).
-- **In `update`, `update_time_blocks` and `replace_time_blocks`** the cap applies to the re-encoded blocks only, with a
+- **In `update` and `upsert`** the cap applies to the re-encoded blocks only, with a
   budget of t × their samples.
 
 ## 6. Guarantees
@@ -963,23 +937,25 @@ N their total samples.
     matches encoding the updated series from scratch (with a time error, unless a new block was
     clamped to a stored neighbour, or a block before it changed, §4). The tests use that as an
     oracle; it isn't guaranteed (§6).
-- **`update_time_blocks` is an upsert plus a range deletion, touching only the blocks it affects.**
+- **`upsert` is a single-pass Rust timestamp-keyed upsert plus range deletion, touching only the
+  blocks it affects.**
   - **What it keeps:**
-    - it first discards every sample timed in the optional delete ranges (`[start, end)` each);
+    - it first discards every sample timed in the optional `delete_ranges` (`[start, end)` each);
     - it then adds the new samples, which may be timed anywhere (a new sample inside a range is
       kept);
     - every existing sample with the same timestamp as a new one is discarded too: the new sample
       replaces it;
     - new samples sharing a timestamp are all kept, in their order;
+    - optional `start_time`/`end_time` enforce row boundaries (`start_time <= t < end_time`);
     - with no ranges it is an upsert; with no samples, a deletion.
   - **Which blocks it touches:**
-    - a block that no range meets and no new sample falls in is carried over as `update` carries
-      it, without being decoded;
-    - a block wholly inside the ranges is encoded from the new samples alone;
-    - any other affected block is decoded, keeps its surviving samples and is re-encoded with the
-      new ones;
-    - new samples past the block group's end append blocks (empty ones to fill a gap);
-    - blocks are never removed: a block emptied by an update stays, empty.
+    - any block that no range meets and no new sample falls in is carried over verbatim at the
+      byte level without decoding or re-quantizing;
+    - touched contiguous spans are decoded, merged with surviving/new samples, and re-blocked
+      using `block_sizing` (default `TimeBlockSizing()`, or fixed `int` `block_len`), returning
+      `UpdatedGroup` with summary statistics for the newly encoded blocks;
+    - for shifted or jittered backfills, pass `delete_ranges=contiguous_ranges(times, ...)` to
+      wipe the contiguous region(s) cleanly without interleaving old and new timestamps.
   - **Error of kept samples:**
     - they are already points of the absolute grid (§5.5), so on the same or a finer step they
       come back bit for bit, however the merged block's min and max moved;
@@ -996,22 +972,9 @@ N their total samples.
       the same sensor: any N), and the index gcd's grids lie inside their base grid; leaving the
       fine grid rounds them once (half a power-of-two step), after which the bounds above hold.
       Tested with updates mixing same-grid, other-grid and noisy samples (`tests/test_scaled.py`).
-  - Today the result matches `encode_time_blocks` of the resulting series when no block is left
-    empty at the end (an oracle for the tests, not a guarantee: §6).
-  - **New times are stored exactly:** with a time error, new samples are an error. A stored time
-    is never rounded again (its original is gone, so a second rounding couldn't know how far it
-    had moved already).
-- **`upsert` updates variable-block timed groups in a single Rust pass.** Like
-  `update_time_blocks`, it applies `delete_ranges` first and then inserts/replaces samples by exact
-  timestamp (`params.time_error` must be 0 when samples are given), carrying untouched blocks over
-  verbatim at the byte level without decoding or re-quantizing, and returning `UpdatedGroup` with
-  summary statistics for the newly encoded blocks. Unlike `update_time_blocks`, it does not require
-  a fixed `(start_time, block_duration)` grid: touched regions are re-blocked using `block_sizing`
-  (default `TimeBlockSizing()`), and optional `start_time`/`end_time` enforce row boundaries. Do
-  not mix `upsert` with `update_time_blocks` on the same fixed-duration group, because `upsert`
-  may change block boundaries. For shifted or jittered backfills, pass
-  `delete_ranges=contiguous_ranges(times, ...)` to wipe the contiguous region(s) cleanly without
-  interleaving old and new timestamps.
+  - **New times are stored exactly:** `upsert` rejects `params.time_error > 0` when inserting
+    samples and stores new times exactly. A stored time is never rounded again (its original is
+    gone, so a second rounding couldn't know how far it had moved already).
 - **Lossless container operations (`split_tagged`, `concat`) never decode or re-quantize.**
   - `split_tagged` decompresses a tagged group's zstd frame once, copies each requested series'
     encoded block columns verbatim into its own zstd frame (`keep_tag=True` keeps the 1-series
@@ -1021,21 +984,12 @@ N their total samples.
     group boundaries are rejected (`ValueError`)—note that `time_error > 0` rounding near a
     boundary can occasionally push a group's last tick past the next group's first tick, in which
     case `upsert` should be used instead.
-- **`replace_time_blocks` re-encodes whole, declared blocks.** Each declared block is emptied and
-  refilled with the samples timed in it; every sample must fall in a declared block, and a
-  declared block without samples is left empty (deleted). Other blocks are carried over as
-  `update` carries them. With a time error the blocks are rounded from the times given, each
-  continuing the clock of the stored block before it, so blocks replaced in order (a source
-  re-sending the open block as it fills) give the same block group as one encode. This is how a
-  block group with a time error is updated: from the source data, a block at a time.
 - **Times** decode exactly at `time_error` 0. With e > 0 (§4):
   - in each rounded block, none moves more than 1.02·e times the block's mean interval, and at
     most 5% more than e times their own interval (in an `update`, a block clamped to a stored
     neighbour moves by up to that neighbour's allowance);
-  - the series stays non-decreasing, and every time block's times stay in its range (its end
-    included);
-  - a time is rounded once: `update_time_blocks` stores new times exactly, and
-    `replace_time_blocks` rounds whole blocks from the times given.
+  - the series stays non-decreasing;
+  - a time is rounded once: `upsert` stores new times exactly.
 - **Not guaranteed: that an update matches a fresh encode.** Today every block is encoded from its
   samples alone, so an updated block group matches encoding the updated series from scratch, and
   the tests use that as a convenient oracle. It is a consequence of keeping the encoder simple,
@@ -1077,10 +1031,10 @@ alone, it uses today's encoder as an oracle: that is not a guarantee (§6).
    - untouched blocks decode identically and keep their rows;
    - without a target, `update` (replacing blocks with ones of other sizes, emptying, and
      appending past a gap) is byte-identical to encoding the updated blocks;
-   - `update_time_blocks` is byte-identical to `encode_time_blocks` of the expected series (old
-     samples outside the ranges and not sharing a time with a new one, plus the new ones) for:
-     ranges filling empty blocks, covering whole blocks and straddling block edges; upserts with
-     no ranges (including duplicate times in the new data and in the block group); and appending;
+   - `upsert` matches encoding the expected series (old samples outside the ranges and not sharing
+     a time with a new one, plus the new ones) for: ranges filling gaps, covering whole blocks and
+     straddling block edges; upserts with no ranges (including duplicate times in the new data and
+     in the block group); and appending;
    - it decodes only the blocks it merges;
    - it accepts ranges as one pair, a list, a `(k, 2)` array of datetime64 or ticks, and naive
      datetimes.
@@ -1148,18 +1102,7 @@ alone, it uses today's encoder as an oracle: that is not a guarantee (§6).
       regular one still rounds;
     - re-sending either block of a rate change with `update` gives the same block group; an
       overlap beyond the clamp is rejected;
-    - time blocks: a time rounding up to its block's end stays in its block, at the end; every
-      block's times stay in its range; a `start_time` off the grid still rounds;
-    - `update_time_blocks` reaches a time stored at its block's end: an upsert at it replaces it
-      (the new sample goes to the later block), a range starting at it deletes it, and a range
-      covering the block up to it keeps it;
-    - `update_time_blocks` stores new times exactly and rejects new samples with a time error;
-    - `replace_time_blocks` replaces only the declared blocks (emptying one without samples),
-      appends past a gap, rejects samples outside the declared blocks, fills an empty block
-      group; replacing blocks with their source data gives the block group back; a clock
-      streamed by re-sending the open block, in µs and ns, gives the bytes of encoding at once;
-      a block continues the regular clock before it; blocks of different clocks replaced again
-      and again keep to the error of their source times;
+    - `upsert` stores new times exactly and rejects new samples with `time_error > 0`;
     - clocks no 1-2-5 step divides (exact and jittered 1024 Hz, jittered 60 and 30 Hz) store every
       block as regular on its own lattice;
     - free-running clocks (at a candidate phase, between two, and drifting) round onto their own
@@ -1175,14 +1118,12 @@ alone, it uses today's encoder as an oracle: that is not a guarantee (§6).
       runs 60,000 cases (none fail).
     - **Timed:** the same values on random clocks (regular, jittered, with gaps, events, duplicate
       times) in every time unit, with a time error of 0 to 0.5, through `encode_group` or
-      `encode_time_blocks`, then one to three updates (`update`, `update_time_blocks` upserts and
-      range deletions, `replace_time_blocks` from the source data), each checked against its
-      input. Some new times and range ends are moved onto block boundaries, preferring those
-      holding a stored time (from a stream of their own, so the other draws stay as they were).
+      `encode_blocks`, then one to three updates (`update` or `upsert` with upserts and range
+      deletions), each checked against its input.
       `python tests/test_fuzz.py --fuzzer timed --seeds 0-39 --cases 500` runs 20,000 cases.
     - **Decimal:** decimals of −3 to 8 places (noise, walks, a few levels; 1 to ~300,000 steps
       wide) under five params (noise floor off and on, decimal grids only, 10 and 4 bits), through
-      `encode_group` then `update`, or `encode_time_blocks` then `update_time_blocks`, checked with
+      `encode_group` then `update`, or `encode_blocks` then `upsert`, checked with
       `decimals`. It found a block spanning one decimal step that missed its grid at 4 bits
       (§5.3, the coarsest candidate), pinned. `--fuzzer decimal --seeds 0-19 --cases 300` runs
       6,000 cases.

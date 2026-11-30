@@ -214,8 +214,7 @@ def contiguous_ranges(
     time_unit: TimeUnit | None = None,
 ) -> np.ndarray:
     """Finds contiguous time regions covered by ``times`` as half-open ``[start, end)``
-    ranges, suitable for passing as ``delete_ranges`` to ``update_time_blocks`` or
-    ``upsert``.
+    ranges, suitable for passing as ``delete_ranges`` to ``upsert``.
 
     Adjacent samples separated by more than ``max_gap`` start a new region. Each
     region's outer boundaries are padded by ``deadband`` on both sides (so shifted or

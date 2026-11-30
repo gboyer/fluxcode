@@ -3,9 +3,9 @@
 """Update cost against encoding from scratch, single thread.
 
 - `update` of one block of a 60 x 1000 block group (with and without times), and an append;
-- `update_time_blocks` of a range straddling two blocks, on a block group of 60 one-second blocks of
+- `upsert` of a range straddling two blocks, on a block group of 60 one-second blocks of
   1000 samples and on one of 3,600 one-second blocks of 10 samples (an hour at 10 Hz);
-- `update_time_blocks` upserts (no ranges) on the hour block group: one sample in one block, and one
+- `upsert` (no ranges) on the hour block group: one sample in one block, and one
   sample in each of the 3,600 blocks.
 
 Timings are the median of --reps calls after a warm-up; each update is reported relative to
@@ -24,20 +24,21 @@ import fluxcode
 from tests._signals import discrete_minute, minute
 
 START = np.datetime64("2026-01-01T00:00", "ms")
-SECOND = np.timedelta64(1, "s")
+SECOND_SIZING = fluxcode.TimeBlockSizing(
+    preferred_durations=(np.timedelta64(1, "s"),), preferred_size=1000
+)
 
 
 def encode_seconds(x, t):
-    """encode_time_blocks in one-second blocks from START."""
-    return fluxcode.encode_time_blocks(
-        x, t, start_time=START, block_duration=SECOND
-    ).payload
+    """encode_blocks in one-second epoch-aligned blocks."""
+    sizes = fluxcode.time_block_sizes(t, SECOND_SIZING)
+    return fluxcode.encode_blocks(x, sizes, times=t).payload
 
 
 def update_seconds(group, x, t, delete_range=None):
-    """update_time_blocks of a block group made by encode_seconds."""
-    return fluxcode.update_time_blocks(
-        group, x, t, start_time=START, block_duration=SECOND, delete_ranges=delete_range
+    """upsert into a block group made by encode_seconds."""
+    return fluxcode.upsert(
+        group, x, t, delete_ranges=delete_range, block_sizing=SECOND_SIZING
     )
 
 
@@ -112,19 +113,19 @@ def rows(name, x, reps):
         f"| {name} | `update` with times, 1 of 60 | {encode_t:.0f} µs | {relative(one_t, encode_t)} |",
         f"| {name} | `update` with times, append 1 | {encode_t:.0f} µs | {relative(append_t, encode_t)} |",
         (
-            f"| {name} | `update_time_blocks`, 2 s straddling 3 of 60 blocks | {encode_tb:.0f} µs | "
+            f"| {name} | `upsert`, 2 s straddling 3 of 60 blocks | {encode_tb:.0f} µs | "
             f"{relative(straddle, encode_tb)} |"
         ),
         (
-            f"| {name} | `update_time_blocks`, 2 s straddling 3 of 3,600 blocks | {encode_h:.0f} µs | "
+            f"| {name} | `upsert`, 2 s straddling 3 of 3,600 blocks | {encode_h:.0f} µs | "
             f"{relative(straddle_h, encode_h)} |"
         ),
         (
-            f"| {name} | `update_time_blocks` upsert, 1 sample in 1 of 3,600 blocks | {encode_h:.0f} µs | "
+            f"| {name} | `upsert`, 1 sample in 1 of 3,600 blocks | {encode_h:.0f} µs | "
             f"{relative(one_t_h, encode_h)} |"
         ),
         (
-            f"| {name} | `update_time_blocks` upsert, 1 sample in each of 3,600 blocks | {encode_h:.0f} µs | "
+            f"| {name} | `upsert`, 1 sample in each of 3,600 blocks | {encode_h:.0f} µs | "
             f"{relative(every_h, encode_h)} |"
         ),
     ]

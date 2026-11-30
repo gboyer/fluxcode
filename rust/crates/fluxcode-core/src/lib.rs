@@ -24,7 +24,6 @@ pub mod noise;
 pub mod planes;
 pub mod rational;
 pub mod time;
-pub mod time_blocks;
 pub mod time_rounding;
 
 /// Returns the linked libzstd version as `(major, minor, release)`.

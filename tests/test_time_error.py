@@ -2,8 +2,7 @@
 # Copyright (c) 2026 Garry Boyer
 """Params.time_error: each block's times rounded once, from the values given, to the coarsest 1-2-5
 step (or lattice) for which at least 95% of them move by at most time_error times their own interval
-and none more than time_error mean intervals; in order, onto the clock's own grid, within each time
-block's range; and whole blocks re-encoded by replace_time_blocks."""
+and none more than time_error mean intervals; in order, onto the clock's own grid."""
 
 import numpy as np
 import pytest
@@ -203,45 +202,6 @@ def test_update_still_rejects_a_real_overlap():
 SECOND = 1000 * MS
 
 
-def at_or_after(ticks, start=START):
-    """Jittered ticks moved to start where they fall before it."""
-    return np.maximum(ticks, start)
-
-
-def encode_seconds(values, ticks, time_error=0.05, start=START):
-    return fluxcode.encode_time_blocks(
-        values,
-        ticks.view("datetime64[ns]"),
-        Params(noise_floor_sigma=0, time_error=time_error),
-        start_time=np.datetime64(start, "ns"),
-        block_duration=np.timedelta64(SECOND, "ns"),
-    )
-
-
-def replace_seconds(group, blocks, values, ticks, time_error=0.05, start=START):
-    return fluxcode.replace_time_blocks(
-        group,
-        blocks,
-        values,
-        ticks.view("datetime64[ns]"),
-        Params(noise_floor_sigma=0, time_error=time_error),
-        start_time=np.datetime64(start, "ns"),
-        block_duration=np.timedelta64(SECOND, "ns"),
-    )
-
-
-def check_time_blocks(group, start=START):
-    """Every block's times lie in its second, its end included (a time rounded up to it)."""
-    decoded = fluxcode.decode_group(group)
-    assert decoded.times is not None
-    ticks = decoded.times.view(np.int64)
-    lows = start + SECOND * np.repeat(
-        np.arange(decoded.block_sizes.size), decoded.block_sizes
-    )
-    assert ((lows <= ticks) & (ticks <= lows + SECOND)).all()
-    return decoded, ticks
-
-
 def test_bulk_encode_rejects_a_decrease_between_block_groups_it_doesnt_round():
     """The order check between block groups runs whether or not any block is rounded."""
     ticks = (
@@ -298,18 +258,6 @@ def test_update_resends_a_fast_block_after_a_regular_stored_one():
             times={block: ticks[part].view("datetime64[ns]")},
         )
         assert updated.payload == group
-
-
-def test_time_blocks_round_whatever_the_start():
-    start = START + 123_457  # not a multiple of any quantum
-    ticks = at_or_after(jittered(5000, jitter=0.01, seed=9, start=START), start)
-    group = encode_seconds(np.zeros(ticks.size), ticks, start=start).payload
-    _, decoded = check_time_blocks(group, start)
-    # On the 100 us grid, but for a time that would round below the start (raised to it) or past
-    # its block's end (lowered to it): neither is on the grid
-    at_edge = (decoded - start) % SECOND == 0
-    assert decoded[0] == start and (decoded[~at_edge] % 100_000 == 0).all()
-    assert np.abs(decoded - ticks).max() <= 51_000
 
 
 @pytest.mark.parametrize("phase", [50_000, 25_000, 123_000])
@@ -404,299 +352,31 @@ def test_update_keeps_the_stored_phase():
         assert updated.payload == group
 
 
-# Time blocks: a time stays in its block, at the block's end if it rounds up to (or past) it
-
-
-def test_a_time_rounding_up_to_its_block_end_stays_in_its_block():
-    ticks = at_or_after(jittered(10_000, jitter=0.01, seed=4))
-    group = encode_seconds(np.arange(ticks.size, dtype=np.float64), ticks).payload
-    decoded, decoded_ticks = check_time_blocks(group)
-    assert irregular_blocks(group) == 0
-    # Blocks hold the samples given in their second; one given just before a second's start is
-    # stored at that start, in the earlier block (its last time)
-    np.testing.assert_array_equal(
-        decoded.block_sizes, np.bincount((ticks - START) // SECOND)
-    )
-    early = (ticks - START) % SECOND > SECOND - 50_000
-    assert early.any()
-    assert ((decoded_ticks[early] - START) % SECOND == 0).all()
-    ends = np.cumsum(decoded.block_sizes) - 1
-    assert np.isin(np.flatnonzero(early), ends).all()
-
-
-def _block_end_case():
-    """A block group whose block holds a time at its end, the next block's start: (group, block, end, kwargs)."""
-    ticks = at_or_after(jittered(3000, jitter=0.01, seed=4))
-    group = encode_seconds(np.arange(ticks.size, dtype=np.float64), ticks).payload
-    decoded, decoded_ticks = check_time_blocks(group)
-    last = decoded_ticks[np.cumsum(decoded.block_sizes) - 1]
-    block = int(np.flatnonzero((last - START) % SECOND == 0)[0])
-    kwargs = {
-        "start_time": np.datetime64(START, "ns"),
-        "block_duration": np.timedelta64(SECOND, "ns"),
-    }
-    return group, block, START + (block + 1) * SECOND, kwargs
-
-
-def _times_and_values(group):
-    decoded = fluxcode.decode_group(group)
-    assert decoded.times is not None
-    return decoded.times.view(np.int64), decoded.values, decoded.block_sizes
-
-
-@pytest.mark.parametrize(
-    "delete_ranges, new_time",
-    [
-        (None, True),  # an upsert at the end time replaces the stored sample there
-        ([(0, 1)], False),  # a range starting at the end time deletes it
-        ([(0, SECOND)], False),  # ... and the whole next block
-        (
-            [(-SECOND, 0)],
-            False,
-        ),  # a range covering the block but not its end keeps the end time
-        ([(-SECOND // 2, 0)], False),
-        ([(-SECOND, 0)], True),  # and an upsert there still replaces it
-    ],
-)
-def test_update_time_blocks_reaches_a_time_stored_at_its_block_end(
-    delete_ranges, new_time
-):
-    group, block, end, kwargs = _block_end_case()
-    old_ticks, old_values, _ = _times_and_values(group)
-    ranges = (
-        None
-        if delete_ranges is None
-        else [(end + a, end + b) for a, b in delete_ranges]
-    )
-    new_ticks = np.array([end] if new_time else [], np.int64)
-    result = fluxcode.update_time_blocks(
-        group,
-        -np.ones(new_ticks.size),
-        new_ticks.view("datetime64[ns]"),
-        Params(noise_floor_sigma=0),
-        delete_ranges=ranges,
-        **kwargs,
-    )
-    assert not verify.update_time_blocks(
-        result,
-        group,
-        -np.ones(new_ticks.size),
-        new_ticks.view("datetime64[ns]"),
-        Params(noise_floor_sigma=0),
-        delete_ranges=ranges,
-        **kwargs,
-    )
-    ticks, values, sizes = _times_and_values(result.payload)
-    # Expected by time alone: deleted if a range holds it, replaced if a new sample has its time
-    kept = np.ones(old_ticks.size, bool)
-    for a, b in ranges or []:
-        kept &= (old_ticks < a) | (old_ticks >= b)
-    kept &= ~np.isin(old_ticks, new_ticks)
-    expected = np.concatenate([old_ticks[kept], new_ticks])
-    order = np.argsort(expected, kind="stable")
-    np.testing.assert_array_equal(ticks, expected[order])
-    np.testing.assert_array_equal(
-        values, np.concatenate([old_values[kept], -np.ones(new_ticks.size)])[order]
-    )
-    # A new sample at the end time goes to the block its time is in, the next one
-    if new_time:
-        assert (
-            sizes[block + 1]
-            == np.sum(kept & (old_ticks >= end) & (old_ticks < end + SECOND)) + 1
-        )
-        assert ticks[np.cumsum(sizes)[block] - 1] < end
-
-
-def test_update_time_blocks_stores_new_times_exactly():
-    ticks = at_or_after(jittered(3000, jitter=0.01, seed=8))
-    lossy = Params(noise_floor_sigma=0, time_error=0.05)
-    start_time = np.datetime64(START, "ns")
-    block_duration = np.timedelta64(SECOND, "ns")
-    group = encode_seconds(np.zeros(ticks.size), ticks).payload
-    _, stored = check_time_blocks(group)
-    new = np.array([START + SECOND + 500 * MS + 512_345])
-    with pytest.raises(ValueError, match="replace_time_blocks"):
-        fluxcode.update_time_blocks(
+def test_upsert_stores_new_times_exactly():
+    """upsert rejects time_error > 0 when inserting samples and stores new times exactly."""
+    ticks = jittered(2000, jitter=0.01, seed=4)
+    group = fluxcode.encode_group(
+        np.arange(ticks.size, dtype=np.float64),
+        Params(noise_floor_sigma=0, time_error=0.05),
+        times=ticks.view("datetime64[ns]"),
+        block_len=1000,
+    ).payload
+    new_ticks = np.array([START + 123_457, START + 555_555], dtype=np.int64)
+    with pytest.raises(ValueError, match="time_error must be 0"):
+        fluxcode.upsert(
             group,
-            np.ones(1),
-            new.view("datetime64[ns]"),
-            lossy,
-            start_time=start_time,
-            block_duration=block_duration,
+            np.array([10.0, 20.0]),
+            new_ticks.view("datetime64[ns]"),
+            Params(noise_floor_sigma=0, time_error=0.05),
         )
-    # Exact params: the new time is kept as given, the stored ones stay
-    updated = fluxcode.update_time_blocks(
+    updated = fluxcode.upsert(
         group,
-        np.ones(1),
-        new.view("datetime64[ns]"),
+        np.array([10.0, 20.0]),
+        new_ticks.view("datetime64[ns]"),
         Params(noise_floor_sigma=0),
-        start_time=start_time,
-        block_duration=block_duration,
     )
-    _, after = check_time_blocks(updated.payload)
-    np.testing.assert_array_equal(np.setdiff1d(after, stored), new)
-    # A deletion alone takes any params
-    deleted = fluxcode.update_time_blocks(
-        group,
-        [],
-        np.zeros(0, "datetime64[ns]"),
-        lossy,
-        delete_ranges=(np.datetime64(START, "ns"), np.datetime64(START + SECOND, "ns")),
-        start_time=start_time,
-        block_duration=block_duration,
-    )
-    assert (
-        deleted.indices.tolist() == [0]
-        and fluxcode.decode_group(deleted.payload).block_sizes[0] == 0
-    )
-
-
-def test_replacing_blocks_with_their_source_data_gives_the_block_group_back():
-    """Each replaced block continues the clock of the stored block before it, as in the encode."""
-    ticks = at_or_after(jittered(10_000, jitter=0.01, seed=21, start=START + 25_000))
-    values = np.arange(ticks.size, dtype=np.float64)
-    group = encode_seconds(values, ticks).payload
-    blocks = (ticks - START) // SECOND
-    for chosen in ([3], [0, 1], [2, 5, 9], range(10)):
-        part = np.isin(blocks, list(chosen))
-        assert (
-            replace_seconds(group, chosen, values[part], ticks[part]).payload == group
-        )
-
-
-def test_replace_time_blocks_replaces_only_the_declared_blocks():
-    ticks = START + np.arange(5000, dtype=np.int64) * MS
-    values = np.arange(ticks.size, dtype=np.float64)
-    group = encode_seconds(values, ticks).payload
-    new_ticks = at_or_after(
-        jittered(1000, jitter=0.01, seed=22, start=START + 2 * SECOND),
-        START + 2 * SECOND,
-    )
-    new_ticks = np.minimum(new_ticks, START + 3 * SECOND - 1)
-    updated = replace_seconds(group, [2, 4], -np.ones(1000), new_ticks)
-    assert updated.indices.tolist() == [2, 4]
-    after, after_ticks = check_time_blocks(updated.payload)
-    assert after.block_sizes.tolist() == [
-        1000,
-        1000,
-        1000,
-        1000,
-        0,
-    ]  # block 4 got no samples: emptied
-    assert (after.values[2000:3000] == -1).all() and (
-        after.values[:2000] == values[:2000]
-    ).all()
-    assert (after.values[3000:] == values[3000:4000]).all()
-    np.testing.assert_array_equal(after_ticks[:2000], ticks[:2000])
-    assert np.abs(after_ticks[2000:3000] - new_ticks).max() <= 51_000
-
-
-def test_replace_time_blocks_appends_and_fills_a_gap():
-    ticks = START + np.arange(2000, dtype=np.int64) * MS
-    group = encode_seconds(np.zeros(ticks.size), ticks).payload
-    later = START + 4 * SECOND + np.arange(1000, dtype=np.int64) * MS
-    updated = replace_seconds(group, [4], np.ones(1000), later)
-    assert updated.indices.tolist() == [2, 3, 4]
-    assert fluxcode.decode_group(updated.payload).block_sizes.tolist() == [
-        1000,
-        1000,
-        0,
-        0,
-        1000,
-    ]
-
-
-def test_replace_time_blocks_rejects_a_time_outside_the_declared_blocks():
-    ticks = START + np.arange(3000, dtype=np.int64) * MS
-    group = encode_seconds(np.zeros(ticks.size), ticks).payload
-    with pytest.raises(ValueError, match="block 2, which blocks doesn't declare"):
-        replace_seconds(group, [1], np.zeros(1001), ticks[1000:2001])
-    with pytest.raises(ValueError, match="doesn't declare"):
-        replace_seconds(group, [], np.zeros(1), ticks[:1])
-    with pytest.raises(ValueError, match="distinct"):
-        replace_seconds(group, [1, 1], np.zeros(0), ticks[:0])
-    with pytest.raises(ValueError, match="integers"):
-        replace_seconds(group, [-1], np.zeros(0), ticks[:0])
-    with pytest.raises(ValueError, match="non-decreasing"):
-        replace_seconds(group, [1], np.zeros(2), ticks[[1001, 1000]])
-    assert replace_seconds(group, [], np.zeros(0), ticks[:0]).payload == group
-    untimed = fluxcode.encode_group(np.zeros(10), block_len=1000).payload
-    with pytest.raises(ValueError, match="no time axis"):
-        replace_seconds(untimed, [0], np.zeros(0), ticks[:0])
-
-
-def test_replace_time_blocks_fills_an_empty_block_group():
-    group = encode_seconds(np.zeros(0), np.zeros(0, np.int64)).payload
-    ticks = at_or_after(jittered(2500, jitter=0.01, seed=23))
-    updated = replace_seconds(group, range(3), np.zeros(ticks.size), ticks)
-    assert updated.payload == encode_seconds(np.zeros(ticks.size), ticks).payload
-
-
-def test_a_minute_clock_streamed_by_replacing_the_open_block_equals_the_batch():
-    """The source sends the open block whole, again and again as it fills, in us and in ns ticks."""
-    rng = np.random.default_rng(0)
-    n = 6000
-    clock = (100 + np.arange(n) * 1000 + np.round(rng.normal(0, 5, n))).astype(np.int64)
-    cases: list[tuple[fluxcode.TimeUnit, int]] = [("us", 1), ("ns", 1000)]
-    for unit, scale in cases:
-        dur = 1_000_000 * scale
-        ticks, values = clock * scale, np.arange(n, dtype=np.float64)
-        batch = fluxcode.encode_time_blocks(
-            values, ticks, E01, start_time=0, block_duration=dur, time_unit=unit
-        ).payload
-        group = fluxcode.encode_time_blocks(
-            values[:0], ticks[:0], E01, start_time=0, block_duration=dur, time_unit=unit
-        ).payload
-        for end in range(250, n + 1, 250):
-            block = int(ticks[end - 1] // dur)
-            part = np.flatnonzero(ticks[:end] // dur == block)
-            group = fluxcode.replace_time_blocks(
-                group,
-                [block],
-                values[part],
-                ticks[part],
-                E01,
-                start_time=0,
-                block_duration=dur,
-                time_unit=unit,
-            ).payload
-        assert group == batch and not irregular_blocks(group)
-
-
-def test_a_block_continues_the_regular_clock_before_it():
-    ticks = 1001 * np.arange(500)
-    rng = np.random.default_rng(7)
-    second = 1001 * (500 + np.arange(499)) + rng.integers(-20, 21, 499)
-    first_group = fluxcode.encode_time_blocks(
-        np.zeros(500), ticks, E01, start_time=0, block_duration=500_500, time_unit="us"
-    ).payload
-    both = np.concatenate([ticks, second])
-    at_once = fluxcode.encode_time_blocks(
-        np.zeros(both.size),
-        both,
-        E01,
-        start_time=0,
-        block_duration=500_500,
-        time_unit="us",
-    ).payload
-    replaced = fluxcode.replace_time_blocks(
-        first_group,
-        [1],
-        np.zeros(499),
-        second,
-        E01,
-        start_time=0,
-        block_duration=500_500,
-        time_unit="us",
-    ).payload
-    assert at_once == replaced
-    after = us_times(at_once)[500:]
-    assert (np.diff(after) == 1001).all() and (after[0] - ticks[-1]) % 1001 == 0
-    assert np.abs(after - second).max() <= 20
-
-
-US = {"start_time": 0, "block_duration": 10**9, "time_unit": "us"}
-E01 = Params(time_error=0.1, noise_floor_sigma=0)
+    after = _decoded_ticks(updated.payload)
+    assert np.isin(new_ticks, after).all()
 
 
 def us_times(group):
@@ -827,83 +507,3 @@ def test_multi_rate_blocks_keep_to_the_time_error(seed):
         assert_keeps_to_the_time_error(
             ticks, decoded, fluxcode.decode_group(group).block_sizes, time_error
         )
-
-
-@pytest.mark.parametrize("seed", range(3))
-def test_replaced_time_blocks_keep_to_the_time_error(seed):
-    """Blocks of different clocks replaced again and again from the source: every time keeps to the
-    error of its source time, in its block."""
-    rng = np.random.default_rng(seed)
-    duration = 50_000
-    periods = rng.choice([1000, 1001, 977, 250, 3000, 100], 12)
-    time_error = float(rng.choice([0.05, 0.1, 0.3]))
-    params = Params(noise_floor_sigma=0, time_error=time_error)
-
-    def source_block(block):
-        period = int(periods[block])
-        ticks = block * duration + np.arange(rng.integers(0, period), duration, period)
-        ticks = ticks + np.round(rng.normal(0, 0.01 * period, ticks.size)).astype(
-            np.int64
-        )
-        return np.maximum.accumulate(
-            np.clip(ticks, block * duration, (block + 1) * duration - 1)
-        )
-
-    source = {block: source_block(block) for block in range(6)}
-    group = fluxcode.encode_time_blocks(
-        np.zeros(0),
-        np.zeros(0, np.int64),
-        params,
-        start_time=0,
-        block_duration=duration,
-        time_unit="us",
-    ).payload
-    for _ in range(25):
-        chosen = sorted(set(rng.integers(0, 12, int(rng.integers(1, 4))).tolist()))
-        for block in chosen:
-            if (
-                block in source and rng.random() < 0.3
-            ):  # some samples dropped at the source
-                source[block] = source[block][rng.random(source[block].size) < 0.8]
-            else:
-                source[block] = source_block(block)
-        ticks = np.concatenate([source[block] for block in chosen])
-        group = fluxcode.replace_time_blocks(
-            group,
-            chosen,
-            ticks.astype(np.float64),
-            ticks,
-            params,
-            start_time=0,
-            block_duration=duration,
-            time_unit="us",
-        ).payload
-    all_ticks = np.concatenate([source[block] for block in sorted(source)])
-    decoded = fluxcode.decode_group(group)
-    assert decoded.times is not None
-    np.testing.assert_array_equal(decoded.values.astype(np.int64), all_ticks)
-    sizes = decoded.block_sizes
-    assert_keeps_to_the_time_error(
-        all_ticks, decoded.times.view(np.int64), sizes, time_error
-    )
-    # A replaced block continues the stored block before it as it was then: replaced in order,
-    # the blocks round as one encode does
-    batch = fluxcode.encode_time_blocks(
-        all_ticks.astype(np.float64),
-        all_ticks,
-        params,
-        start_time=0,
-        block_duration=duration,
-        time_unit="us",
-    ).payload
-    in_order = fluxcode.replace_time_blocks(
-        group,
-        sorted(source),
-        all_ticks.astype(np.float64),
-        all_ticks,
-        params,
-        start_time=0,
-        block_duration=duration,
-        time_unit="us",
-    )
-    assert in_order.payload == batch

@@ -40,22 +40,10 @@ Typical usage:
     # Replace block 3 and append a block:
     updated = fluxcode.update(encoded.payload, {3: block3, 4: block4})
 
-    # An hour in one-minute blocks, then replace the data of a few minutes. New samples
-    # replace existing ones with the same times; delete_ranges are deleted first (with
-    # only samples it is an upsert, with only ranges a deletion):
-    hour = dict(
-        start_time=np.datetime64("2026-01-01T10:00"),
-        block_duration=np.timedelta64(1, "m"),
-    )
-    encoded = fluxcode.encode_time_blocks(x, t, **hour)
-    updated = fluxcode.update_time_blocks(
-        encoded.payload, x_new, t_new, delete_ranges=(t0, t1), **hour
-    )
-
-    # With Params(time_error=...), replace whole minutes from the source data instead:
-    updated = fluxcode.replace_time_blocks(
-        encoded.payload, range(12, 14), x_new, t_new, params, **hour
-    )
+    # Upsert new samples and/or delete time ranges in a timed group (carrying untouched
+    # blocks over losslessly without re-quantizing):
+    ranges = fluxcode.contiguous_ranges(t_new)
+    updated = fluxcode.upsert(encoded.payload, x_new, t_new, delete_ranges=ranges)
 """
 
 from ._api import (
@@ -66,11 +54,8 @@ from ._api import (
     encode_blocks,
     encode_group,
     encode_tagged,
-    encode_time_blocks,
-    replace_time_blocks,
     split_tagged,
     update,
-    update_time_blocks,
     upsert,
 )
 from ._sizing import (
@@ -113,12 +98,9 @@ __all__ = [
     "encode_blocks",
     "encode_group",
     "encode_tagged",
-    "encode_time_blocks",
-    "replace_time_blocks",
     "split_tagged",
     "time_block_sizes",
     "update",
-    "update_time_blocks",
     "upsert",
 ]
 

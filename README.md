@@ -19,7 +19,7 @@ Fluxcode compresses float64 streams into self-describing block groups with a har
 
 - **Noise floor** (`noise_floor_sigma=0.25`, `0` to disable): Estimates each block's high-frequency noise σ and avoids keeping detail finer than `f · σ` (bounding error at `f · σ / 2`, ~23 dB below the noise spectrum), while leaving clean periodic signals, short blocks (< 128 samples), and irregular sparse archives untouched.
 - **Absolute tolerance** (`absolute_tolerance=0.0`): Optional per-series absolute error allowance in the data's own units (e.g. sensor accuracy), letting quiet blocks coarsen up to `2 × absolute_tolerance`.
-- **Time error** (`time_error=0.0`, up to `0.5`): Rounds jittered timestamps to a 1-2-5 step or fitted clock lattice at the clock's own phase so 95% of timestamps move by at most `time_error` of their own interval. Update groups with `time_error` via `replace_time_blocks` from source data.
+- **Time error** (`time_error=0.0`, up to `0.5`): Rounds jittered timestamps to a 1-2-5 step or fitted clock lattice at the clock's own phase so 95% of timestamps move by at most `time_error` of their own interval.
 - **Target bit rate** (`target_bits_per_sample=None`, `≥ 6.0` when set): Soft per-group size cap guided by an entropy estimator.
 - **Effort** (`effort=4`, range `1–9`): Trades encode time for size without changing decoded values — choosing bit vs. byte planes, per-plane zstd blocks (at every effort for planes ≥ 1 KiB), and zstd level 9 (at effort 9).
 
@@ -78,14 +78,18 @@ new_blocks = 100 * np.sin(
 updated = fluxcode.update(encoded.payload, {3: new_blocks[0], 30: new_blocks[1][:700]})
 assert fluxcode.decode_group(updated.payload).values.size == 30_700
 
-# Fixed-duration time blocks (1 s each) with upserts and range deletion.
+# Epoch-aligned time blocks with timestamp-keyed upserts and range deletion.
 ms = np.datetime64("2026-09-27T00:00", "ms") + np.arange(x.size)
-hour = {"start_time": ms[0], "block_duration": np.timedelta64(1, "s")}
+sizing = fluxcode.TimeBlockSizing(
+    preferred_durations=(np.timedelta64(1, "s"),), preferred_size=1000
+)
 first, late = slice(0, 10_000), slice(10_000, 20_000)
-enc_tb = fluxcode.encode_time_blocks(x[first], ms[first], **hour)
+enc_tb = fluxcode.encode_blocks(
+    x[first], fluxcode.time_block_sizes(ms[first], sizing), times=ms[first]
+)
 gap = (ms[10_000], ms[20_000])  # [start, end)
-upd_tb = fluxcode.update_time_blocks(
-    enc_tb.payload, x[late], ms[late], delete_ranges=gap, **hour
+upd_tb = fluxcode.upsert(
+    enc_tb.payload, x[late], ms[late], delete_ranges=gap, block_sizing=sizing
 )
 assert fluxcode.decode_group(upd_tb.payload).block_sizes.tolist() == [1000] * 20
 
@@ -119,8 +123,6 @@ All encode functions return per-block summary statistics alongside the compresse
   Encodes explicit block sizes (`0..65,535` each) from a flat sample array (like Arrow list arrays). Empty blocks get `NaN` stats and `NaT` start times; blocks of ≤ 8 samples skip analysis and use the finest step.
 - `encode_tagged(series: Mapping[str, SeriesInput], params=Params(), *, block_sizing=TimeBlockSizing(), time_unit=None, effort=4, order="shape") -> EncodedGroup`
   Packs 1 to 65,535 tagged timed series into one block group (ordered by residual shape, tag, or input order), preserving bit-for-bit parity with encoding each series alone. Each `SeriesInput(values, times, block_sizes=None, absolute_tolerance=0.0)` can specify explicit block sizes and its own physical-unit tolerance; otherwise `block_sizing` (epoch-aligned `TimeBlockSizing` or fixed `int` `block_len`) divides it automatically.
-- `encode_time_blocks(samples, times, params=Params(), *, start_time, block_duration, end_time=None, time_unit=None, tag=None, absolute_tolerance=0.0, effort=4) -> EncodedGroup`
-  Partitions timed samples into fixed-duration buckets `[start_time + b·block_duration, start_time + (b+1)·block_duration)` with optional strict `end_time` guard. `start_time` and `block_duration` are not stored in the payload; keep them alongside the group (e.g. in its storage key).
 - `encode(samples, params=Params(), *, block_len, blocks_per_group, times=None, time_unit=None, absolute_tolerance=0.0, effort=4) -> EncodedSeries`
   Splits a long series into multiple block groups, returning `EncodedSeries(groups)` with flattening properties `payloads`, `block_min`, `block_max`, `block_mean`, and `block_start_times`.
 - `decode_group(payload) -> DecodedGroup` / `decode(groups) -> list[DecodedGroup]`
@@ -131,10 +133,6 @@ All encode functions return per-block summary statistics alongside the compresse
   Single-pass Rust timestamp-keyed upsert and range deletion for any timed single-series block group, carrying untouched blocks over verbatim without re-quantizing. Pair with `contiguous_ranges(times, *, max_gap=None, deadband=None)` to replace shifted/jittered backfill windows cleanly.
 - `update(payload, blocks, params=Params(), *, times=None, time_unit=None, absolute_tolerance=0.0, effort=4) -> UpdatedGroup`
   Replaces or appends whole blocks by index (`{index: samples}`) without decoding untouched blocks. Returns `UpdatedGroup(payload, indices, block_min, block_max, block_mean, block_start_times)` for the re-encoded blocks.
-- `update_time_blocks(payload, samples, times, params=Params(), *, start_time, block_duration, end_time=None, delete_ranges=None, time_unit=None, absolute_tolerance=0.0, effort=4) -> UpdatedGroup`
-  Deletes samples in `delete_ranges` (`[start, end)` pairs) and upserts new samples (exact timestamps only; untouched blocks are carried over directly).
-- `replace_time_blocks(payload, blocks, samples, times, params=Params(), *, start_time, block_duration, end_time=None, time_unit=None, absolute_tolerance=0.0, effort=4) -> UpdatedGroup`
-  Re-encodes the specified block indices from source samples; use this to update time-block groups when `time_error > 0`.
 - `time_block_sizes(times, sizing=TimeBlockSizing(), *, time_unit=None) -> np.ndarray` / `contiguous_ranges(times, *, max_gap=None, deadband=None, time_unit=None) -> np.ndarray`
   Epoch-aligned automatic time-block sizing (log-ratio distance to `preferred_size`, power-of-2 time subdivision on bursts) and contiguous region detection for shifted-timestamp backfills.
 - `Params` (scale-free fidelity policy):
@@ -175,7 +173,7 @@ Stated formally in [docs/ENCODER.md §6](docs/ENCODER.md#6-guarantees):
 
 - **Bounded error**: Every sample decodes within half its block's step, and never further than `range / (2^min_quantize_bits − ½)` (~1.6% at the default of 6), regardless of noise floor or rate target. Full-precision blocks stay within ~2⁻¹⁶ of range (0.0015%); noise-floor blocks within `f · σ / 2`.
 - **Summary stats**: `block_min` and `block_max` are computed from the input samples; decoded values can sit up to half a step outside them.
-- **No update drift**: Untouched blocks in `update` carry over byte-for-byte. Decoded values are grid points, so re-encoding on the same or finer step returns identical bytes, and repeated `update_time_blocks` merges stay within one step of the coarsest grid the block has used.
+- **No update drift**: Untouched blocks in `update` and `upsert` carry over byte-for-byte. Decoded values are grid points, so re-encoding on the same or finer step returns identical bytes, and repeated `upsert` merges stay within one step of the coarsest grid the block has used.
 - **Exact decimal & rational grids**: Values on decimal steps `10^p` or rational steps (`k / 3`, `10 · c / 4095`) decode bit for bit when the block fits in the bit budget, has no `target_bits_per_sample`, and is not floored by white noise (`noise_floor_sigma=0` keeps noisy decimals exact too).
 - **Outlier isolation**: Isolated glitches or error codes (e.g. `-9999`, `1e6`) are escaped separately so the rest of the block keeps its fine step.
 - **Full float64 support**: `NaN` (as canonical quiet NaN), `±inf`, subnormals, and `±DBL_MAX` ranges all encode cleanly (`-0.0` decodes as `+0.0`).
@@ -236,7 +234,7 @@ uv run python bench/bench_gb.py --gib 0.05  # quick synthetic benchmark (full ru
 - `rust/crates/fluxcode-core/`: pure-Rust codec (zero Python dependencies) — wire format, NEON/SSE2 SIMD bit-plane transpose, noise floor, grid/rational detection, predictor/residuals, timestamps, time rounding, body splicing, encoder, decoder, and time-block updates.
 - `rust/crates/fluxcode-py/`: thin PyO3 + `rust-numpy` extension (`fluxcode_rs`) releasing the GIL across all codec calls.
 - `rust/fuzz/`: `cargo-fuzz` (libFuzzer) targets for raw/recompressed decode, round-trip, and update/splice fuzzing.
-- `fluxcode/_api.py`, `_types.py`, `_args.py`, `_group.py`, `_time_blocks.py`, `_compress.py`, `_format.py`: public Python API, validation, and thin wrappers over `fluxcode_rs`.
+- `fluxcode/_api.py`, `_types.py`, `_args.py`, `_group.py`, `_sizing.py`, `_compress.py`, `_format.py`: public Python API, validation, and thin wrappers over `fluxcode_rs`.
 - `fluxcode/_reference_decoder.py`: standalone pure-Python/NumPy reference decoder ("living spec", companion to [docs/SPEC.md](docs/SPEC.md)).
 - `fluxcode/verify.py` (with `_verify_common.py`, `_verify_decode.py`, `_verify_times.py`, `_verify_values.py`): independent guarantee verifier (`ENCODER.md §6`) backed by `_reference_decoder.py`.
 

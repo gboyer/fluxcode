@@ -6,7 +6,7 @@ them. The format is in [SPEC.md](SPEC.md), the encoder's algorithm in [ENCODER.m
 ## Multi-series tagged block groups
 
 `encode_tagged` packs many tagged series into a single block group (header flags bit 5, SPEC.md
-§1–§2), and `tag=` on `encode_group`, `encode_blocks`, and `encode_time_blocks` creates a
+§1–§2), and `tag=` on `encode_group` and `encode_blocks` creates a
 one-series tagged group whose tag survives round-trips and single-series updates.
 
 - **When to pack together:** plant-scale mixes of tens to thousands of tags for a common time
@@ -23,13 +23,12 @@ one-series tagged group whose tag survives round-trips and single-series updates
   flushes (at ≥ 16 KiB segments) recover most of the entropy-table difference, leaving at most a
   few percent gap on strongly bimodal mixes; if every percent matters for a handful of high-rate
   waveforms, store those waveforms in their own group(s) separate from low-rate process tags.
-- **Single-series updates & lossless compaction:** `update`, `update_time_blocks`,
-  `replace_time_blocks`, and `upsert` preserve the tag on one-series tagged groups and reject
-  groups with multiple series. To demux a multi-series transit group into per-tag rows without
-  re-quantizing, use `split_tagged`; to compact non-overlapping per-tag packets into one row
-  without re-quantizing, use `concat`; for out-of-order or shifted-timestamp backfills across
-  storage rows, use `contiguous_ranges` (computed before row partitioning, then clipped to each
-  row's `[start, end)`) with `upsert`.
+- **Single-series updates & lossless compaction:** `update` and `upsert` preserve the tag on
+  one-series tagged groups and reject groups with multiple series. To demux a multi-series transit
+  group into per-tag rows without re-quantizing, use `split_tagged`; to compact non-overlapping
+  per-tag packets into one row without re-quantizing, use `concat`; for out-of-order or
+  shifted-timestamp backfills across storage rows, use `contiguous_ranges` (computed before row
+  partitioning, then clipped to each row's `[start, end)`) with `upsert`.
 
 ## Effort
 
@@ -373,10 +372,9 @@ else the coarsest that passes from the step of a short interval down (since 2026
 from the largest down). A block may
 instead continue the lattice of a regular block before it (if it is the same clock), or, if no
 1-2-5 step divides its period (1024 Hz, 60 Hz), take a lattice of its own, on the same check.
-Regular blocks aren't rounded. Updates never round a stored time again: `update_time_blocks`
-stores new times exactly, `replace_time_blocks` re-encodes whole blocks (2026-10-12; before, an
-update could round a block's stored ticks again, and lattices were limited to e/2 to leave it a
-budget). Sizes measured with `bench/time_axis.py --time-error 0.02,0.05,0.1 --reps 1` (one-minute
+Regular blocks aren't rounded. Updates never round a stored time again: `upsert` stores new
+times exactly (2026-10-12; before, an update could round a block's stored ticks again, and
+lattices were limited to e/2 to leave it a budget). Sizes measured with `bench/time_axis.py --time-error 0.02,0.05,0.1 --reps 1` (one-minute
 block groups of 60 × 1000, 2026-10-12): bytes the times add, irregular blocks of 60, and the
 largest move in median intervals; "(was …)" is the rule before 2026-10-12, where it differs.
 Poisson events since the jump to a short interval's step (2026-10-13; before: 83,245, 73,202 and

@@ -12,7 +12,7 @@ from Rust, C#, C/C++, or other languages without depending on Python:
   `zstd-safe`. Implements the full wire format, NEON/SSE2 SIMD bit-plane packing and unpacking,
   white-noise estimation, binary/decimal/rational/GCD/tolerance grid selection, outlier and
   non-finite escaping, exact and rounded timestamps, decompression/decoding, and binary body
-  splicing for `update`, `update_time_blocks`, and `replace_time_blocks`.
+  splicing for `update`, `upsert`, `split_tagged`, and `concat`.
 - `crates/fluxcode-py` (`fluxcode_rs`, `cdylib`): thin PyO3 + `rust-numpy` extension built as an
   `abi3` wheel (one wheel per platform for Python 3.10+). Validates NumPy slices under the GIL,
   releases the GIL via `Python::detach` for the entire operation, and delegates to `fluxcode_core`.
@@ -20,8 +20,8 @@ from Rust, C#, C/C++, or other languages without depending on Python:
 ## Production backend and reference decoder
 
 `fluxcode_rs` is the required production codec backend for `fluxcode` (handling `encode_group`,
-`encode_blocks`, `encode`, `encode_time_blocks`, `decode_group`, `decode`, `update`,
-`update_time_blocks`, and `replace_time_blocks`). A self-contained pure-Python reference decoder
+`encode_blocks`, `encode_tagged`, `encode`, `decode_group`, `decode`, `update`, `upsert`,
+`split_tagged`, and `concat`). A self-contained pure-Python reference decoder
 lives in `fluxcode/_reference_decoder.py` and serves as the independent oracle for
 `fluxcode.verify` and differential fuzzing.
 
@@ -65,7 +65,6 @@ Available targets:
   and stress header/layout/metadata/SIMD/escape/time decoding directly.
 - `roundtrip`: structure-aware encode → decode round-trips over randomized `EncodeParams`,
   layouts, timestamps, and extreme IEEE-754 values.
-- `update_splice`: valid and mutated binary-splicing updates via `update_group`,
-  `update_time_blocks`, and `replace_time_blocks`.
+- `update_splice`: valid and mutated binary-splicing updates via `update_group` and `upsert_group`.
 
 See [docs/PERFORMANCE.md](../docs/PERFORMANCE.md) for throughput and scaling benchmarks.

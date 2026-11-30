@@ -8,7 +8,7 @@ from typing import Literal, NamedTuple, Protocol, cast
 
 import numpy as np
 
-RUST_INTERFACE_VERSION: int = 16
+RUST_INTERFACE_VERSION: int = 17
 """Lockstep version guard matching ``fluxcode_rs.INTERFACE_VERSION``.
 
 ``fluxcode`` and ``fluxcode_rs`` are always developed and deployed in lockstep (no
@@ -92,76 +92,6 @@ class _RustAccelerator(Protocol):
         samples: np.ndarray,
         block_sizes: np.ndarray,
         ticks: np.ndarray | None,
-        time_error: float,
-        min_bits: int,
-        max_bits: int,
-        orders_mask: int,
-        noise_factor: float,
-        target_bits: float,
-        grids: int,
-        tolerance_exp: int,
-        tol_step: float,
-        layout: str,
-        flush: bool,
-        zstd_levels: Sequence[int],
-    ) -> tuple[
-        bytes, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None
-    ]: ...
-
-    def encode_time_blocks(
-        self,
-        samples: np.ndarray,
-        ticks: np.ndarray,
-        start_time: int,
-        block_duration: int,
-        time_unit: int,
-        time_error: float,
-        min_bits: int,
-        max_bits: int,
-        orders_mask: int,
-        noise_factor: float,
-        target_bits: float,
-        grids: int,
-        tolerance_exp: int,
-        tol_step: float,
-        layout: str,
-        flush: bool,
-        zstd_levels: Sequence[int],
-        tag: str | None = None,
-    ) -> tuple[bytes, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]: ...
-
-    def update_time_blocks(
-        self,
-        payload: bytes,
-        samples: np.ndarray,
-        ticks: np.ndarray,
-        start_time: int,
-        block_duration: int,
-        delete_ranges_flat: np.ndarray,
-        time_error: float,
-        min_bits: int,
-        max_bits: int,
-        orders_mask: int,
-        noise_factor: float,
-        target_bits: float,
-        grids: int,
-        tolerance_exp: int,
-        tol_step: float,
-        layout: str,
-        flush: bool,
-        zstd_levels: Sequence[int],
-    ) -> tuple[
-        bytes, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None
-    ]: ...
-
-    def replace_time_blocks(
-        self,
-        payload: bytes,
-        indices: np.ndarray,
-        samples: np.ndarray,
-        ticks: np.ndarray,
-        start_time: int,
-        block_duration: int,
         time_error: float,
         min_bits: int,
         max_bits: int,

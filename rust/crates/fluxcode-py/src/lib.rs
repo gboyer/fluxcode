@@ -11,7 +11,6 @@ use fluxcode_core::decoder::{self, DecodeError};
 use fluxcode_core::encoder::EncodeParams;
 use fluxcode_core::group;
 use fluxcode_core::planes;
-use fluxcode_core::time_blocks;
 use fluxcode_core::time_rounding;
 use numpy::{PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
@@ -22,7 +21,7 @@ use pyo3::types::PyBytes;
 ///
 /// `fluxcode` and `fluxcode_rs` are always developed and deployed in lockstep—no cross-version
 /// ABI compatibility is intended. Bump this freely whenever the Python↔Rust boundary changes.
-const INTERFACE_VERSION: u32 = 16;
+const INTERFACE_VERSION: u32 = 17;
 
 /// Converts a `DecodeError` into a Python `ValueError` or `zstandard.ZstdError`.
 fn decode_err_to_py(py: Python<'_>, err: DecodeError) -> PyErr {
@@ -77,7 +76,7 @@ fn zstd_version() -> (u32, u32, u32) {
     fluxcode_core::zstd_version()
 }
 
-/// Return type of `encode_group` and `encode_time_blocks`.
+/// Return type of `encode_group` and `encode_tagged_group`.
 type EncodedGroupPy<'py> = (
     Bound<'py, PyBytes>,
     Bound<'py, PyArray1<f64>>,
@@ -86,7 +85,7 @@ type EncodedGroupPy<'py> = (
     Option<Bound<'py, PyArray1<i64>>>,
 );
 
-/// Return type of `update_group`, `update_time_blocks`, and `replace_time_blocks`.
+/// Return type of `update_group` and `upsert_group`.
 type UpdatedGroupPy<'py> = (
     Bound<'py, PyBytes>,
     Bound<'py, PyArray1<i64>>,
@@ -369,205 +368,6 @@ fn update_group<'py>(
     Ok(updated_group_to_py(py, updated))
 }
 
-/// Partitions a timed series into fixed-duration blocks and encodes them in one Rust call.
-#[pyfunction]
-#[pyo3(signature = (
-    samples, ticks, start_time, block_duration, time_unit, time_error, min_bits, max_bits,
-    orders_mask, noise_factor, target_bits, grids, tolerance_exp, tol_step, layout, flush,
-    zstd_levels, tag = None
-))]
-#[allow(clippy::too_many_arguments)]
-fn encode_time_blocks<'py>(
-    py: Python<'py>,
-    samples: PyReadonlyArray1<f64>,
-    ticks: PyReadonlyArray1<i64>,
-    start_time: i64,
-    block_duration: i64,
-    time_unit: u8,
-    time_error: f64,
-    min_bits: u8,
-    max_bits: u8,
-    orders_mask: u8,
-    noise_factor: f64,
-    target_bits: f64,
-    grids: u8,
-    tolerance_exp: i16,
-    tol_step: f64,
-    layout: &str,
-    flush: bool,
-    zstd_levels: Vec<i32>,
-    tag: Option<String>,
-) -> PyResult<EncodedGroupPy<'py>> {
-    let samples = samples.as_slice()?;
-    let ticks = ticks.as_slice()?;
-    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
-    let params = EncodeParams {
-        min_bits,
-        max_bits,
-        orders_mask,
-        noise_factor,
-        target_bits,
-        grids,
-        tolerance_exp,
-        tol_step,
-    };
-    let encoded = py
-        .detach(|| {
-            time_blocks::encode_time_blocks(
-                samples,
-                ticks,
-                start_time,
-                block_duration,
-                time_unit,
-                time_error,
-                &params,
-                layout,
-                flush,
-                &zstd_levels,
-                tag.as_deref(),
-            )
-        })
-        .map_err(|err| decode_err_to_py(py, err))?;
-    Ok(encoded_group_to_py(py, encoded))
-}
-
-/// Applies timestamp-keyed upserts and range deletions to a time-partitioned block group.
-#[pyfunction]
-#[pyo3(signature = (
-    payload, samples, ticks, start_time, block_duration, delete_ranges_flat, time_error,
-    min_bits, max_bits, orders_mask, noise_factor, target_bits, grids, tolerance_exp, tol_step,
-    layout, flush, zstd_levels
-))]
-#[allow(clippy::too_many_arguments)]
-fn update_time_blocks<'py>(
-    py: Python<'py>,
-    payload: &[u8],
-    samples: PyReadonlyArray1<f64>,
-    ticks: PyReadonlyArray1<i64>,
-    start_time: i64,
-    block_duration: i64,
-    delete_ranges_flat: PyReadonlyArray1<i64>,
-    time_error: f64,
-    min_bits: u8,
-    max_bits: u8,
-    orders_mask: u8,
-    noise_factor: f64,
-    target_bits: f64,
-    grids: u8,
-    tolerance_exp: i16,
-    tol_step: f64,
-    layout: &str,
-    flush: bool,
-    zstd_levels: Vec<i32>,
-) -> PyResult<UpdatedGroupPy<'py>> {
-    let samples = samples.as_slice()?;
-    let ticks = ticks.as_slice()?;
-    let ranges_flat = delete_ranges_flat.as_slice()?;
-    if !ranges_flat.len().is_multiple_of(2) {
-        return Err(PyValueError::new_err(
-            "delete_ranges_flat length must be even",
-        ));
-    }
-    let ranges: Vec<(i64, i64)> = ranges_flat
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&[s, e]| (s, e))
-        .collect();
-    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
-    let params = EncodeParams {
-        min_bits,
-        max_bits,
-        orders_mask,
-        noise_factor,
-        target_bits,
-        grids,
-        tolerance_exp,
-        tol_step,
-    };
-    let updated = py
-        .detach(|| {
-            time_blocks::update_time_blocks(
-                payload,
-                samples,
-                ticks,
-                start_time,
-                block_duration,
-                &ranges,
-                time_error,
-                &params,
-                layout,
-                flush,
-                &zstd_levels,
-            )
-        })
-        .map_err(|err| decode_err_to_py(py, err))?;
-    Ok(updated_group_to_py(py, updated))
-}
-
-/// Replaces whole declared blocks of a time-partitioned block group from source samples.
-#[pyfunction]
-#[pyo3(signature = (
-    payload, indices, samples, ticks, start_time, block_duration, time_error, min_bits, max_bits,
-    orders_mask, noise_factor, target_bits, grids, tolerance_exp, tol_step, layout, flush,
-    zstd_levels
-))]
-#[allow(clippy::too_many_arguments)]
-fn replace_time_blocks<'py>(
-    py: Python<'py>,
-    payload: &[u8],
-    indices: PyReadonlyArray1<i64>,
-    samples: PyReadonlyArray1<f64>,
-    ticks: PyReadonlyArray1<i64>,
-    start_time: i64,
-    block_duration: i64,
-    time_error: f64,
-    min_bits: u8,
-    max_bits: u8,
-    orders_mask: u8,
-    noise_factor: f64,
-    target_bits: f64,
-    grids: u8,
-    tolerance_exp: i16,
-    tol_step: f64,
-    layout: &str,
-    flush: bool,
-    zstd_levels: Vec<i32>,
-) -> PyResult<UpdatedGroupPy<'py>> {
-    let indices = indices.as_slice()?;
-    let samples = samples.as_slice()?;
-    let ticks = ticks.as_slice()?;
-    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
-    let params = EncodeParams {
-        min_bits,
-        max_bits,
-        orders_mask,
-        noise_factor,
-        target_bits,
-        grids,
-        tolerance_exp,
-        tol_step,
-    };
-    let updated = py
-        .detach(|| {
-            time_blocks::replace_time_blocks(
-                payload,
-                indices,
-                samples,
-                ticks,
-                start_time,
-                block_duration,
-                time_error,
-                &params,
-                layout,
-                flush,
-                &zstd_levels,
-            )
-        })
-        .map_err(|err| decode_err_to_py(py, err))?;
-    Ok(updated_group_to_py(py, updated))
-}
-
 /// Return type of `snap_ticks`: `(rounded_ticks, max_moves)`.
 type SnappedTicksPy<'py> = (Bound<'py, PyArray1<i64>>, Bound<'py, PyArray1<i64>>);
 
@@ -795,9 +595,6 @@ fn fluxcode_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(concat_groups, m)?)?;
     m.add_function(wrap_pyfunction!(upsert_group, m)?)?;
     m.add_function(wrap_pyfunction!(update_group, m)?)?;
-    m.add_function(wrap_pyfunction!(encode_time_blocks, m)?)?;
-    m.add_function(wrap_pyfunction!(update_time_blocks, m)?)?;
-    m.add_function(wrap_pyfunction!(replace_time_blocks, m)?)?;
     m.add_function(wrap_pyfunction!(snap_ticks, m)?)?;
     m.add_function(wrap_pyfunction!(zstd_version, m)?)?;
     m.add_function(wrap_pyfunction!(simd_path, m)?)?;

@@ -167,14 +167,16 @@ def test_single_tagged_series_keeps_its_tag_and_updates():
     assert fluxcode.decode_group(noop.payload).tags == ("TI-123A",)
 
 
-def test_time_blocks_with_tag_and_updates():
+def test_tagged_upsert_preserves_tag():
     start = np.datetime64("2026-09-22T00:00:00", "ns")
-    dur = np.timedelta64(60, "s")
+    sizing = fluxcode.TimeBlockSizing(
+        preferred_durations=(np.timedelta64(60, "s"),), preferred_size=60
+    )
     t = start + np.arange(180, dtype=np.int64) * np.timedelta64(1, "s")
     x = np.round(np.sin(np.arange(180) * 0.1) * 10.0, 2)
 
-    enc = fluxcode.encode_time_blocks(
-        x, t, start_time=start, block_duration=dur, tag="FIC-101.PV"
+    enc = fluxcode.encode_blocks(
+        x, fluxcode.time_block_sizes(t, sizing), times=t, tag="FIC-101.PV"
     )
     assert enc.tags == ("FIC-101.PV",)
     assert enc.series_block_counts is not None
@@ -185,44 +187,26 @@ def test_time_blocks_with_tag_and_updates():
         np.testing.assert_array_equal(dec.values, x)
         np.testing.assert_array_equal(dec.times, t)
 
-    # update_time_blocks preserves the tag (both real update and no-op)
+    # upsert preserves the tag (both real update and no-op)
     t_up = start + np.array([65, 250], dtype=np.int64) * np.timedelta64(1, "s")
     x_up = np.array([42.5, 99.0])
-    upd = fluxcode.update_time_blocks(
-        enc.payload, x_up, t_up, start_time=start, block_duration=dur
-    )
+    upd = fluxcode.upsert(enc.payload, x_up, t_up, block_sizing=sizing)
     dec_u = fluxcode.decode_group(upd.payload)
     assert dec_u.tags == ("FIC-101.PV",)
     assert dec_u.series_block_counts is not None
-    assert dec_u.series_block_counts.tolist() == [5]
+    assert dec_u.series_block_counts.tolist() == [dec_u.block_sizes.shape[0]]
     np.testing.assert_array_equal(ref_decode_group(upd.payload).values, dec_u.values)
 
-    noop = fluxcode.update_time_blocks(
+    noop = fluxcode.upsert(
         enc.payload,
         [],
         np.empty(0, "datetime64[ns]"),
-        start_time=start,
-        block_duration=dur,
+        block_sizing=sizing,
     )
     assert fluxcode.decode_group(noop.payload).tags == ("FIC-101.PV",)
 
-    # replace_time_blocks preserves the tag
-    t_rep = start + np.arange(60, 120, dtype=np.int64) * np.timedelta64(1, "s")
-    x_rep = np.full(60, 7.25)
-    rep = fluxcode.replace_time_blocks(
-        enc.payload, [1], x_rep, t_rep, start_time=start, block_duration=dur
-    )
-    dec_r = fluxcode.decode_group(rep.payload)
-    assert dec_r.tags == ("FIC-101.PV",)
-    assert dec_r.series_block_counts is not None
-    assert dec_r.series_block_counts.tolist() == [3]
-    np.testing.assert_array_equal(dec_r.values[60:120], x_rep)
-    np.testing.assert_array_equal(ref_decode_group(rep.payload).values, dec_r.values)
-
 
 def test_update_of_several_series_is_rejected():
-    start = np.datetime64(T0, "ns")
-    dur = np.timedelta64(60, "s")
     series, sizes, times = _plant(3)
     enc = fluxcode.encode_tagged(_inputs(series, sizes, times))
     with pytest.raises(ValueError, match="several series"):
@@ -233,22 +217,7 @@ def test_update_of_several_series_is_rejected():
     with pytest.raises(ValueError, match="several series"):
         fluxcode.update(enc.payload, {}, times={})
     with pytest.raises(ValueError, match="several series"):
-        fluxcode.update_time_blocks(
-            enc.payload,
-            [],
-            np.empty(0, "datetime64[ns]"),
-            start_time=start,
-            block_duration=dur,
-        )
-    with pytest.raises(ValueError, match="several series"):
-        fluxcode.replace_time_blocks(
-            enc.payload,
-            [],
-            [],
-            np.empty(0, "datetime64[ns]"),
-            start_time=start,
-            block_duration=dur,
-        )
+        fluxcode.upsert(enc.payload, [], np.empty(0, "datetime64[ns]"))
 
 
 def test_zero_block_series_between_nonempty():
@@ -535,21 +504,6 @@ def test_verify_tagged_single_and_multi_series():
     assert verify.encode_blocks(eb, x, [200, 300], params, times=t, tag="TI-102") == []
     assert verify.fixed_point(eb.payload, params) == []
 
-    start = np.datetime64("2026-09-22T00:00:00", "ns")
-    dur = np.timedelta64(60, "s")
-    t_tb = start + np.arange(180, dtype=np.int64) * np.timedelta64(1, "s")
-    x_tb = np.round(np.sin(np.arange(180) * 0.1) * 10.0, 2)
-    etb = fluxcode.encode_time_blocks(
-        x_tb, t_tb, params, start_time=start, block_duration=dur, tag="FIC-101"
-    )
-    assert (
-        verify.encode_time_blocks(
-            etb, x_tb, t_tb, params, start_time=start, block_duration=dur, tag="FIC-101"
-        )
-        == []
-    )
-    assert verify.fixed_point(etb.payload, params) == []
-
     # Multi-series with overlapping timestamps across series.
     series, sizes, times = _plant(num_series=8, seed=3)
     inputs = _inputs(series, sizes, times)
@@ -608,26 +562,11 @@ def test_time_block_sizing_heterogeneous_and_burst_subdivision():
     assert dec["EMPTY"].block_sizes.tolist() == []
 
 
-def test_time_blocks_end_time_guard():
+def test_upsert_end_time_guard():
     start = np.datetime64("2026-01-01T00:00:00", "s")
     end = np.datetime64("2026-01-01T00:02:00", "s")
-    dur = np.timedelta64(60, "s")
     t_ok = start + np.array([0, 59, 119], dtype="timedelta64[s]")
-    t_bad = start + np.array([0, 59, 120], dtype="timedelta64[s]")
-    enc = fluxcode.encode_time_blocks(
-        [1.0, 2.0, 3.0], t_ok, start_time=start, block_duration=dur, end_time=end
-    )
+    enc = fluxcode.encode_group([1.0, 2.0, 3.0], block_len=10, times=t_ok)
     assert fluxcode.decode_group(enc.payload).values.size == 3
     with pytest.raises(ValueError, match="end_time"):
-        fluxcode.encode_time_blocks(
-            [1.0, 2.0, 3.0], t_bad, start_time=start, block_duration=dur, end_time=end
-        )
-    with pytest.raises(ValueError, match="end_time"):
-        fluxcode.update_time_blocks(
-            enc.payload,
-            [4.0],
-            [end],
-            start_time=start,
-            block_duration=dur,
-            end_time=end,
-        )
+        fluxcode.upsert(enc.payload, [4.0], [end], end_time=end)

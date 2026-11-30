@@ -199,7 +199,7 @@ SECOND = np.timedelta64(1, "s")
 
 
 def test_straddling_updates_keep_a_bounded_error():
-    """Repeated update_time_blocks on non-decimal data, the replaced samples moving the block's
+    """Repeated upsert on non-decimal data, the replaced samples moving the block's
     min and max (range 1-4x): the kept samples' error stays under one step of the coarsest grid
     the block used, and doesn't change at all while the step doesn't."""
     rng = np.random.default_rng(9)
@@ -207,8 +207,9 @@ def test_straddling_updates_keep_a_bounded_error():
         10, "ms"
     )  # 100 samples per one-second block
     x = np.cumsum(rng.normal(size=1000))
-    group = fluxcode.encode_time_blocks(
-        x, t, RAW, start_time=START, block_duration=SECOND
+    sizing = fluxcode.TimeBlockSizing(preferred_durations=(SECOND,), preferred_size=100)
+    group = fluxcode.encode_blocks(
+        x, fluxcode.time_block_sizes(t, sizing), RAW, times=t
     ).payload
     lo, hi = (
         START + 5 * SECOND + np.timedelta64(500, "ms"),
@@ -222,14 +223,13 @@ def test_straddling_updates_keep_a_bounded_error():
     for _ in range(200):
         center, spread = x[kept].mean(), np.ptp(x[kept])
         new = center + rng.uniform(-2, 2) * spread * rng.uniform(0.5, 2, replaced.sum())
-        group = fluxcode.update_time_blocks(
+        group = fluxcode.upsert(
             group,
             new,
             t[replaced],
             RAW,
             delete_ranges=[(lo, hi)],
-            start_time=START,
-            block_duration=SECOND,
+            block_sizing=sizing,
         ).payload
         e = int(group_rows(group).grid_exponents[5])
         y = decode(group)[kept]

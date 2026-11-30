@@ -4,22 +4,16 @@
 by the check meant for it. The fuzz tests (test_fuzz.py) run it on random data."""
 
 from dataclasses import replace
-from typing import TypedDict
 
 import numpy as np
 import pytest
 
 import fluxcode
-from fluxcode import Params, TimeUnit, verify
+from fluxcode import Params, verify
 
-
-class TimeBlocks(TypedDict):
-    start_time: int
-    block_duration: int
-    time_unit: TimeUnit
-
-
-HOUR: TimeBlocks = {"start_time": 0, "block_duration": 500_000_000, "time_unit": "ns"}
+SIZING = fluxcode.TimeBlockSizing(
+    preferred_durations=(np.timedelta64(500, "ms"),), preferred_size=500
+)
 """Time blocks of 500 ms, over the 5 s of ticks below."""
 
 
@@ -57,36 +51,31 @@ def test_every_call_passes(series):
     assert verify.encode_blocks(result, x, [1000, 0, 7, 3993]) == []
     series_result = fluxcode.encode(x, block_len=100, blocks_per_group=7)
     assert verify.encode(series_result, x, block_len=100, blocks_per_group=7) == []
-    timed = fluxcode.encode_time_blocks(x, t, params, **HOUR)
-    assert verify.encode_time_blocks(timed, x, t, params, **HOUR) == []
+    timed_sizes = fluxcode.time_block_sizes(t, SIZING, time_unit="ns")
+    timed = fluxcode.encode_blocks(x, timed_sizes, params, times=t, time_unit="ns")
+    assert (
+        verify.encode_blocks(timed, x, timed_sizes, params, times=t, time_unit="ns")
+        == []
+    )
     assert verify.fixed_point(timed.payload, params) == []
     ranges = (int(t[100]), int(t[300]))
-    upserted = fluxcode.update_time_blocks(
-        timed.payload, x[:10] + 1, t[:10] + 1, delete_ranges=ranges, **HOUR
+    upserted = fluxcode.upsert(
+        timed.payload,
+        x[:10] + 1,
+        t[:10] + 1,
+        delete_ranges=ranges,
+        block_sizing=SIZING,
+        time_unit="ns",
     )
     assert (
-        verify.update_time_blocks(
+        verify.upsert(
             upserted,
             timed.payload,
             x[:10] + 1,
             t[:10] + 1,
             delete_ranges=ranges,
-            **HOUR,
-        )
-        == []
-    )
-    replaced = fluxcode.replace_time_blocks(
-        upserted.payload, [2, 3, 12], x[1000:1400], t[1000:1400], params, **HOUR
-    )
-    assert (
-        verify.replace_time_blocks(
-            replaced,
-            upserted.payload,
-            [2, 3, 12],
-            x[1000:1400],
-            t[1000:1400],
-            params,
-            **HOUR,
+            block_sizing=SIZING,
+            time_unit="ns",
         )
         == []
     )
@@ -197,7 +186,6 @@ def test_wrong_layout(series):
 
 def test_times(series):
     x, t = series
-    params = Params(time_error=0.05)
     shifted = fluxcode.encode_group(x, times=t + 1, time_unit="ns", block_len=1000)
     assert checks(
         verify.encode_group(shifted, x, times=t, time_unit="ns", block_len=1000)
@@ -211,24 +199,6 @@ def test_times(series):
             rough, x, Params(time_error=0.01), times=t, time_unit="ns", block_len=1000
         )
     ) == {"time_error"}
-    # Time blocks a quarter as long: times decode outside the blocks they're checked against
-    timed = fluxcode.encode_time_blocks(
-        x, t, params, start_time=0, block_duration=125_000_000, time_unit="ns"
-    )
-    found = verify.encode_time_blocks(timed, x, t, params, **HOUR)
-    assert checks(found) == {"layout"}
-    assert (
-        verify.encode_time_blocks(
-            timed,
-            x,
-            t,
-            params,
-            start_time=0,
-            block_duration=125_000_000,
-            time_unit="ns",
-        )
-        == []
-    )
 
 
 def test_update_touching_other_blocks(series):
@@ -249,33 +219,51 @@ def test_update_touching_other_blocks(series):
     ) == {"layout"}
 
 
-def test_update_time_blocks_losing_a_sample(series):
+def test_upsert_losing_a_sample(series):
     x, t = series
-    timed = fluxcode.encode_time_blocks(x, t, **HOUR)
+    timed = fluxcode.encode_blocks(
+        x, fluxcode.time_block_sizes(t, SIZING, time_unit="ns"), times=t, time_unit="ns"
+    )
     new_values, new_ticks = x[:10] + 1, t[:10] + 1
-    dropped = fluxcode.update_time_blocks(
-        timed.payload, new_values[:-1], new_ticks[:-1], **HOUR
+    dropped = fluxcode.upsert(
+        timed.payload,
+        new_values[:-1],
+        new_ticks[:-1],
+        block_sizing=SIZING,
+        time_unit="ns",
     )
     assert "layout" in checks(
-        verify.update_time_blocks(dropped, timed.payload, new_values, new_ticks, **HOUR)
+        verify.upsert(
+            dropped,
+            timed.payload,
+            new_values,
+            new_ticks,
+            block_sizing=SIZING,
+            time_unit="ns",
+        )
     )
 
 
 def test_kept_samples_moved(series):
     """A kept sample that moves on a grid holding its point is a step away: past the step bound."""
     x, t = series
-    timed = fluxcode.encode_time_blocks(x, t, **HOUR)
-    result = fluxcode.update_time_blocks(timed.payload, x[:1] + 1, t[:1] + 1, **HOUR)
+    timed = fluxcode.encode_blocks(
+        x, fluxcode.time_block_sizes(t, SIZING, time_unit="ns"), times=t, time_unit="ns"
+    )
+    result = fluxcode.upsert(
+        timed.payload, x[:1] + 1, t[:1] + 1, block_sizing=SIZING, time_unit="ns"
+    )
     decoded = fluxcode.decode_group(result.payload)
     nudged = decoded.values.copy()
-    nudged[500] += 0.01
+    nudged[200] += 0.01
     forged = fluxcode.encode_blocks(nudged, decoded.block_sizes, times=decoded.times)
-    found = verify.update_time_blocks(
+    found = verify.upsert(
         replace(result, payload=forged.payload),
         timed.payload,
         x[:1] + 1,
         t[:1] + 1,
-        **HOUR,
+        block_sizing=SIZING,
+        time_unit="ns",
     )
     assert [(violation.check, violation.block) for violation in found] == [
         ("step_bound", 0)

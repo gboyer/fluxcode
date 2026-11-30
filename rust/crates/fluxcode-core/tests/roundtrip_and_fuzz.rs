@@ -19,9 +19,9 @@ use fluxcode_core::grids::{
     tolerance_exponent, tolerance_step, GRIDS_BINARY, GRIDS_DECIMAL, GRIDS_RATIONAL, NO_FLOOR_EXP,
 };
 use fluxcode_core::group::{
-    encode_group, encode_tagged_group, update_group, SeriesOrder, TaggedSeries,
+    encode_group, encode_tagged_group, update_group, upsert_group, BlockSizing, SeriesOrder,
+    TaggedSeries,
 };
-use fluxcode_core::time_blocks::{encode_time_blocks, replace_time_blocks, update_time_blocks};
 
 /// Deterministic SplitMix64 PRNG for zero-dependency property testing and fuzzing.
 #[derive(Clone)]
@@ -951,13 +951,14 @@ fn prop_update_preserves_untouched_blocks() {
                     }
                 }
             }
-            2 => {
-                // `update_time_blocks` (upserts + delete ranges).
+            _ => {
+                // `upsert_group` (upserts + delete ranges, preserving untouched blocks verbatim).
                 let start = 10_000i64;
                 let duration = 1_000i64;
                 let num_blocks = 6usize;
                 let mut ticks = Vec::new();
                 let mut samples = Vec::new();
+                let mut block_sizes = Vec::new();
                 for b in 0..num_blocks {
                     let count = rng.range_usize(5, 25);
                     let (blk, _) = gen_block(&mut rng, count);
@@ -965,21 +966,22 @@ fn prop_update_preserves_untouched_blocks() {
                         ticks.push(start + (b as i64) * duration + (i as i64) * 30 + 10);
                         samples.push(v);
                     }
+                    block_sizes.push(count as i64);
                 }
-                let enc = encode_time_blocks(
+                let enc = encode_group(
                     &samples,
-                    &ticks,
-                    start,
-                    duration,
+                    &block_sizes,
+                    Some(&ticks),
                     TimeUnitCode::Milliseconds as u8,
                     0.0,
+                    true,
                     &params,
                     layout,
                     flush,
                     &levels,
                     None,
                 )
-                .unwrap_or_else(|e| panic!("iter {iter}: encode_time_blocks failed: {e}"));
+                .unwrap_or_else(|e| panic!("iter {iter}: encode_group failed: {e}"));
                 let before = decode_group(&enc.payload).expect("decode before failed");
 
                 // Touch blocks 1 (delete) and 3 (upsert); leave blocks 0, 2, 4, 5 untouched.
@@ -990,20 +992,20 @@ fn prop_update_preserves_untouched_blocks() {
                     start + 3 * duration + 500,
                 ];
                 let (upsert_vals, _) = gen_block(&mut rng, upsert_ticks.len());
-                let upd = update_time_blocks(
+                let upd = upsert_group(
                     &enc.payload,
                     &upsert_vals,
                     &upsert_ticks,
-                    start,
-                    duration,
                     &del_ranges,
-                    0.0,
+                    Some(start),
+                    Some(start + 10 * duration),
+                    &BlockSizing::Fixed(100),
                     &params,
                     layout,
                     flush,
                     &levels,
                 )
-                .unwrap_or_else(|e| panic!("iter {iter}: update_time_blocks failed: {e}"));
+                .unwrap_or_else(|e| panic!("iter {iter}: upsert_group failed: {e}"));
                 let after = decode_group(&upd.payload).expect("decode after failed");
 
                 let mut bo = vec![0usize; before.block_sizes.len() + 1];
@@ -1014,92 +1016,13 @@ fn prop_update_preserves_untouched_blocks() {
                 for b in 0..after.block_sizes.len() {
                     ao[b + 1] = ao[b] + after.block_sizes[b] as usize;
                 }
+                // With Fixed(100), touched blocks 1 and 3 stay single blocks, so indices match.
                 for &b in &[0usize, 2, 4, 5] {
                     assert_eq!(after.block_sizes[b], before.block_sizes[b]);
                     assert_values_bit_identical(
                         &before.values[bo[b]..bo[b + 1]],
                         &after.values[ao[b]..ao[b + 1]],
-                        &format!("iter {iter} update_time_blocks untouched block {b}"),
-                    );
-                    assert_eq!(
-                        &before.times.as_ref().unwrap()[bo[b]..bo[b + 1]],
-                        &after.times.as_ref().unwrap()[ao[b]..ao[b + 1]],
-                    );
-                }
-            }
-            _ => {
-                // `replace_time_blocks` (exact + time_error).
-                let start = 50_000i64;
-                let duration = 1_000i64;
-                let num_blocks = 6usize;
-                let mut ticks = Vec::new();
-                let mut samples = Vec::new();
-                for b in 0..num_blocks {
-                    let count = rng.range_usize(5, 25);
-                    let (blk, _) = gen_block(&mut rng, count);
-                    for (i, v) in blk.into_iter().enumerate() {
-                        ticks.push(start + (b as i64) * duration + (i as i64) * 35 + 5);
-                        samples.push(v);
-                    }
-                }
-                let te = if rng.bool(1, 2) { 0.0 } else { 0.05 };
-                let enc = encode_time_blocks(
-                    &samples,
-                    &ticks,
-                    start,
-                    duration,
-                    TimeUnitCode::Milliseconds as u8,
-                    te,
-                    &params,
-                    layout,
-                    flush,
-                    &levels,
-                    None,
-                )
-                .unwrap_or_else(|e| panic!("iter {iter}: encode_time_blocks failed: {e}"));
-                let before = decode_group(&enc.payload).expect("decode before failed");
-
-                // Replace blocks 1 and 4; leave 0, 2, 3, 5 untouched.
-                let mut rep_ticks = Vec::new();
-                let mut rep_vals = Vec::new();
-                for &b in &[1usize, 4] {
-                    let count = rng.range_usize(1, 20);
-                    let (blk, _) = gen_block(&mut rng, count);
-                    for (i, v) in blk.into_iter().enumerate() {
-                        rep_ticks.push(start + (b as i64) * duration + (i as i64) * 40 + 5);
-                        rep_vals.push(v);
-                    }
-                }
-                let upd = replace_time_blocks(
-                    &enc.payload,
-                    &[1, 4],
-                    &rep_vals,
-                    &rep_ticks,
-                    start,
-                    duration,
-                    te,
-                    &params,
-                    layout,
-                    flush,
-                    &levels,
-                )
-                .unwrap_or_else(|e| panic!("iter {iter}: replace_time_blocks failed: {e}"));
-                let after = decode_group(&upd.payload).expect("decode after failed");
-
-                let mut bo = vec![0usize; before.block_sizes.len() + 1];
-                let mut ao = vec![0usize; after.block_sizes.len() + 1];
-                for b in 0..before.block_sizes.len() {
-                    bo[b + 1] = bo[b] + before.block_sizes[b] as usize;
-                }
-                for b in 0..after.block_sizes.len() {
-                    ao[b + 1] = ao[b] + after.block_sizes[b] as usize;
-                }
-                for &b in &[0usize, 2, 3, 5] {
-                    assert_eq!(after.block_sizes[b], before.block_sizes[b]);
-                    assert_values_bit_identical(
-                        &before.values[bo[b]..bo[b + 1]],
-                        &after.values[ao[b]..ao[b + 1]],
-                        &format!("iter {iter} replace_time_blocks untouched block {b}"),
+                        &format!("iter {iter} upsert_group untouched block {b}"),
                     );
                     assert_eq!(
                         &before.times.as_ref().unwrap()[bo[b]..bo[b + 1]],
@@ -1667,27 +1590,14 @@ fn fuzz_update_corrupt_payload() {
             true,
             &[1],
         );
-        let _ = update_time_blocks(
+        let _ = upsert_group(
             &payload,
             &[1.0, 2.0],
             &[1_000_000, 1_000_500],
-            1_000_000,
-            10_000,
             &[(1_000_200, 1_000_400)],
-            0.0,
-            &params,
-            ResidualLayout::Heuristic,
-            true,
-            &[1],
-        );
-        let _ = replace_time_blocks(
-            &payload,
-            &[0],
-            &[1.0, 2.0],
-            &[1_000_000, 1_000_500],
-            1_000_000,
-            10_000,
-            0.0,
+            Some(1_000_000),
+            None,
+            &BlockSizing::Fixed(100),
             &params,
             ResidualLayout::Heuristic,
             true,

@@ -379,8 +379,9 @@ def test_updates_from_the_same_sensor_keep_samples_exact():
     rng = np.random.default_rng(17)
     t = START + np.arange(1000) * np.timedelta64(10, "ms")
     x = np.round(walk(18, 1000) * 3) / 3
-    group = fluxcode.encode_time_blocks(
-        x, t, start_time=START, block_duration=SECOND
+    sizing = fluxcode.TimeBlockSizing(preferred_durations=(SECOND,), preferred_size=100)
+    group = fluxcode.encode_blocks(
+        x, fluxcode.time_block_sizes(t, sizing), times=t
     ).payload
     lo, hi = START + 5 * SECOND + np.timedelta64(500, "ms"), START + 6 * SECOND
     kept = (t >= START + 5 * SECOND) & (t < lo)
@@ -393,13 +394,12 @@ def test_updates_from_the_same_sensor_keep_samples_exact():
             )
             / 3
         )
-        group = fluxcode.update_time_blocks(
+        group = fluxcode.upsert(
             group,
             new,
             t[replaced],
             delete_ranges=[(lo, hi)],
-            start_time=START,
-            block_duration=SECOND,
+            block_sizing=sizing,
         ).payload
         assert group_rows(group).block_flags[5] & BLOCK_FLAG_SCALED
         np.testing.assert_array_equal(decode(group)[kept], x[kept])
@@ -413,8 +413,9 @@ def test_mixed_updates_keep_a_bounded_error():
     rng = np.random.default_rng(19)
     t = START + np.arange(1000) * np.timedelta64(10, "ms")
     x = np.round(walk(20, 1000) * 3) / 3
-    group = fluxcode.encode_time_blocks(
-        x, t, start_time=START, block_duration=SECOND
+    sizing = fluxcode.TimeBlockSizing(preferred_durations=(SECOND,), preferred_size=100)
+    group = fluxcode.encode_blocks(
+        x, fluxcode.time_block_sizes(t, sizing), times=t
     ).payload
     lo, hi = START + 5 * SECOND + np.timedelta64(500, "ms"), START + 6 * SECOND
     kept = (t >= START + 5 * SECOND) & (t < lo)
@@ -429,13 +430,12 @@ def test_mixed_updates_keep_a_bounded_error():
             new = np.round(new * 3) / 3
         elif kind == "cents":
             new = np.round(new * 100) / 100
-        group = fluxcode.update_time_blocks(
+        group = fluxcode.upsert(
             group,
             new,
             t[replaced],
             delete_ranges=[(lo, hi)],
-            start_time=START,
-            block_duration=SECOND,
+            block_sizing=sizing,
         ).payload
         rows = group_rows(group)
         steps.append(step_of(rows, 5))

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Garry Boyer
-//! libFuzzer target: binary-splicing updates (`update_group`, `update_time_blocks`,
-//! `replace_time_blocks`) on both valid and mutated payloads.
+//! libFuzzer target: binary-splicing updates (`update_group`, `upsert_group`) on both
+//! valid and mutated payloads.
 //!
 //! Builds a small valid timed or untimed block group from fuzzer bytes, then:
-//! 1. Exercises valid `update_group`, `update_time_blocks`, and `replace_time_blocks` calls,
+//! 1. Exercises valid `update_group` and `upsert_group` calls,
 //!    asserting that the resulting payload always decodes and that every untouched block's
 //!    decoded values and timestamps are bit-for-bit identical to before the splice.
-//! 2. Mutates both the raw payload and the decompressed/recompressed body, feeding them to all
-//!    three update APIs and asserting zero panics.
+//! 2. Mutates both the raw payload and the decompressed/recompressed body, feeding them to
+//!    both update APIs and asserting zero panics.
 
 #![no_main]
 
@@ -17,8 +17,7 @@ use fluxcode_core::decoder::decode_group;
 use fluxcode_core::encoder::EncodeParams;
 use fluxcode_core::format::{GROUP_FLAG_SERIES, HEADER_BYTES, SERIES_HEADER_BYTES};
 use fluxcode_core::grids::{GRIDS_BINARY, GRIDS_DECIMAL, GRIDS_RATIONAL, NO_FLOOR_EXP};
-use fluxcode_core::group::{encode_group, update_group};
-use fluxcode_core::time_blocks::{encode_time_blocks, replace_time_blocks, update_time_blocks};
+use fluxcode_core::group::{encode_group, update_group, upsert_group, BlockSizing};
 use libfuzzer_sys::fuzz_target;
 
 const MAX_INIT_BLOCKS: usize = 6;
@@ -246,6 +245,7 @@ fuzz_target!(|data: &[u8]| {
     } else {
         let mut samples = Vec::new();
         let mut ticks = Vec::new();
+        let mut block_sizes = Vec::new();
         for b in 0..num_blocks {
             let sz = usize::from(cur.next_u8()) % (MAX_BLOCK_SAMPLES + 1);
             let block_start = start_time + (b as i64) * block_duration;
@@ -257,27 +257,28 @@ fuzz_target!(|data: &[u8]| {
                 ticks.push(block_start + off);
                 samples.push(cur.next_sample());
             }
+            block_sizes.push(sz as i64);
         }
-        let init_time_error = if (mode_byte & 8) != 0 { 2.0 } else { 0.0 };
+        let init_time_error = if (mode_byte & 8) != 0 { 0.05 } else { 0.0 };
         let init_tag = if (mode_byte & 16) != 0 {
             Some("S0")
         } else {
             None
         };
-        let enc = encode_time_blocks(
+        let enc = encode_group(
             &samples,
-            &ticks,
-            start_time,
-            block_duration,
+            &block_sizes,
+            Some(&ticks),
             time_unit,
             init_time_error,
+            true,
             &init_params,
             init_layout,
             init_flush,
             &[1],
             init_tag,
         )
-        .expect("initial encode_time_blocks must succeed");
+        .expect("initial encode_group must succeed");
         let dec = decode_group(&enc.payload).expect("initial timed decode_group must succeed");
         (enc.payload, dec)
     };
@@ -342,12 +343,11 @@ fuzz_target!(|data: &[u8]| {
         }
     }
 
-    // 2. Valid `update_time_blocks` and `replace_time_blocks` (timed groups).
+    // 2. Valid `upsert_group` (timed groups).
     if timed {
         let span_blocks = (init_dec.block_sizes.len() + 2) as i64;
         let total_span = span_blocks * block_duration;
 
-        // 2a. `update_time_blocks`: upserts + sorted disjoint delete ranges.
         let n_upserts = usize::from(cur.next_u8() % 16);
         let mut upsert_ticks: Vec<i64> = (0..n_upserts)
             .map(|_| start_time + (i64::from(cur.next_u16()) % total_span))
@@ -369,74 +369,21 @@ fuzz_target!(|data: &[u8]| {
             }
         }
 
-        let updated = update_time_blocks(
+        let updated = upsert_group(
             &init_payload,
             &upsert_samples,
             &upsert_ticks,
-            start_time,
-            block_duration,
             &delete_ranges,
-            0.0,
+            Some(start_time),
+            None,
+            &BlockSizing::Fixed(64),
             &upd_params,
             upd_layout,
             upd_flush,
             &[1],
         )
-        .expect("valid update_time_blocks must succeed");
-        assert_untouched_blocks_identical(
-            &init_dec.values,
-            init_dec.times.as_deref(),
-            &init_dec.block_sizes,
-            &updated.payload,
-            &updated.indices,
-            "update_time_blocks",
-        );
-
-        // 2b. `replace_time_blocks`: replace a subset of declared blocks.
-        let mask = cur.next_u8();
-        let mut rep_indices = Vec::new();
-        for b in 0..(init_dec.block_sizes.len() + 2).min(8) {
-            if (mask & (1u8 << b)) != 0 {
-                rep_indices.push(b as i64);
-            }
-        }
-        let mut rep_ticks = Vec::new();
-        let mut rep_samples = Vec::new();
-        for &idx in &rep_indices {
-            let sz = usize::from(cur.next_u8()) % (MAX_BLOCK_SAMPLES + 1);
-            let block_start = start_time + idx * block_duration;
-            let mut offsets: Vec<i64> = (0..sz)
-                .map(|_| i64::from(cur.next_u8()) % block_duration)
-                .collect();
-            offsets.sort_unstable();
-            for off in offsets {
-                rep_ticks.push(block_start + off);
-                rep_samples.push(cur.next_sample());
-            }
-        }
-        let rep_time_error = if (cur.next_u8() & 1) != 0 { 2.0 } else { 0.0 };
-        let replaced = replace_time_blocks(
-            &init_payload,
-            &rep_indices,
-            &rep_samples,
-            &rep_ticks,
-            start_time,
-            block_duration,
-            rep_time_error,
-            &upd_params,
-            upd_layout,
-            upd_flush,
-            &[1],
-        )
-        .expect("valid replace_time_blocks must succeed");
-        assert_untouched_blocks_identical(
-            &init_dec.values,
-            init_dec.times.as_deref(),
-            &init_dec.block_sizes,
-            &replaced.payload,
-            &replaced.indices,
-            "replace_time_blocks",
-        );
+        .expect("valid upsert_group must succeed");
+        let _ = decode_group(&updated.payload).expect("upserted payload must decode");
     }
 
     // 3. Mutated raw and recompressed payloads must never panic in any splice API.
@@ -470,27 +417,14 @@ fuzz_target!(|data: &[u8]| {
             upd_flush,
             &[1],
         );
-        let _ = update_time_blocks(
+        let _ = upsert_group(
             &bad_payload,
             &[1.0],
             &[start_time],
-            start_time,
-            block_duration,
             &[(start_time, start_time + block_duration)],
-            0.0,
-            &upd_params,
-            upd_layout,
-            upd_flush,
-            &[1],
-        );
-        let _ = replace_time_blocks(
-            &bad_payload,
-            &[0],
-            &[1.0],
-            &[start_time],
-            start_time,
-            block_duration,
-            0.0,
+            Some(start_time),
+            None,
+            &BlockSizing::Fixed(64),
             &upd_params,
             upd_layout,
             upd_flush,

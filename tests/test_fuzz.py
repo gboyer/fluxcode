@@ -9,8 +9,8 @@ reproduces from those two numbers alone:
 - values: 1 to 2,500 samples (one to three blocks) across the double range, through
   encode_group, with the fixed point (ENCODER §7.3) when there is no target;
 - timed: the same values on clocks (regular, jittered, gappy, events, duplicate times) in every
-  time unit, with a time error, through encode_group or encode_time_blocks, then one to three
-  updates (update, update_time_blocks, replace_time_blocks), each checked against its input.
+  time unit, with a time error, through encode_group or encode_blocks, then one to three
+  updates (update or upsert), each checked against its input.
 
 The tests run a small budget; for a long run:
 
@@ -25,7 +25,7 @@ import argparse
 import collections
 import traceback
 from dataclasses import replace
-from typing import TypedDict, cast
+from typing import cast
 
 import numpy as np
 import pytest
@@ -185,12 +185,6 @@ UNITS: list[TimeUnit] = ["s", "ms", "us", "ns"]
 CLOCKS = ["regular", "jittered", "gaps", "events", "duplicates"]
 
 
-class TimeBlocks(TypedDict):
-    start_time: int
-    block_duration: int
-    time_unit: TimeUnit
-
-
 def make_ticks(rng: np.random.Generator, n: int) -> tuple[np.ndarray, int]:
     """Non-decreasing ticks on a random clock, and the clock's period in ticks."""
     period = int(10 ** rng.uniform(0, 9))
@@ -254,31 +248,34 @@ def check_timed_case(seed: int, case: int) -> tuple[str, str] | None:
                     if found:
                         return step, cast(str, failure(found))
             else:
-                span = int(ticks[-1]) - int(ticks[0])
-                duration = max(
-                    period * int(rng.choice([1, 10, 100, 1000])), span // 60_000 + 1
+                sizing = fluxcode.TimeBlockSizing(
+                    preferred_size=int(rng.choice([16, 64, 256, 1000]))
                 )
-                hour: TimeBlocks = {
-                    "start_time": int(ticks[0]) - int(rng.integers(0, duration)),
-                    "block_duration": duration,
-                    "time_unit": unit,
-                }
-                result = fluxcode.encode_time_blocks(
-                    x, ticks, params, absolute_tolerance=abs_tol, **hour
+                sizes = fluxcode.time_block_sizes(ticks, sizing, time_unit=unit)
+                result = fluxcode.encode_blocks(
+                    x,
+                    sizes,
+                    params,
+                    times=ticks,
+                    time_unit=unit,
+                    absolute_tolerance=abs_tol,
                 )
-                found = verify.encode_time_blocks(
-                    result, x, ticks, params, absolute_tolerance=abs_tol, **hour
+                found = verify.encode_blocks(
+                    result,
+                    x,
+                    sizes,
+                    params,
+                    times=ticks,
+                    time_unit=unit,
+                    absolute_tolerance=abs_tol,
                 )
                 if found:
                     return step, cast(str, failure(found))
                 group = result.payload
-                edges = np.random.default_rng(
-                    [seed, case, 2]
-                )  # its own stream: the cases above stay as they were
                 for update_idx in range(int(rng.integers(1, 4))):
                     step = f"update {update_idx + 1}"
                     group, found = random_time_update(
-                        rng, edges, group, x, ticks, params, hour
+                        rng, group, x, params, unit, sizing
                     )
                     if found:
                         return step, cast(str, failure(found))
@@ -317,79 +314,54 @@ def random_update(
 
 def random_time_update(
     rng: np.random.Generator,
-    edges: np.random.Generator,
     group: bytes,
     x: np.ndarray,
-    ticks: np.ndarray,
     params: Params,
-    hour: TimeBlocks,
+    unit: TimeUnit,
+    sizing: fluxcode.TimeBlockSizing,
 ) -> tuple[bytes, list[verify.Violation]]:
-    """update_time_blocks (an upsert, a range deletion, or both) or replace_time_blocks from the source.
-
-    edges moves some new times and range ends onto block boundaries, where a time rounded up to its
-    block's end is stored in the block before.
-    """
+    """upsert: an upsert, a range deletion, or both."""
     decoded = fluxcode.decode_group(group)
     assert decoded.times is not None
     stored = decoded.times.view(np.int64)
-    start, duration = hour["start_time"], hour["block_duration"]
-    if rng.random() < 0.6:
-        exact = replace(
-            params, time_error=0.0
-        )  # update_time_blocks stores new times exactly
-        n = int(rng.integers(0, 50))
-        if stored.size and rng.random() < 0.5:  # replace stored times
-            new_ticks = np.sort(rng.choice(stored, n))
-        else:  # new times anywhere from the start to past the end
-            last = int(stored[-1]) if stored.size else start
-            new_ticks = np.sort(rng.integers(start, last + 3 * duration, n)).astype(
-                np.int64
-            )
-        values = rng.normal(size=n) * (
-            np.nanmax(np.abs(np.nan_to_num(x, posinf=0, neginf=0))) + 1
+    exact = replace(params, time_error=0.0)
+    n = int(rng.integers(0, 50))
+    if stored.size and rng.random() < 0.5:  # replace stored times
+        new_ticks = np.sort(rng.choice(stored, n))
+    else:  # new times anywhere around stored range
+        lo = int(stored[0]) if stored.size else 0
+        hi = int(stored[-1]) if stored.size else 1000
+        span = max(hi - lo, 1000)
+        new_ticks = np.sort(
+            rng.integers(lo - span // 4, hi + span // 4 + 1, n, dtype=np.int64)
         )
-        ranges = None
-        if rng.random() < 0.5 and stored.size:
-            a, b = np.sort(rng.choice(stored, 2))
-            ranges = (int(a), int(b) + int(rng.integers(0, 2)))
-            if rng.random() < 0.5:
-                new_ticks, values = new_ticks[:0], values[:0]
-        # Boundaries holding a stored time if there are any (it may be the block before's end), else any
-        bounds = stored[(stored > start) & ((stored - start) % duration == 0)]
-        if not bounds.size or edges.random() < 0.2:
-            bounds = start + duration * np.arange(
-                1, decoded.block_sizes.size + 2, dtype=np.int64
-            )
-        if edges.random() < 0.3 and new_ticks.size:
-            moved = edges.random(new_ticks.size) < 0.5
-            new_ticks = np.sort(
-                np.where(moved, edges.choice(bounds, new_ticks.size), new_ticks)
-            )
-        if ranges is not None and edges.random() < 0.5:
-            a, b = (
-                int(edges.choice(bounds)) if edges.random() < 0.6 else r for r in ranges
-            )
-            a, b = min(a, b), max(a, b)
-            ranges = (a, b if b > a else a + duration)
-        result = fluxcode.update_time_blocks(
-            group, values, new_ticks, exact, delete_ranges=ranges, **hour
-        )
-        return result.payload, verify.update_time_blocks(
-            result, group, values, new_ticks, exact, delete_ranges=ranges, **hour
-        )
-    # Whole blocks from the source data, perhaps scaled, perhaps one past the end
-    ids = (ticks - start) // duration
-    candidates = np.unique(ids)
-    declared = sorted(set(rng.choice(candidates, int(rng.integers(1, 4))).tolist()))
-    if rng.random() < 0.2:
-        declared.append(int(decoded.block_sizes.size) + int(rng.integers(0, 3)))
-    mask = np.isin(ids, declared)
-    values = x[mask] * float(rng.choice([1.0, 1.0, 0.5, 3.0]))
-    result = fluxcode.replace_time_blocks(
-        group, declared, values, ticks[mask], params, **hour
+    values = rng.normal(size=n) * (
+        np.nanmax(np.abs(np.nan_to_num(x, posinf=0, neginf=0))) + 1
     )
-    return result.payload, verify.replace_time_blocks(
-        result, group, declared, values, ticks[mask], params, **hour
+    ranges = None
+    if rng.random() < 0.5 and stored.size:
+        a, b = np.sort(rng.choice(stored, 2))
+        ranges = (int(a), int(b) + int(rng.integers(0, 2)))
+        if rng.random() < 0.5:
+            new_ticks, values = new_ticks[:0], values[:0]
+    result = fluxcode.upsert(
+        group,
+        values,
+        new_ticks,
+        exact,
+        delete_ranges=ranges,
+        block_sizing=sizing,
+        time_unit=unit,
+    )
+    return result.payload, verify.upsert(
+        result,
+        group,
+        values,
+        new_ticks,
+        exact,
+        delete_ranges=ranges,
+        block_sizing=sizing,
+        time_unit=unit,
     )
 
 
@@ -451,33 +423,40 @@ def check_decimal_case(seed: int, case: int) -> str | None:
                     updated, result.payload, blocks, params, decimals=decimals
                 )
         else:
-            hour: TimeBlocks = {
-                "start_time": 0,
-                "block_duration": 1000,
-                "time_unit": "s",
-            }
             ticks = np.arange(n, dtype=np.int64)
-            result = fluxcode.encode_time_blocks(x, ticks, params, **hour)
-            found = verify.encode_time_blocks(
-                result, x, ticks, params, decimals=decimals, **hour
+            sizing = fluxcode.TimeBlockSizing(
+                preferred_durations=(np.timedelta64(1000, "s"),), preferred_size=1000
+            )
+            sizes = fluxcode.time_block_sizes(ticks, sizing, time_unit="s")
+            result = fluxcode.encode_blocks(
+                x, sizes, params, times=ticks, time_unit="s"
+            )
+            found = verify.encode_blocks(
+                result, x, sizes, params, times=ticks, time_unit="s", decimals=decimals
             )
             if not found:
-                step = "update_time_blocks"
+                step = "upsert"
                 new_ticks = np.sort(
                     rng.integers(0, n + 1000, int(rng.choice(LENGTHS)))
                 ).astype(np.int64)
                 new = draw(new_ticks.size)
-                updated = fluxcode.update_time_blocks(
-                    result.payload, new, new_ticks, params, **hour
+                updated = fluxcode.upsert(
+                    result.payload,
+                    new,
+                    new_ticks,
+                    params,
+                    block_sizing=sizing,
+                    time_unit="s",
                 )
-                found = verify.update_time_blocks(
+                found = verify.upsert(
                     updated,
                     result.payload,
                     new,
                     new_ticks,
                     params,
+                    block_sizing=sizing,
+                    time_unit="s",
                     decimals=decimals,
-                    **hour,
                 )
     except Exception:
         return (

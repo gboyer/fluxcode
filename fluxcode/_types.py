@@ -323,11 +323,9 @@ class Params:
             standard deviation over its interval, and then stores as regular times. A
             block may instead take the lattice of a regular block before it, or, for a
             clock whose period no 1-2-5 step divides (1024 Hz, 60 Hz), a lattice of its
-            own, on the same condition. Regular blocks are left as they are. In time
-            blocks (encode_time_blocks) a time that would round past its block's end is
-            set to the end itself. Times are rounded once, from the values given:
-            update_time_blocks stores new times exactly, and replace_time_blocks
-            re-encodes whole blocks.
+            own, on the same condition. Regular blocks are left as they are. Times are
+            rounded once, from the values given: ``upsert`` stores new/merged times
+            exactly (``time_error`` is not re-applied during incremental upserts).
     """
 
     min_quantize_bits: int = 6

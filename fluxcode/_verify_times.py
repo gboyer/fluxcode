@@ -11,18 +11,8 @@ from ._verify_common import (
     Violation,
     block_of,
     report_blocks,
-    report_samples,
 )
 from ._verify_decode import Decoded
-
-
-def time_block_ids(ticks: np.ndarray, start: int, duration: int) -> np.ndarray:
-    """Computes ``floor((tick - start) / duration)`` in unsigned 64-bit arithmetic."""
-    if ticks.shape[0] and int(ticks.min()) < start:
-        raise ValueError("times must be at or after start_time")
-    return (
-        (ticks.view(np.uint64) - np.uint64(start % 2**64)) // np.uint64(duration)
-    ).astype(np.int64)
 
 
 def in_ranges(ticks: np.ndarray, ranges: np.ndarray) -> np.ndarray:
@@ -35,20 +25,6 @@ def in_ranges(ticks: np.ndarray, ranges: np.ndarray) -> np.ndarray:
     return np.asarray(
         (idx >= 0) & (ticks < ranges[np.maximum(idx, 0), 1]), dtype=np.bool_
     )
-
-
-def met_blocks(
-    ranges: np.ndarray, start: int, duration: int, num_old: int, num_blocks: int
-) -> np.ndarray:
-    """Returns a boolean mask of existing blocks overlapped by any deletion range."""
-    met = np.zeros(num_blocks, np.bool_)
-    for range_start, range_end in ranges.tolist():
-        if range_end <= start:
-            continue
-        first = max(0, (range_start - start) // duration)
-        last = min(num_old - 1, (range_end - 1 - start) // duration)
-        met[first : last + 1] = True
-    return met
 
 
 def neighbour_intervals(
@@ -86,11 +62,8 @@ def check_times(
     encoded: np.ndarray,
     time_error: float,
     allowance: np.ndarray | None,
-    time_blocks: tuple[int, int] | None,
 ) -> None:
-    """Checks monotonicity, exact-time fidelity, ``time_error`` bounds, and time-block
-    membership.
-    """
+    """Checks monotonicity, exact-time fidelity, and ``time_error`` bounds."""
     steps = np.diff(got)
     if (steps < 0).any():
         first = int(np.flatnonzero(steps < 0)[0]) + 1
@@ -132,19 +105,6 @@ def check_times(
                 f"{far[block_idx]} of {sizes[block_idx]} times moved more "
                 f"than {time_error} x their own interval (at most 1 in 20)",
             )
-        )
-    if time_blocks is not None:
-        start, duration = time_blocks
-        block = np.repeat(np.arange(sizes.shape[0]), sizes)
-        offset = got.view(np.uint64) - np.uint64(start % 2**64)
-        ids = (offset // np.uint64(duration)).astype(np.int64)
-        at_end = (ids == block + 1) & (offset % np.uint64(duration) == 0)
-        report_samples(
-            found,
-            "time_block",
-            (got < start) | ~((ids == block) | at_end),
-            offsets,
-            "times decoded outside their time block",
         )
 
 

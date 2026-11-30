@@ -136,15 +136,14 @@ Python (`fluxcode`):
   `SeriesInput(values, times, block_sizes=None, absolute_tolerance=0.0)`, `tags`, and
   `series_block_counts` in stored order (per-block statistics are in stored block order).
 - `split_tagged(payload, tags=None, *, effort=4, keep_tag=True) -> dict[str, bytes]`,
-  `concat(payloads, *, effort=4) -> bytes`, `upsert(...) -> bytes`, `time_block_sizes(...)`, and
-  `contiguous_ranges(...)`.
-- `encode_group(..., tag=...)`, `encode_blocks(..., tag=...)`, and `encode_time_blocks(...,
-  tag=...)`: a tagged series is a one-series tagged group, so the tag survives round-trips and
-  single-series updates; without `tag` the group is untagged, as today.
+  `concat(payloads, *, effort=4) -> bytes`, `upsert(...) -> UpdatedGroup`, `time_block_sizes(...)`,
+  and `contiguous_ranges(...)`.
+- `encode_group(..., tag=...)` and `encode_blocks(..., tag=...)`: a tagged series is a one-series
+  tagged group, so the tag survives round-trips and single-series updates; without `tag` the group
+  is untagged, as today.
 - `DecodedGroup.tags`, `DecodedGroup.series_block_counts`, and lazy `DecodedGroup.series()`
   (`_SeriesView`, a read-only `Mapping[str, DecodedGroup]` that slices parent arrays on demand).
-- `update`, `update_time_blocks`, and `replace_time_blocks` preserve the tag of a one-series group
-  and reject groups of several series.
+- `update` and `upsert` preserve the tag of a one-series group and reject groups of several series.
 
 ## Open issues
 

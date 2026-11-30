@@ -7,22 +7,20 @@ into independent, self-describing block groups (storage rows) and decompressing 
 back. Encoding also returns per-block summary statistics (min, max, mean, and block
 start timestamps when timed), which decoding doesn't need.
 
-Blocks can have any size from 0 to 65,535 samples. Four ways to divide a series into
+Blocks can have any size from 0 to 65,535 samples. Three ways to divide a series into
 them:
 
 - encode_group / encode: fixed-size blocks of dense, regularly sampled data (the last
   block may be short).
-- encode_blocks: explicit block sizes.
+- encode_blocks: explicit block sizes (pairs with ``time_block_sizes`` for epoch-aligned
+  automatic time blocks).
 - encode_tagged: pack multiple tagged timed series (``SeriesInput``) into a single
   block group with automatic epoch-aligned ``TimeBlockSizing`` or explicit block sizes,
   decoded via ``DecodedGroup.series()`` or demuxed losslessly via ``split_tagged``.
-- encode_time_blocks / update_time_blocks: blocks of a fixed duration of time, for data
-  that arrives incomplete or late.
 
 The functions come in four groups: encoding, decoding, updating (``update``,
-``update_time_blocks``, ``replace_time_blocks``, ``upsert``), and lossless container
-operations (``split_tagged``, ``concat``). They validate their arguments and call
-_group (groups and blocks) or _time_blocks (time division).
+``upsert``), and lossless container operations (``split_tagged``, ``concat``). They
+validate their arguments and call _group (groups and blocks).
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -31,8 +29,8 @@ from typing import Literal
 import numpy as np
 import numpy.typing as npt
 
-from . import _args, _group, _sizing, _time_blocks
-from ._args import DurationLike, RangesLike, TimeLike
+from . import _args, _group, _sizing
+from ._args import RangesLike, TimeLike
 from ._sizing import (
     DEFAULT_TIME_BLOCK_SIZING,
     TimeBlockSizing,
@@ -277,74 +275,6 @@ def encode_tagged(
     )
 
 
-def encode_time_blocks(
-    samples: npt.ArrayLike,
-    times: npt.ArrayLike,
-    params: Params = DEFAULT_PARAMS,
-    *,
-    start_time: TimeLike,
-    block_duration: DurationLike,
-    end_time: TimeLike | None = None,
-    time_unit: TimeUnit | None = None,
-    tag: str | None = None,
-    absolute_tolerance: float = 0.0,
-    effort: int = DEFAULT_EFFORT,
-) -> EncodedGroup:
-    """Encodes a timed series into a single block group of blocks of a fixed duration.
-
-    Block b holds the samples timed in [start_time + b * block_duration,
-    start_time + (b + 1) * block_duration): for example a block group of one hour from
-    start_time in blocks of one minute. Blocks without samples are empty, and the block
-    group ends with the last block that holds a sample. start_time and block_duration
-    aren't stored in the block group: keep them (typically start_time is part of the
-    block group's storage key) and pass the same ones to update_time_blocks and
-    replace_time_blocks. With params.time_error, each block's times round within its
-    range; one that would round past the block's end is set to the end itself (the next
-    block's start, still in this block).
-
-    Args:
-        samples: 1D array-like of float64 samples (may be empty).
-        times: Their timestamps (see encode_group): non-decreasing, at or after
-            start_time.
-        params: Encoder configuration parameters.
-        start_time: Start of block 0: a datetime64, a naive datetime (or pandas
-            Timestamp), or integer ticks in the times' unit. It must be a whole number
-            of ticks.
-        block_duration: Length of every block: a timedelta64, a timedelta (or pandas
-            Timedelta), or integer ticks. It must be a positive whole number of ticks.
-        end_time: Optional strict exclusive upper bound on input timestamps
-            (``start_time <= t < end_time``).
-        time_unit: Unit of integer times (see encode_group).
-        tag: Optional series tag (1 to 255 UTF-8 bytes, no NUL) to store a 1-series
-            tagged group whose tag is preserved across updates.
-        absolute_tolerance: Acceptable absolute error in the series' physical units.
-        effort: Compression effort from MIN_EFFORT (1) to MAX_EFFORT (9).
-
-    Returns:
-        ``EncodedGroup`` with payload, per-block min/max/mean (NaN for empty blocks),
-        block_start_times (NaT for empty blocks), and optional ``tags`` /
-        ``series_block_counts``.
-
-    Raises:
-        ValueError: If a time is before start_time, at or after end_time, or 65,535
-            blocks or more after start_time, a block would hold more than 65,535
-            samples, the block group more than 2^26, or the times or time arguments are
-            invalid.
-    """
-    return _time_blocks.encode_time_blocks(
-        samples,
-        times,
-        params,
-        start_time,
-        block_duration,
-        time_unit,
-        tag=tag,
-        end_time=end_time,
-        absolute_tolerance=absolute_tolerance,
-        effort=effort,
-    )
-
-
 def encode(
     samples: npt.ArrayLike,
     params: Params = DEFAULT_PARAMS,
@@ -497,158 +427,6 @@ def update(
     )
 
 
-def update_time_blocks(
-    payload: bytes,
-    samples: npt.ArrayLike,
-    times: npt.ArrayLike,
-    params: Params = DEFAULT_PARAMS,
-    *,
-    start_time: TimeLike,
-    block_duration: DurationLike,
-    end_time: TimeLike | None = None,
-    delete_ranges: RangesLike | None = None,
-    time_unit: TimeUnit | None = None,
-    absolute_tolerance: float = 0.0,
-    effort: int = DEFAULT_EFFORT,
-) -> UpdatedGroup:
-    """Upserts samples into, and deletes time ranges from, a time-block group.
-
-    First every existing sample timed within delete_ranges is discarded. Then the new
-    samples are added: an existing sample with the same timestamp as a new one is
-    replaced, and new samples sharing a timestamp are all kept (in their order). So with
-    only samples it is an upsert, with only delete_ranges a deletion, and with both a
-    range replacement (new samples may be timed anywhere; those in a deleted range are
-    kept, as they're added after the deletion). Both go by time, whichever block a time
-    is stored in: a time rounded up to its block's end (the next block's start) is
-    replaced or deleted like any other, and a new sample at it goes to the later block.
-    New times are stored exactly: with params.time_error > 0 new samples are an error
-    (replace_time_blocks re-encodes whole blocks with a time error; stored times are
-    never rounded again). start_time and block_duration must be the ones the block group
-    was encoded with: they aren't stored in it, so they can't be checked.
-
-    Blocks that no range meets and no new sample falls in are carried over untouched,
-    without being decoded or re-encoded. Other affected blocks are re-encoded from their
-    surviving samples and the new ones. A surviving sample comes back unchanged unless
-    the block's new quantization step is coarser than the one it was stored with.
-    However often a block is updated, a sample's error stays under one step of the
-    coarsest quantization the block has used (data on an exact grid stays exact). Blocks
-    are appended (empty ones to fill a gap) when new samples are timed past the block
-    group's end; blocks are never removed.
-
-    Args:
-        payload: Existing block group bytes, with a time axis.
-        samples: 1D array-like of float64 samples (may be empty: then the update only
-            deletes).
-        times: Their timestamps, non-decreasing: datetime64 in the block group's time
-            unit, or integer ticks in it.
-        params: Encoder configuration parameters.
-        start_time: Start of block 0 (see encode_time_blocks).
-        block_duration: Length of every block (see encode_time_blocks).
-        end_time: Optional strict exclusive upper bound on input timestamps
-            (``start_time <= t < end_time``).
-        delete_ranges: Optional time ranges to delete, each [start, end) with start and
-            end like start_time: one (start, end) pair, an iterable of pairs, or an
-            array of shape (k, 2) (datetime64 or integer ticks). Ranges may overlap.
-        time_unit: Optional: the block group's time unit, checked if given.
-        absolute_tolerance: Acceptable absolute error in the series' physical units.
-        effort: Compression effort from MIN_EFFORT (1) to MAX_EFFORT (9).
-
-    Returns:
-        ``UpdatedGroup`` with the new payload, re-encoded block indices (including
-        emptied and appended ones), their statistics, and start times. If nothing is
-        deleted and no samples are given, the payload is returned as is and indices is
-        empty.
-
-    Raises:
-        ValueError: If the block group is corrupt or has no time axis, samples are given
-            with params.time_error > 0, a sample is timed before start_time or at/after
-            end_time, the times decrease, a block or the block group would hold too many
-            samples, or the time arguments are invalid.
-        zstandard.ZstdError: If the zstd frame is corrupt.
-    """
-    return _time_blocks.update_time_blocks(
-        payload,
-        samples,
-        times,
-        params,
-        start_time,
-        block_duration,
-        delete_ranges,
-        time_unit,
-        end_time=end_time,
-        absolute_tolerance=absolute_tolerance,
-        effort=effort,
-    )
-
-
-def replace_time_blocks(
-    payload: bytes,
-    blocks: Iterable[int],
-    samples: npt.ArrayLike,
-    times: npt.ArrayLike,
-    params: Params = DEFAULT_PARAMS,
-    *,
-    start_time: TimeLike,
-    block_duration: DurationLike,
-    end_time: TimeLike | None = None,
-    time_unit: TimeUnit | None = None,
-    absolute_tolerance: float = 0.0,
-    effort: int = DEFAULT_EFFORT,
-) -> UpdatedGroup:
-    """Replaces whole blocks of a block group made by encode_time_blocks.
-
-    Each declared block is emptied and refilled with the samples timed in it, encoded as
-    encode_time_blocks would (with params.time_error, rounded from the times given,
-    continuing the clock of the stored block before it). A declared block that gets no
-    samples is left empty: that deletes it. Every sample must be timed in a declared
-    block. Blocks past the block group's end are appended (empty ones to fill a gap).
-    This is how to update a block group with a time error: send each changed block
-    whole, from the source data.
-
-    Blocks not declared are carried over untouched, without being decoded or re-encoded.
-
-    Args:
-        payload: Existing block group bytes, with a time axis.
-        blocks: The indices of the blocks replaced (a range, or an iterable of distinct
-            ints).
-        samples: 1D array-like of float64 samples (may be empty).
-        times: Their timestamps, non-decreasing: datetime64 in the block group's time
-            unit, or integer ticks in it.
-        params: Encoder configuration parameters.
-        start_time: Start of block 0 (see encode_time_blocks).
-        block_duration: Length of every block (see encode_time_blocks).
-        end_time: Optional strict exclusive upper bound on input timestamps
-            (``start_time <= t < end_time``).
-        time_unit: Optional: the block group's time unit, checked if given.
-        absolute_tolerance: Acceptable absolute error in the series' physical units.
-        effort: Compression effort from MIN_EFFORT (1) to MAX_EFFORT (9).
-
-    Returns:
-        ``UpdatedGroup`` with the new payload, re-encoded block indices (the declared
-        ones and appended empty ones), their statistics, and start times. With no blocks
-        declared, the payload is returned as is.
-
-    Raises:
-        ValueError: If the block group is corrupt or has no time axis, a sample is
-            timed outside the declared blocks or at/after end_time, the times decrease,
-            a block or group would hold too many samples, or the arguments are invalid.
-        zstandard.ZstdError: If the zstd frame is corrupt.
-    """
-    return _time_blocks.replace_time_blocks(
-        payload,
-        blocks,
-        samples,
-        times,
-        params,
-        start_time,
-        block_duration,
-        time_unit,
-        end_time=end_time,
-        absolute_tolerance=absolute_tolerance,
-        effort=effort,
-    )
-
-
 def upsert(
     payload: bytes,
     samples: npt.ArrayLike,
@@ -670,11 +448,6 @@ def upsert(
     does not intersect ``delete_ranges`` or incoming ``times`` are copied verbatim at
     the byte level without decoding or re-quantizing, while touched regions are
     re-encoded and sized with ``block_sizing``.
-
-    Note: because ``upsert`` re-blocks touched regions using ``block_sizing``, do not
-    mix ``upsert`` and ``update_time_blocks`` on the same fixed-duration time-block
-    group (use ``update_time_blocks`` to preserve fixed ``(start_time, block_duration)``
-    block indices).
 
     To replace shifted or jittered timestamps cleanly without interleaving old and new
     samples, pass ``delete_ranges=fluxcode.contiguous_ranges(times, ...)``.

@@ -34,13 +34,12 @@ Violation ``check`` names:
       non-decreasing.
     - ``"time_error"``: rounded timestamp exceeded max displacement or 5% local-interval
       outlier cap.
-    - ``"time_block"``: timestamp decoded outside its time block ``[start, end]``.
     - ``"fixed_point"``: re-encoding decoded data changed values or diverged on the
       third encode.
     - ``"decimal"``: guaranteed-exact decimal block changed a finite sample.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Literal
 
@@ -57,7 +56,7 @@ from . import (
     _verify_times,
     _verify_values,
 )
-from ._args import DurationLike, RangesLike, TimeLike
+from ._args import RangesLike, TimeLike
 from ._sizing import DEFAULT_TIME_BLOCK_SIZING, TimeBlockSizing
 from ._types import (
     DEFAULT_EFFORT,
@@ -80,11 +79,9 @@ __all__ = [
     "encode_blocks",
     "encode_group",
     "encode_tagged",
-    "encode_time_blocks",
     "fixed_point",
-    "replace_time_blocks",
     "update",
-    "update_time_blocks",
+    "upsert",
 ]
 
 
@@ -379,7 +376,6 @@ def encode_tagged(
                 np.ones(n_blocks, np.bool_),
                 params.time_error,
                 None,
-                None,
             )
             for v in series_found:
                 found.append(
@@ -400,67 +396,6 @@ def encode_tagged(
         expected_unit,
     )
     return found
-
-
-def encode_time_blocks(
-    result: EncodedGroup,
-    samples: npt.ArrayLike,
-    times: npt.ArrayLike,
-    params: Params = DEFAULT_PARAMS,
-    *,
-    start_time: TimeLike,
-    block_duration: DurationLike,
-    end_time: TimeLike | None = None,
-    time_unit: TimeUnit | None = None,
-    tag: str | None = None,
-    absolute_tolerance: float = 0.0,
-    effort: int = DEFAULT_EFFORT,
-    decimals: int | None = None,
-) -> list[Violation]:
-    """Verifies the result of ``fluxcode.encode_time_blocks(samples, times, params,
-    ...)``.
-
-    Args:
-        result: ``EncodedGroup`` returned by ``fluxcode.encode_time_blocks``.
-        samples: Original input samples passed to ``encode_time_blocks``.
-        times: Original timestamps passed to ``encode_time_blocks``.
-        params: Encoder parameters passed to ``encode_time_blocks``.
-        start_time: Block 0 anchor time passed to ``encode_time_blocks``.
-        block_duration: Fixed block duration passed to ``encode_time_blocks``.
-        end_time: Optional exclusive upper bound passed to ``encode_time_blocks``.
-        time_unit: Optional time unit passed to ``encode_time_blocks``.
-        tag: Optional series tag passed to ``encode_time_blocks``.
-        absolute_tolerance: Acceptable absolute error passed to ``encode_time_blocks``.
-        effort: Ignored (effort never affects decoded values).
-        decimals: Optional decimal places to verify bit-exact decimal preservation.
-
-    Returns:
-        List of detected ``Violation`` records (empty if all guarantees hold).
-    """
-    del end_time, effort
-    series = _args.as_series(samples, allow_empty=True)
-    ticks, unit = _args.series_ticks(times, time_unit, series.shape[0])
-    assert ticks is not None
-    start = _args.to_ticks(start_time, unit, "start_time")
-    duration = _args.to_ticks(block_duration, unit, "block_duration", duration=True)
-    ids = _verify_times.time_block_ids(ticks, start, duration)
-    sizes = (
-        np.bincount(ids, minlength=0).astype(np.int64)
-        if ids.shape[0]
-        else np.zeros(0, np.int64)
-    )
-    return _check_encode(
-        result,
-        series,
-        sizes,
-        ticks,
-        unit,
-        params,
-        time_blocks=(start, duration),
-        tag=tag,
-        absolute_tolerance=absolute_tolerance,
-        decimals=decimals,
-    )
 
 
 def encode(
@@ -610,69 +545,62 @@ def update(
     )
 
 
-def update_time_blocks(
+def upsert(
     result: UpdatedGroup,
     group: bytes,
     samples: npt.ArrayLike,
     times: npt.ArrayLike,
     params: Params = DEFAULT_PARAMS,
     *,
-    start_time: TimeLike,
-    block_duration: DurationLike,
-    end_time: TimeLike | None = None,
     delete_ranges: RangesLike | None = None,
+    start_time: TimeLike | None = None,
+    end_time: TimeLike | None = None,
+    block_sizing: int | TimeBlockSizing = DEFAULT_TIME_BLOCK_SIZING,
     time_unit: TimeUnit | None = None,
     absolute_tolerance: float = 0.0,
     effort: int = DEFAULT_EFFORT,
     decimals: int | None = None,
 ) -> list[Violation]:
-    """Verifies the result of ``fluxcode.update_time_blocks(group, samples, times,
-    params, ...)``.
+    """Verifies the result of ``fluxcode.upsert(group, samples, times, params, ...)``.
 
-    Args:
-        result: ``UpdatedGroup`` returned by ``fluxcode.update_time_blocks``.
-        group: Original compressed block group bytes before the update.
-        samples: Incoming samples passed to ``update_time_blocks``.
-        times: Incoming timestamps passed to ``update_time_blocks``.
-        params: Encoder parameters passed to ``update_time_blocks``.
-        start_time: Block 0 anchor time.
-        block_duration: Fixed block duration.
-        end_time: Optional exclusive upper bound passed to ``update_time_blocks``.
-        delete_ranges: Optional deletion ranges passed to ``update_time_blocks``.
-        time_unit: Optional time unit passed to ``update_time_blocks``.
-        absolute_tolerance: Acceptable absolute error passed to ``update_time_blocks``.
-        effort: Ignored (effort never affects decoded values).
-        decimals: Optional decimal places to verify bit-exact decimal preservation.
-
-    Returns:
-        List of detected ``Violation`` records (empty if all guarantees hold).
+    Checks that surviving samples outside ``delete_ranges`` and incoming ``times`` are
+    preserved, untouched blocks are bit-identical, re-encoded blocks satisfy all value
+    and statistics bounds, and timestamps match exactly.
     """
-    del end_time, effort
-    # Compute the reference post-update series directly by filtering old samples against
-    # delete_ranges and incoming timestamps, then stable-sorting survivors with new
-    # samples.
+    del start_time, end_time, block_sizing, effort
     old = _verify_decode.decode(group)
     if old.ticks is None:
         raise ValueError("the block group has no time axis")
-    new_values, new_ticks, start, duration, ranges = _args.time_blocks_update(
-        samples, times, start_time, block_duration, delete_ranges, time_unit, old.unit
+    if time_unit is not None:
+        _args.check_stored_time_unit(time_unit, old.unit)
+    new_values = _args.as_series(samples, allow_empty=True)
+    new_ticks, _ = _args.as_ticks(times, None, stored_unit=old.unit)
+    ranges = (
+        np.empty((0, 2), np.int64)
+        if delete_ranges is None
+        else _args.to_ranges(delete_ranges, old.unit)
     )
-    new_ids = _verify_times.time_block_ids(new_ticks, start, duration)
-    old_ids = np.repeat(np.arange(old.num_blocks), old.sizes)
     deleted = _verify_times.in_ranges(old.ticks, ranges) | np.isin(old.ticks, new_ticks)
     kept = ~deleted
-    num_blocks = max(old.num_blocks, int(new_ids.max()) + 1 if new_ids.shape[0] else 0)
-    changed = np.zeros(num_blocks, np.bool_)
-    changed[old_ids[deleted]] = True
-    changed[new_ids] = True
-    changed[old.num_blocks :] = True
-    merged_ids = np.concatenate([old_ids[kept], new_ids])
     merged_ticks = np.concatenate([old.ticks[kept], new_ticks])
-    order = np.lexsort((merged_ticks, merged_ids))
+    order = np.argsort(merged_ticks, kind="mergesort")
     merged_values = np.concatenate([old.values[kept], new_values])[order]
-    sizes = np.bincount(merged_ids, minlength=num_blocks).astype(np.int64)
-    met = _verify_times.met_blocks(ranges, start, duration, old.num_blocks, num_blocks)
-    # Re-encoded blocks must cover all changed blocks and stay within changed | met.
+    merged_ticks = merged_ticks[order]
+
+    found: list[Violation] = []
+    new = _verify_decode.decode_or_report(result.payload, found)
+    if new is None:
+        return found
+    num_blocks = new.num_blocks
+    if int(new.sizes.sum()) != merged_values.shape[0]:
+        return [
+            Violation(
+                "layout",
+                -1,
+                f"decoded {int(new.sizes.sum())} samples, expected "
+                f"{merged_values.shape[0]}",
+            )
+        ]
     reported = np.asarray(result.indices, np.int64)
     if reported.shape[0] and (reported.min() < 0 or reported.max() >= num_blocks):
         return [
@@ -685,117 +613,15 @@ def update_time_blocks(
         ]
     encoded = np.zeros(num_blocks, np.bool_)
     encoded[reported] = True
-    if not (changed <= encoded).all() or not (encoded <= changed | met).all():
-        return [
-            Violation(
-                "layout",
-                -1,
-                f"re-encoded blocks {_verify_common.summary(reported)}: must include "
-                f"{_verify_common.summary(np.flatnonzero(changed))} and lie within "
-                f"{_verify_common.summary(np.flatnonzero(changed | met))}",
-            )
-        ]
     return _check_result(
         result,
         merged_values,
-        merged_ticks[order],
-        sizes,
+        merged_ticks,
+        new.sizes,
         encoded,
         old.unit,
         params,
         0.0,
-        time_blocks=(start, duration),
-        expected_tags=old.tags,
-        absolute_tolerance=absolute_tolerance,
-        decimals=decimals,
-    )
-
-
-def replace_time_blocks(
-    result: UpdatedGroup,
-    group: bytes,
-    blocks: Iterable[int],
-    samples: npt.ArrayLike,
-    times: npt.ArrayLike,
-    params: Params = DEFAULT_PARAMS,
-    *,
-    start_time: TimeLike,
-    block_duration: DurationLike,
-    end_time: TimeLike | None = None,
-    time_unit: TimeUnit | None = None,
-    absolute_tolerance: float = 0.0,
-    effort: int = DEFAULT_EFFORT,
-    decimals: int | None = None,
-) -> list[Violation]:
-    """Verifies the result of ``fluxcode.replace_time_blocks(group, blocks, samples,
-    times, params, ...)``.
-
-    Args:
-        result: ``UpdatedGroup`` returned by ``fluxcode.replace_time_blocks``.
-        group: Original compressed block group bytes before replacement.
-        blocks: Declared block indices passed to ``replace_time_blocks``.
-        samples: Replacement samples passed to ``replace_time_blocks``.
-        times: Replacement timestamps passed to ``replace_time_blocks``.
-        params: Encoder parameters passed to ``replace_time_blocks``.
-        start_time: Block 0 anchor time.
-        block_duration: Fixed block duration.
-        end_time: Optional exclusive upper bound passed to ``replace_time_blocks``.
-        time_unit: Optional time unit passed to ``replace_time_blocks``.
-        absolute_tolerance: Acceptable absolute error passed to ``replace_time_blocks``.
-        effort: Ignored (effort never affects decoded values).
-        decimals: Optional decimal places to verify bit-exact decimal preservation.
-
-    Returns:
-        List of detected ``Violation`` records (empty if all guarantees hold).
-    """
-    del end_time, effort
-    old = _verify_decode.decode(group)
-    if old.ticks is None:
-        raise ValueError("the block group has no time axis")
-    declared = _args.block_list(blocks)
-    new_values, new_ticks, start, duration, _ = _args.time_blocks_update(
-        samples, times, start_time, block_duration, None, time_unit, old.unit
-    )
-    new_ids = _verify_times.time_block_ids(new_ticks, start, duration)
-    if not declared.shape[0]:
-        if result.payload != group or np.asarray(result.indices).shape[0]:
-            return [
-                Violation(
-                    "layout", -1, "no blocks declared, but the block group changed"
-                )
-            ]
-        return []
-    num_blocks = max(old.num_blocks, int(declared[-1]) + 1)
-    encoded = np.zeros(num_blocks, np.bool_)
-    encoded[declared] = True
-    encoded[old.num_blocks :] = True
-    sizes = np.zeros(num_blocks, np.int64)
-    sizes[: old.num_blocks] = old.sizes
-    sizes[encoded] = 0
-    sizes += np.bincount(new_ids, minlength=num_blocks)[:num_blocks]
-    sources = np.where(encoded, 1, 0)
-    values, ticks = _verify_decode.assemble(
-        sizes,
-        sources,
-        [old.values, new_values],
-        [old.ticks, new_ticks],
-        [
-            _verify_decode.block_positions(
-                old.offsets, ~encoded[: old.num_blocks], old.sizes
-            ),
-            np.arange(new_values.shape[0]),
-        ],
-    )
-    return _check_result(
-        result,
-        values,
-        ticks,
-        sizes,
-        encoded,
-        old.unit,
-        params,
-        params.time_error,
-        time_blocks=(start, duration),
         expected_tags=old.tags,
         absolute_tolerance=absolute_tolerance,
         decimals=decimals,
@@ -925,7 +751,6 @@ def _check_encode(
     ticks: np.ndarray | None,
     unit: int,
     params: Params,
-    time_blocks: tuple[int, int] | None = None,
     tag: str | None = None,
     absolute_tolerance: float = 0.0,
     decimals: int | None = None,
@@ -940,7 +765,6 @@ def _check_encode(
         unit,
         params,
         params.time_error,
-        time_blocks=time_blocks,
         expected_tags=(tag,) if tag is not None else None,
         absolute_tolerance=absolute_tolerance,
         decimals=decimals,
@@ -958,7 +782,6 @@ def _check_result(
     time_error: float,
     *,
     allowance: np.ndarray | None = None,
-    time_blocks: tuple[int, int] | None = None,
     expected_tags: tuple[str, ...] | None = None,
     absolute_tolerance: float = 0.0,
     decimals: int | None = None,
@@ -1076,7 +899,6 @@ def _check_result(
             encoded,
             time_error,
             allowance,
-            time_blocks,
         )
     _verify_times.check_block_start_times(
         found, result.block_start_times, new.ticks, sizes, new.offsets, encoded, unit

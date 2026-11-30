@@ -221,29 +221,15 @@ def test_rust_decode_raises_zstd_error_on_corrupt_frame():
 
 
 def test_rust_updates_raise_zstd_error_on_corrupt_frame():
-    """Corrupt zstd frames raise zstandard.ZstdError from Rust update / time_blocks paths."""
+    """Corrupt zstd frames raise zstandard.ZstdError from Rust update / upsert paths."""
     start = np.datetime64("2026-01-01", "ms")
-    dur = np.timedelta64(1, "s")
     times = start + np.arange(100, dtype=np.int64).astype("timedelta64[ms]")
-    group = fluxcode.encode_time_blocks(
-        np.arange(100.0), times, start_time=start, block_duration=dur
-    ).payload
+    group = fluxcode.encode_group(np.arange(100.0), block_len=50, times=times).payload
     corrupt = group[: _format.HEADER_BYTES] + b"\xff\xfe\xfd\xfc\x00\x01\x02\x03"
     with pytest.raises(zstandard.ZstdError):
         fluxcode.update(corrupt, {0: np.arange(10.0)}, times={0: times[:10]})
     with pytest.raises(zstandard.ZstdError):
-        fluxcode.update_time_blocks(
-            corrupt, np.arange(5.0), times[:5], start_time=start, block_duration=dur
-        )
-    with pytest.raises(zstandard.ZstdError):
-        fluxcode.replace_time_blocks(
-            corrupt,
-            [0],
-            np.arange(5.0),
-            times[:5],
-            start_time=start,
-            block_duration=dur,
-        )
+        fluxcode.upsert(corrupt, np.arange(5.0), times[:5])
 
 
 def test_dbl_max_pairs_and_reference_parity():

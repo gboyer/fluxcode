@@ -521,16 +521,8 @@ def planes(layout: str):
             payload, *rest = real.update_group(*args, **kwargs)
             return (repack_layout(payload, layout), *rest)
 
-        def encode_time_blocks(self, *args, **kwargs):
-            payload, *rest = real.encode_time_blocks(*args, **kwargs)
-            return (repack_layout(payload, layout), *rest)
-
-        def update_time_blocks(self, *args, **kwargs):
-            payload, *rest = real.update_time_blocks(*args, **kwargs)
-            return (repack_layout(payload, layout), *rest)
-
-        def replace_time_blocks(self, *args, **kwargs):
-            payload, *rest = real.replace_time_blocks(*args, **kwargs)
+        def upsert_group(self, *args, **kwargs):
+            payload, *rest = real.upsert_group(*args, **kwargs)
             return (repack_layout(payload, layout), *rest)
 
     _compress._rust = _LayoutProxy()  # type: ignore[assignment]  # ty: ignore[invalid-assignment]

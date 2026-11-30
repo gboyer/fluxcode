@@ -3,12 +3,11 @@
 """Validates and converts the public functions' arguments.
 
 This is the layer between the public API (_api) and the code that encodes, decodes and
-updates (_group, _time_blocks). Samples become contiguous float64 arrays, times int64
-ticks with a time unit code, and block sizes int64 arrays.
+updates (_group). Samples become contiguous float64 arrays, times int64 ticks with a
+time unit code, and block sizes int64 arrays.
 
-The argument errors of the public functions come from here, apart from the checks that
-need the data itself: non-decreasing times, and the block bounds and positive
-block_duration of timed samples (_time_blocks.block_ids).
+The argument errors of the public functions come from here, apart from checks that need
+the data itself (such as non-decreasing timestamps).
 """
 
 import datetime
@@ -570,78 +569,3 @@ def update_blocks(
         sizes,
         ticks,
     )
-
-
-def block_list(blocks: Iterable[int]) -> np.ndarray:
-    """Validates the blocks a replace_time_blocks declares.
-
-    Args:
-        blocks: Iterable of distinct block indices (a range, list or 1D integer array).
-
-    Returns:
-        1D int64 array of the indices in increasing order.
-
-    Raises:
-        ValueError: If blocks isn't an iterable of distinct integers from 0 to
-            MAX_BLOCKS - 1.
-    """
-    if isinstance(blocks, (str, bytes)) or not isinstance(blocks, Iterable):
-        raise ValueError(f"blocks must be block indices, got {type(blocks).__name__}")
-    indices = (
-        list(np.asarray(blocks).ravel().tolist())
-        if isinstance(blocks, np.ndarray)
-        else list(blocks)
-    )
-    if not all(is_int(idx) and 0 <= idx < _format.MAX_BLOCKS for idx in indices):
-        raise ValueError(
-            f"blocks must be integers from 0 to {_format.MAX_BLOCKS - 1}, "
-            f"got {indices!r}"
-        )
-    if len(set(indices)) != len(indices):
-        raise ValueError(f"blocks must be distinct, got {indices!r}")
-    return np.array(sorted(int(idx) for idx in indices), np.int64)
-
-
-def time_blocks_update(
-    samples: npt.ArrayLike,
-    times: npt.ArrayLike,
-    start_time: TimeLike,
-    block_duration: DurationLike,
-    delete_ranges: RangesLike | None,
-    time_unit: str | None,
-    stored_unit: int,
-) -> tuple[np.ndarray, np.ndarray, int, int, np.ndarray]:
-    """Validates and converts arguments for time-based block update.
-
-    Args:
-        samples: 1D array-like of series samples (may be empty).
-        times: Array-like of timestamps matching samples in length.
-        start_time: Reference starting time for block 0.
-        block_duration: Fixed duration spanning each block.
-        delete_ranges: Optional time intervals to delete before adding samples.
-        time_unit: Optional time unit string, verified against stored_unit.
-        stored_unit: Stored time unit code from the existing block group header.
-
-    Returns:
-        A tuple of (samples_arr, ticks, start_tick, duration_ticks, ranges):
-            samples_arr: 1D float64 array of input samples.
-            ticks: 1D int64 array of timestamp ticks.
-            start_tick: Starting time as an integer tick count.
-            duration_ticks: Block duration as an integer tick count.
-            ranges: 2D int64 array of sorted, disjoint [start, end) tick intervals.
-
-    Raises:
-        ValueError: If time_unit isn't the block group's, or any argument is invalid.
-    """
-    check_stored_time_unit(time_unit, stored_unit)
-    samples_arr = as_series(samples, allow_empty=True)
-    ticks, _ = as_ticks(times, None, stored_unit)
-    if ticks.shape != samples_arr.shape:
-        raise ValueError(
-            f"times must be 1-D with one entry per sample ({samples_arr.shape[0]}), "
-            f"got shape {ticks.shape}"
-        )
-    start = to_ticks(start_time, stored_unit, "start_time")
-    duration = to_ticks(block_duration, stored_unit, "block_duration", duration=True)
-    ranges = to_ranges([] if delete_ranges is None else delete_ranges, stored_unit)
-    return samples_arr, ticks, start, duration, ranges

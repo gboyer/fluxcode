@@ -68,12 +68,13 @@ def _encode_time_blocks(x, params):
         1_790_000_000_000_000 + np.arange(x.size) * 1000 + rng.integers(-20, 21, x.size)
     )
     keep = _time_blocks_mask(x.size)
-    return fluxcode.encode_time_blocks(
+    start_tick = 1_789_999_999_999_000
+    sizes = np.bincount((ticks[keep] - start_tick) // 1_000_000)
+    return fluxcode.encode_blocks(
         x[keep],
-        ticks[keep].view("datetime64[us]"),
+        sizes,
         params,
-        start_time=np.datetime64(1_789_999_999_999_000, "us"),
-        block_duration=np.timedelta64(1, "s"),
+        times=ticks[keep].view("datetime64[us]"),
     )
 
 

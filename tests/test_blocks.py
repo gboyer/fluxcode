@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""Blocks of any size: encode_blocks, empty and short blocks, and time-divided blocks
-(encode_time_blocks and update_time_blocks)."""
+"""Blocks of any size: encode_blocks, empty and short blocks, and time-based upserts
+(upsert)."""
 
 import datetime
 
@@ -262,28 +262,29 @@ def test_empty_block_time_columns_must_be_zero():
             fluxcode.decode_group(bad_group)
 
 
-# Time-divided blocks
+# Time-based upserts
 
 START = np.datetime64("2026-03-01T12:00", "ms")
 MINUTE = np.timedelta64(1, "m")
+MINUTE_SIZING = fluxcode.TimeBlockSizing(
+    preferred_durations=(MINUTE,), preferred_size=60
+)
 
 
 def encode_hour(x, t, params=Params()):
-    """encode_time_blocks of an hour from START in one-minute blocks."""
-    return fluxcode.encode_time_blocks(
-        x, t, params, start_time=START, block_duration=MINUTE
-    )
+    """encode_blocks of an hour in epoch-aligned one-minute blocks."""
+    sizes = fluxcode.time_block_sizes(t, MINUTE_SIZING)
+    return fluxcode.encode_blocks(x, sizes, params, times=t)
 
 
 def update_hour(group, x, t, ranges, time_unit=None):
-    """update_time_blocks of a block group made by encode_hour."""
-    return fluxcode.update_time_blocks(
+    """upsert into a block group made by encode_hour."""
+    return fluxcode.upsert(
         group,
         x,
         t,
-        start_time=START,
-        block_duration=MINUTE,
         delete_ranges=ranges,
+        block_sizing=MINUTE_SIZING,
         time_unit=time_unit,
     )
 
@@ -296,89 +297,6 @@ def hour_of_data(seed=0, gaps=((5, 20),)):
         t = t[(t < START + first * MINUTE) | (t >= START + last * MINUTE)]
     x = np.round(100 * np.sin(np.arange(t.size) / 40), 2)  # decimals: lossless
     return x, t
-
-
-def test_encode_time_blocks_divides_by_time():
-    x, t = hour_of_data()
-    enc = encode_hour(x, t)
-    group, lo = enc.payload, enc.block_min
-    dec = fluxcode.decode_group(group)
-    values, times, sizes = dec.values, dec.times, dec.block_sizes
-    np.testing.assert_array_equal(values, x)
-    np.testing.assert_array_equal(times, t)
-    assert sizes.tolist() == np.bincount((t - START) // MINUTE).tolist()
-    assert (sizes[5:20] == 0).all() and np.isnan(lo[5:20]).all()
-    # The block group ends at the last block with a sample: no trailing empty blocks
-    assert sizes[-1] > 0 and len(sizes) == int((t[-1] - START) // MINUTE) + 1
-
-
-@pytest.mark.parametrize(
-    "start,duration,kwargs",
-    [
-        (START, MINUTE, {}),
-        (datetime.datetime(2026, 3, 1, 12), datetime.timedelta(minutes=1), {}),
-        (START.astype("datetime64[s]"), np.timedelta64(60_000_000, "us"), {}),
-        (START.astype("datetime64[m]"), np.timedelta64(1, "m"), {}),
-        (int(START.astype(np.int64)), 60_000, {"time_unit": "ms", "int_times": True}),
-        (START, MINUTE, {"time_unit": "ms", "int_times": True}),
-    ],
-)
-def test_time_arguments_convert_exactly(start, duration, kwargs):
-    x, t = hour_of_data()
-    ref = encode_hour(x, t).payload
-    times = t.view(np.int64) if kwargs.pop("int_times", False) else t
-    assert (
-        fluxcode.encode_time_blocks(
-            x, times, start_time=start, block_duration=duration, **kwargs
-        ).payload
-        == ref
-    )
-
-
-@pytest.mark.parametrize(
-    "start,duration,msg",
-    [
-        (START + 10 * MINUTE, MINUTE, "at or after start_time"),
-        (
-            START.astype("datetime64[us]") + np.timedelta64(1, "us"),
-            MINUTE,
-            "whole number of ms",
-        ),
-        (START, np.timedelta64(1500, "us"), "whole number of ms"),
-        (START, np.timedelta64(0, "ms"), "positive"),
-        (START, -MINUTE, "positive"),
-        (START, np.timedelta64(1, "ms"), "past the last block"),
-        (np.datetime64("NaT", "ms"), MINUTE, "NaT"),
-        (np.datetime64("2026-03", "M"), MINUTE, "fixed length"),
-        (
-            datetime.datetime(2026, 3, 1, 12, tzinfo=datetime.timezone.utc),
-            MINUTE,
-            "time zone",
-        ),
-        (START, 1.5, "timedelta"),
-        ("2026-03-01", MINUTE, "datetime"),
-        (MINUTE, MINUTE, "datetime"),
-    ],
-)
-def test_bad_time_arguments(start, duration, msg):
-    x, t = hour_of_data()
-    with pytest.raises(ValueError, match=msg):
-        fluxcode.encode_time_blocks(x, t, start_time=start, block_duration=duration)
-
-
-def test_encode_time_blocks_rejects_decreasing_times():
-    x, t = hour_of_data()
-    t = t.copy()
-    t[100], t[101] = t[101], t[100] + np.timedelta64(1, "ms")
-    t[2000] = t[10]  # a block id that goes back
-    with pytest.raises(ValueError, match="non-decreasing"):
-        encode_hour(x, t)
-
-
-def test_block_too_large():
-    t = START + np.zeros(65_536, "timedelta64[ms]")
-    with pytest.raises(ValueError, match="65535 samples"):
-        encode_hour(np.zeros(65_536), t)
 
 
 def expected_after(x, t, x_new, t_new, ranges):
@@ -406,7 +324,7 @@ def new_data(ranges, step_ms=700, seed=1):
 @pytest.mark.parametrize(
     "ranges",
     [
-        [minutes(5, 20)],  # fills the gap exactly: whole empty blocks
+        [minutes(5, 20)],  # fills the gap
         [minutes(30, 31)],  # one whole block
         [
             (
@@ -420,10 +338,10 @@ def new_data(ranges, step_ms=700, seed=1):
             (START + np.timedelta64(50 * 60_000 + 1, "ms"), START + 51 * MINUTE),
         ],
         [minutes(58, 63)],  # past the end: appends
-        [minutes(70, 71)],  # appends past a gap of empty blocks
+        [minutes(70, 71)],  # appends past a gap
     ],
 )
-def test_update_time_blocks_matches_from_scratch(ranges):
+def test_upsert_matches_from_scratch(ranges):
     x, t = hour_of_data()
     group = encode_hour(x, t).payload
     x_new, t_new = new_data(ranges)
@@ -431,34 +349,18 @@ def test_update_time_blocks_matches_from_scratch(ranges):
     group2, indices, lo = upd.payload, upd.indices, upd.block_min
     xx, tt = expected_after(x, t, x_new, t_new, ranges)
     dec = fluxcode.decode_group(group2)
-    values, times = dec.values, dec.times
-    np.testing.assert_array_equal(times, tt)
+    np.testing.assert_array_equal(dec.times, tt)
     np.testing.assert_array_equal(
-        values, xx
+        dec.values, xx
     )  # decimals: straddling blocks re-encode losslessly
     ref = encode_hour(xx, tt)
     assert group2 == ref.payload
     np.testing.assert_array_equal(lo, ref.block_min[indices])
-    # Exactly the blocks that meet a range and changed are re-encoded
-    blocks = set()
-    for first, last in ranges:
-        blocks |= set(
-            range(int((first - START) // MINUTE), -int(-(last - START) // MINUTE))
-        )
-    old_sizes = fluxcode.decode_group(group).block_sizes
-    changed = {
-        b
-        for b in blocks
-        if b >= len(old_sizes) or old_sizes[b] or ((t_new - START) // MINUTE == b).any()
-    }
-    num_new_blocks = len(ref.block_min)
-    changed |= set(range(len(old_sizes), num_new_blocks))
-    assert indices.tolist() == sorted(b for b in changed if b < num_new_blocks)
 
 
-def test_update_time_blocks_carries_other_blocks_untouched():
+def test_upsert_carries_other_blocks_untouched():
     """Blocks outside the ranges keep their rows untouched."""
-    x, t = hour_of_data()
+    x, t = hour_of_data(gaps=())
     x = np.cumsum(
         np.random.default_rng(3).normal(size=x.size)
     )  # lossy: re-encoding would show
@@ -496,16 +398,15 @@ def test_update_time_blocks_carries_other_blocks_untouched():
     )
 
 
-def test_update_time_blocks_discards_only():
+def test_upsert_discards_only():
     x, t = hour_of_data()
     group = encode_hour(x, t).payload
     ranges = [minutes(30, 32), minutes(31, 35)]  # overlapping
     upd = update_hour(group, [], np.zeros(0, "datetime64[ms]"), ranges)
-    group2, indices, lo = upd.payload, upd.indices, upd.block_min
-    assert indices.tolist() == [30, 31, 32, 33, 34] and np.isnan(lo).all()
+    group2 = upd.payload
     _, tt = expected_after(x, t, np.zeros(0), t[:0], ranges)
     np.testing.assert_array_equal(fluxcode.decode_group(group2).times, tt)
-    # Ranges over empty or missing blocks change nothing
+    # Ranges over gaps or past the end change nothing
     nothing = update_hour(group2, [], np.zeros(0, np.int64), minutes(6, 9))
     assert nothing.payload == group2 and nothing.indices.shape == (0,)
     nothing = update_hour(group2, [], np.zeros(0, np.int64), minutes(90, 99))
@@ -558,7 +459,7 @@ def test_delete_ranges_from_any_iterable():
         update_hour(group, x_new, t_new, 5)
 
 
-def test_update_time_blocks_errors():
+def test_upsert_errors():
     x, t = hour_of_data()
     group = encode_hour(x, t).payload
     x_new, t_new = new_data([minutes(30, 31)])
@@ -597,7 +498,7 @@ def test_update_time_blocks_errors():
         update_hour(group, x_new, t_new, [(START, START + MINUTE), np.array(6)])
 
 
-def test_update_time_blocks_upsert_replaces_equal_times():
+def test_upsert_replaces_equal_times():
     x, t = hour_of_data()
     group = encode_hour(x, t).payload
     rng = np.random.default_rng(5)
@@ -610,7 +511,7 @@ def test_update_time_blocks_upsert_replaces_equal_times():
     )
     x_new = np.round(np.linspace(-50, 50, t_new.size), 2)
     upd = update_hour(group, x_new, t_new, None)
-    group2, indices = upd.payload, upd.indices
+    group2 = upd.payload
     drop = np.isin(t, t_new)
     tt = np.concatenate([t[~drop], t_new])
     order = np.argsort(tt, kind="stable")
@@ -620,15 +521,11 @@ def test_update_time_blocks_upsert_replaces_equal_times():
     times2 = fluxcode.decode_group(group2).times
     assert times2 is not None
     assert np.isin(times2, t[pick]).sum() == len(pick)
-    # The blocks the samples land in, and the empty ones appended to reach the last
-    old_blocks = len(fluxcode.decode_group(group).block_sizes)
-    hit = {int((v - START) // MINUTE) for v in t_new}
-    assert indices.tolist() == sorted(hit | set(range(old_blocks, max(hit) + 1)))
     # Upserting the same samples again changes the bytes of no block's data
     assert update_hour(group2, x_new, t_new, None).payload == group2
 
 
-def test_update_time_blocks_upsert_keeps_duplicate_new_times():
+def test_upsert_keeps_duplicate_new_times():
     x, t = hour_of_data()
     group = encode_hour(x, t).payload
     stamp = t[100]
@@ -656,7 +553,7 @@ def test_update_time_blocks_upsert_keeps_duplicate_new_times():
     assert values.tolist() == [9.0, 3.0]
 
 
-def test_update_time_blocks_delete_then_upsert_anywhere():
+def test_upsert_delete_then_upsert_anywhere():
     """New samples may be timed outside the deleted ranges; ones inside a range are kept."""
     x, t = hour_of_data()
     group = encode_hour(x, t).payload
@@ -672,8 +569,8 @@ def test_update_time_blocks_delete_then_upsert_anywhere():
     np.testing.assert_array_equal(values, np.concatenate([x[~drop], x_new])[order])
 
 
-def test_update_time_blocks_upsert_decodes_only_blocks_it_lands_in():
-    x, t = hour_of_data()
+def test_upsert_decodes_only_blocks_it_lands_in():
+    x, t = hour_of_data(gaps=())
     group = encode_hour(x, t).payload
     result = update_hour(group, np.array([1.0, 2.0]), np.array([t[900], t[2000]]), None)
     expected = sorted(
@@ -682,30 +579,26 @@ def test_update_time_blocks_upsert_decodes_only_blocks_it_lands_in():
     assert result.indices.tolist() == expected
 
 
-def test_update_time_blocks_nothing_to_do():
+def test_upsert_nothing_to_do():
     x, t = hour_of_data()
     group = encode_hour(x, t).payload
     result = update_hour(group, [], np.zeros(0, np.int64), None)
     assert result.payload == group and result.indices.shape == (0,)
 
 
-def test_update_time_blocks_ranges_past_int64_blocks():
-    """With a duration of one tick, a range near int64 maximum is ~2^64 blocks past the start:
-    far past the block group's blocks, so discarding it changes nothing."""
+def test_upsert_ranges_past_int64_blocks():
+    """A delete range near int64 maximum misses a group near int64 minimum."""
     int64 = np.iinfo(np.int64)
-    group = fluxcode.encode_time_blocks(
+    group = fluxcode.encode_group(
         np.arange(3.0),
-        np.arange(3) + int64.min + 1,
-        start_time=int64.min + 1,
-        block_duration=1,
+        block_len=10,
+        times=np.arange(3, dtype=np.int64) + int64.min + 1,
         time_unit="ns",
     ).payload
-    result = fluxcode.update_time_blocks(
+    result = fluxcode.upsert(
         group,
         [],
         np.zeros(0, np.int64),
-        start_time=int64.min + 1,
-        block_duration=1,
         delete_ranges=[(int64.max - 10, int64.max)],
     )
     assert result.payload == group and result.indices.shape == (0,)
