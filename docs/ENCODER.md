@@ -362,11 +362,20 @@ SPEC.md §4) when that pays:
 
 ```
 skip unless the noise floor's exponent is at least 2 under the full range's (else it sets the step)
-trigger: the mean within 5% of the range from one end, or the range over 16 standard deviations
+shortcut: skip if both end intervals of width (L − 1) / (4L) of the range hold over n/16 samples
 center = trimmed mean (3 rounds, |x − c| ≤ 4·sqrt(π/2)·mean deviation); candidates beyond 16 robust deviations
 take them if: at most n/16; the bulk's exponent and the floor's at least 2 under the full range's;
               the block not already exact at the full range (binary grid 2^e, or a decimal one)
 ```
+
+The shortcut is exact, not a heuristic: it never skips a block the full test would escape. The
+2-bit gain puts the bulk within (L + 1) / (2L) of the range (L the index budget at B bits, 65,535 at
+16; each endpoint rounds by at most half a step), so the escaped samples, at most n/16, own an end
+gap of at least (L − 1) / (4L) of it, about a quarter. An earlier trigger (the mean within 5% of an
+end, or the range over 16 standard deviations) also missed some blocks the test would escape, and
+decided decoded data differently from the original whenever escaped values, stored rounded, moved
+the mean across its 5% (`tests/test_fixed_point.py`). Tested at the rounding boundaries in
+`escapes.rs`.
 
 The block is then quantized on the bulk's range and its escaped samples held (as non-finite ones);
 the reported min, max and mean still count every sample. Its noise is estimated again without the
@@ -382,7 +391,9 @@ sides inflate it (−9999 and 1e6 in one block left the rest within 0.000977 ins
   runs keep the rest of their blocks at the clean blocks' precision; 0.01-decimal data with a
   −99999 code decodes exactly again; the codes decode exactly. Spikes in noise whose floor already
   sets the step aren't escaped. No signal of the realistic corpus changes. Encode: +0.1–0.2 µs a
-  block (the triggers), more only on blocks that trigger.
+  block, more only on blocks the shortcut doesn't skip (the exact shortcut, 2026-11-29: +0.04 µs a
+  block on the realistic corpus over the earlier trigger, +0.09 µs on outlier-heavy blocks, the same
+  bytes on the corpus; 19% of corpus blocks pass it to the full test).
 - ±inf are escaped values too (the 2-bit code has no room for both signs and an escape).
 
 ### 5.2 Noise floor
@@ -919,12 +930,14 @@ N their total samples.
 - **Decoded data is a fixed point:** decode(encode(y)) = y for any decoded y (with a target, nearly
   always: §5.8). The block group bytes
   are identical from the second encode on.
-  - Known exceptions, found by fuzzing (2026-11-29) and kept as strict xfails in
-    `tests/test_fixed_point.py`: the noise-floor step can double on re-encode (quantizing adds
+  - Known exceptions for a plain re-encode, found by fuzzing (2026-11-29) and kept as strict
+    xfails in `tests/test_fixed_point.py`: the noise-floor step can double (quantizing adds
     variance, so f·σ just under a power of two crosses it; 1 of 20,000 random noisy blocks at
-    the default params in testing); the outlier escape decision (§5.1.1) can flip; a decimal or
-    scaled grid fitted with help of samples it then moved isn't found again; and blocks whose range
-    overflows float64. Every case stays within the error bounds above.
+    the default params in testing); a decimal or scaled grid fitted with help of samples it then
+    moved isn't found again; and blocks whose range overflows float64. Every case stays within
+    the error bounds above. `upsert` doesn't re-decide these blocks (it holds their decisions,
+    below), except for ranges near float64's limit. (The outlier escape decision used to flip too:
+    fixed by its exact shortcut, §5.1.1.)
 - **Edits are stable.** Changing a sample leaves every other sample's q unchanged unless the step
   changes.
   - The step changes only when the range crosses a power of two: the grid is absolute, so a new
@@ -962,6 +975,29 @@ N their total samples.
       `UpdatedGroup` with summary statistics for the newly encoded blocks;
     - for shifted or jittered backfills, pass `delete_ranges=contiguous_ranges(times, ...)` to
       wipe the contiguous region(s) cleanly without interleaving old and new timestamps.
+  - **Which decisions it keeps:** a re-encoded block holds its stored block's decisions: its grid
+    (power-of-two step, or decimal or scaled lattice) and its kept samples' escapes (stored
+    exactly, not rounded again); only new samples are tested as outliers, as a fresh encode tests
+    them. That skips the noise estimate, escape search and grid detection, whose thresholds would
+    otherwise move kept samples whenever the merged block lands near one (each time within the
+    bounds below, but avoidably). It holds while:
+    - all of the block's kept samples come from one stored block, and the block hasn't grown
+      across a power of two: ⌊log₂ n⌋ ≤ ⌊log₂ n_stored⌋. Counts survive decoding exactly, so this
+      adds no threshold of its own, and every decision rests on at least half its block's
+      samples: a block grown from 100 to 10,000 samples by upserts is re-decided at 128, 256, …,
+      8,192, and in between its character can drift only so far before the next re-decision;
+    - the decision is still admissible for the merged block: escapes within n/16; the bulk's index
+      span within the `max_quantize_bits` budget; a power-of-two step no coarser than the
+      guarantee allows (`min_quantize_bits`' bound when a noise floor could apply, else
+      `max_quantize_bits`', or the `absolute_tolerance`); every new sample within a quarter of the
+      finer of a decimal or scaled lattice's step and the `max_quantize_bits` step (or half a
+      scaled lattice's step when that is inside the tolerance);
+    - there is no `target_bits_per_sample` (the group's target re-coarsens blocks anyway).
+
+    Otherwise, as for blocks of only new samples, it is decided afresh. Holding costs only bytes,
+    never error: a block whose new samples are noisier than its old keeps the finer step until the
+    next re-decision, so it is never larger than with the noise floor off. Re-encodes through the
+    public decode and encode don't hold anything (the exceptions above).
   - **Error of kept samples:**
     - they are already points of the absolute grid (§5.5), so on the same or a finer step they
       come back bit for bit, however the merged block's min and max moved;

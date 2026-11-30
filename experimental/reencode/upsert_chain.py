@@ -28,6 +28,8 @@ def run(x0, p, tol, rng, gen_new):
     b0 = np.concatenate([np.full(BL, bound(x0[a:z], p, tol)) for a, z in blocks_of(x0, sizes0)])
     used = set(ticks0.tolist())
     hist_b0, hist_bn = [], []
+    run.moves = 0
+    prev_cur = None
     d0 = vd.decode(g)
     st0 = 2 * _grid_bounds(d0)
     st0 = np.where((d0.flags & 0x04) & ~d0.flags & 0x40, st0 * 2, st0)
@@ -50,6 +52,9 @@ def run(x0, p, tol, rng, gen_new):
         pos = np.searchsorted(t, ticks0)
         cur = d.values[pos]
         err = np.abs(cur - x0)
+        if prev_cur is not None and not np.array_equal(prev_cur, cur):
+            run.moves += 1
+        prev_cur = cur
         for i, (a, z) in enumerate(blocks_of(d.values, d.block_sizes)):
             sel = (pos >= a) & (pos < z)
             esc = dd.escaped_samples[pos[sel]]
@@ -73,10 +78,10 @@ for case in range(cases):
         def gen_new(k, fam=fam, x=x):
             return rng.choice(x, k) + rng.normal(size=k) * 0.1 * scale
         h0, hn = run(x, p, tol, rng, gen_new)
-        out[fam].append((hn[0], hn[9], hn[-1], hn.max(), h0.max()))
+        out[fam].append((hn[0], hn[9], hn[-1], hn.max(), h0.max(), run.moves))
 for fam, rows in out.items():
     a = np.array(rows)
     grow = a[:, 2] / np.maximum(a[:, 1], 1e-300)
     print(f"{fam:9s} n={len(a)} drift/coarsest step: 1 cycle max {a[:,0].max():.2f} | 10: {a[:,1].max():.2f} "
           f"| 60: max {a[:,2].max():.2f} p99 {np.quantile(a[:,2],0.99):.2f} median {np.median(a[:,2]):.2f}"
-          f" | grew >1.5x 10->60: {(grow>1.5).mean():.1%} | drift/B0 max {a[:,4].max():.1f}")
+          f" | grew >1.5x 10->60: {(grow>1.5).mean():.1%} | cycles moving originals: mean {a[:,5].mean():.2f}/59, max {a[:,5].max():.0f}")

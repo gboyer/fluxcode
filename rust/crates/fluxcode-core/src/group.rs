@@ -16,11 +16,13 @@ use crate::body::{
 use crate::compress::ResidualLayout;
 use crate::decoder::{decode_blocks, decompress_body, DecodeError, ParsedGroup};
 use crate::encoder::{
-    encode_untimed_group, encode_value_columns, EncodeParams, EncodedValueColumns,
+    encode_untimed_group, encode_value_columns_holding, BlockPrior, EncodeParams,
+    EncodedValueColumns, Priors, SampleOrigin,
 };
-use crate::escapes::splice_escaped_values;
+use crate::escapes::{splice_escaped_values, stored_escaped_samples};
 use crate::format::{
-    check_tag, compute_body_layout, BodyLayout, SeriesTable, BLOCK_FLAG_IRREGULAR_TIME,
+    check_tag, compute_body_layout, get_int16, get_uint32, grid_exponents_start, grid_scales_start,
+    BodyLayout, SeriesTable, BLOCK_FLAG_DECIMAL, BLOCK_FLAG_IRREGULAR_TIME, BLOCK_FLAG_SCALED,
     BYTES_PER_ESCAPED_VALUE, MAX_BLOCKS, MAX_BLOCK_LEN, MAX_GROUP_SAMPLES, MAX_SERIES,
     MAX_VALID_TIME_UNIT,
 };
@@ -165,6 +167,17 @@ fn encode_columns(
     params: &EncodeParams,
     ticks: Option<&[i64]>,
 ) -> Result<(EncodedValueColumns, Option<EncodedTimeColumns>), String> {
+    encode_columns_holding(samples, block_sizes, params, ticks, Priors::default())
+}
+
+/// [`encode_columns`], holding the stored decisions `priors` offers where admissible.
+fn encode_columns_holding(
+    samples: &[f64],
+    block_sizes: &[i64],
+    params: &EncodeParams,
+    ticks: Option<&[i64]>,
+    priors: Priors<'_>,
+) -> Result<(EncodedValueColumns, Option<EncodedTimeColumns>), String> {
     let num_blocks = block_sizes.len();
     let mut time_flags = vec![0u8; num_blocks];
     let time_columns = if let Some(t) = ticks {
@@ -173,12 +186,13 @@ fn encode_columns(
     } else {
         None
     };
-    let encoded = encode_value_columns(
+    let encoded = encode_value_columns_holding(
         samples,
         block_sizes,
         ticks.unwrap_or(&[]),
         if ticks.is_some() { &time_flags } else { &[] },
         params,
+        priors,
     )?;
     Ok((encoded, time_columns))
 }
@@ -1656,12 +1670,85 @@ enum UpsertPiece {
     Encoded(usize),
 }
 
+/// The stored decisions an upsert offers each re-encoded block ([`BlockPrior`]), and each
+/// sample's [`SampleOrigin`].
+///
+/// A new block gets its stored block's grid when all its kept samples come from that one block
+/// and it hasn't grown across a power of two: `floor(log2(new len)) <= floor(log2(stored len))`.
+/// Sample counts survive decoding exactly, so this rule has no knife edge of its own; each
+/// decision then rests on at least half the block's samples (a block grown from 100 to 10,000
+/// samples is re-decided at 128, 256, ..., 8,192). Blocks mixing stored blocks, or with only new
+/// samples, are decided afresh.
+fn stored_priors(
+    parsed: &ParsedGroup,
+    sizes: &[i64],
+    sources: &[Option<(usize, bool)>],
+) -> (Vec<Option<BlockPrior>>, Vec<SampleOrigin>) {
+    let num_stored = parsed.header.num_blocks;
+    let flags = parsed.block_flags();
+    let origins: Vec<SampleOrigin> = sources
+        .iter()
+        .map(|s| match s {
+            None => SampleOrigin::New,
+            Some((_, false)) => SampleOrigin::Kept,
+            Some((_, true)) => SampleOrigin::KeptEscaped,
+        })
+        .collect();
+    let mut priors = vec![None; sizes.len()];
+    let mut first = 0usize;
+    for (prior, &size) in priors.iter_mut().zip(sizes) {
+        let block = &sources[first..first + size as usize];
+        first += size as usize;
+        let mut origin = None;
+        let mut mixed = false;
+        for &(stored, _) in block.iter().flatten() {
+            match origin {
+                None => origin = Some(stored),
+                Some(o) if o != stored => {
+                    mixed = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let (Some(stored), false) = (origin, mixed) else {
+            continue;
+        };
+        let stored_len = parsed.block_sizes[stored] as usize;
+        if size <= 0 || (size as usize).ilog2() > stored_len.max(1).ilog2() {
+            continue;
+        }
+        let grid_kind = flags[stored] & (BLOCK_FLAG_DECIMAL | BLOCK_FLAG_SCALED);
+        *prior = Some(BlockPrior {
+            grid_kind,
+            grid_exp: get_int16(
+                &parsed.body,
+                grid_exponents_start(num_stored),
+                num_stored,
+                stored,
+            ),
+            grid_scale: if grid_kind & BLOCK_FLAG_SCALED != 0 {
+                i64::from(get_uint32(
+                    &parsed.body,
+                    grid_scales_start(num_stored),
+                    num_stored,
+                    stored,
+                ))
+            } else {
+                0
+            },
+        });
+    }
+    (priors, origins)
+}
+
 /// Single-pass timestamp-keyed upsert and range deletion for a timed single-series (or untagged)
 /// block group.
 ///
 /// Decompresses once, decodes only touched blocks, carries untouched blocks over verbatim via
 /// `copy_block_ranges` without re-quantizing, and returns `UpdatedGroup` with per-block summary
-/// statistics for the newly encoded blocks.
+/// statistics for the newly encoded blocks. Re-encoded blocks hold their stored decisions where
+/// [`stored_priors`] offers them (ENCODER.md §6).
 #[allow(clippy::too_many_arguments)]
 pub fn upsert_group(
     payload: &[u8],
@@ -1838,6 +1925,25 @@ pub fn upsert_group(
         let all_ticks = expand_parsed_times(&parsed, &mut tc, &touched_ids)?;
         (all_vals, all_ticks)
     };
+    // Which kept samples their stored blocks escaped, so re-encoding can hold the escapes.
+    let mut stored_escapes = vec![
+        false;
+        if touched_ids.is_empty() {
+            0
+        } else {
+            parsed.header.num_samples
+        }
+    ];
+    for &b in &touched_ids {
+        let range = parsed.layout.sample_offsets[b]..parsed.layout.sample_offsets[b + 1];
+        stored_escaped_samples(
+            &parsed.body,
+            &parsed.layout,
+            true,
+            b,
+            &mut stored_escapes[range],
+        );
+    }
 
     let mut pieces: Vec<UpsertPiece> = Vec::new();
     let mut encoded_segments: Vec<EncodedSegment> = Vec::new();
@@ -1850,6 +1956,8 @@ pub fn upsert_group(
 
     let mut dirty_vals: Vec<f64> = Vec::new();
     let mut dirty_ticks: Vec<i64> = Vec::new();
+    // Per dirty sample: `(stored block, escaped there)` for kept samples, `None` for new ones.
+    let mut dirty_src: Vec<Option<(usize, bool)>> = Vec::new();
     let mut new_pos = 0usize;
     let n_new = ticks.len();
 
@@ -1857,6 +1965,7 @@ pub fn upsert_group(
                        new_pos: &mut usize,
                        dirty_vals: &mut Vec<f64>,
                        dirty_ticks: &mut Vec<i64>,
+                       dirty_src: &mut Vec<Option<(usize, bool)>>,
                        pieces: &mut Vec<UpsertPiece>,
                        encoded_segments: &mut Vec<EncodedSegment>,
                        out_block_cursor: &mut usize,
@@ -1869,6 +1978,7 @@ pub fn upsert_group(
         if up_to_pos > *new_pos {
             dirty_vals.extend_from_slice(&samples[*new_pos..up_to_pos]);
             dirty_ticks.extend_from_slice(&ticks[*new_pos..up_to_pos]);
+            dirty_src.resize(dirty_vals.len(), None);
             *new_pos = up_to_pos;
         }
         if dirty_ticks.is_empty() {
@@ -1879,12 +1989,20 @@ pub fn upsert_group(
         order.sort_by_key(|&i| dirty_ticks[i]);
         let sorted_vals: Vec<f64> = order.iter().map(|&i| dirty_vals[i]).collect();
         let sorted_ticks: Vec<i64> = order.iter().map(|&i| dirty_ticks[i]).collect();
+        let sorted_src: Vec<Option<(usize, bool)>> = order.iter().map(|&i| dirty_src[i]).collect();
         dirty_vals.clear();
         dirty_ticks.clear();
+        dirty_src.clear();
 
         let sizes = compute_block_sizes(&sorted_ticks, sizing);
+        let (block_priors, origins) = stored_priors(&parsed, &sizes, &sorted_src);
+        let priors = Priors {
+            blocks: &block_priors,
+            origins: &origins,
+        };
         let (vcols, tcols_opt) =
-            encode_columns(&sorted_vals, &sizes, params, Some(&sorted_ticks)).map_err(err)?;
+            encode_columns_holding(&sorted_vals, &sizes, params, Some(&sorted_ticks), priors)
+                .map_err(err)?;
         let tcols = tcols_opt.expect("timed upsert produces time columns");
         let seg_layout = compute_body_layout(&vcols.block_flags, &vcols.block_sizes);
         let seg_body = write_body(&vcols, Some(&tcols), &seg_layout).map_err(err)?;
@@ -1949,12 +2067,14 @@ pub fn upsert_group(
                 }
                 dirty_vals.push(decoded_vals[idx]);
                 dirty_ticks.push(t);
+                dirty_src.push(Some((b, stored_escapes[idx])));
             }
             if n_new > 0 && parsed.block_sizes[b] > 0 {
                 let hi = ticks.partition_point(|&t| t <= b_end[b]);
                 if hi > new_pos {
                     dirty_vals.extend_from_slice(&samples[new_pos..hi]);
                     dirty_ticks.extend_from_slice(&ticks[new_pos..hi]);
+                    dirty_src.resize(dirty_vals.len(), None);
                     new_pos = hi;
                 }
             }
@@ -1973,6 +2093,7 @@ pub fn upsert_group(
             &mut new_pos,
             &mut dirty_vals,
             &mut dirty_ticks,
+            &mut dirty_src,
             &mut pieces,
             &mut encoded_segments,
             &mut out_block_cursor,
@@ -2004,6 +2125,7 @@ pub fn upsert_group(
         &mut new_pos,
         &mut dirty_vals,
         &mut dirty_ticks,
+        &mut dirty_src,
         &mut pieces,
         &mut encoded_segments,
         &mut out_block_cursor,
