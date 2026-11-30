@@ -13,14 +13,14 @@ use crate::basic_stats::{
 use crate::compress::{self, ResidualLayout};
 use crate::escapes::{
     collect_escaped_values, escape_outliers, hold_exception_samples, replace_nonfinite,
-    ESCAPE_MIN_LEN,
+    ESCAPE_MAX_SHARE, ESCAPE_MIN_LEN,
 };
 use crate::extreme_magnitudes::{ldexp, pow2_exact, WIDE_RANGE};
 use crate::format::{
     BlockColumns, BLOCK_FLAG_DECIMAL, BLOCK_FLAG_IRREGULAR_TIME, BLOCK_FLAG_ORDER,
-    BLOCK_FLAG_SAMPLE_CODES, BLOCK_FLAG_SCALED, E_MAX, INDEX_LIMIT, MAX_BLOCKS, MAX_BLOCK_LEN,
-    MAX_GROUP_SAMPLES, SCALED_E_MAX, SCALED_E_MIN, SCALED_P_MAX, SCALE_MASK, SCALE_SHIFT,
-    SHORT_BLOCK_LEN,
+    BLOCK_FLAG_SAMPLE_CODES, BLOCK_FLAG_SCALED, CODE_ESCAPE, CODE_ON_GRID, E_MAX, INDEX_LIMIT,
+    MAX_BLOCKS, MAX_BLOCK_LEN, MAX_GROUP_SAMPLES, SCALED_E_MAX, SCALED_E_MIN, SCALED_P_MAX,
+    SCALE_MASK, SCALE_SHIFT, SHORT_BLOCK_LEN,
 };
 use crate::grids::{
     block_grid_step, center_anchor, choose_decimal_or_binary_grid, common_trailing_zeros,
@@ -29,7 +29,9 @@ use crate::grids::{
     step_multiple_of_planned, tolerance_scaled_grid, GRIDS_DECIMAL, GRIDS_RATIONAL, NO_DECIMAL,
 };
 use crate::noise::estimate_block_noise;
-use crate::rational::{detect_rational_grid, divide_indices_in_place, index_gcd, MAX_DECIMAL_FOLD};
+use crate::rational::{
+    detect_rational_grid, divide_indices_in_place, index_gcd, try_rational_grid, MAX_DECIMAL_FOLD,
+};
 
 /// Minimum regular block length eligible for noise-floor estimation.
 pub const NOISE_MIN_LEN: usize = 128;
@@ -111,11 +113,15 @@ struct EncoderScratch {
     noise_diffs: Vec<f64>,
     noise_weights: Vec<f64>,
     budget_residuals: Vec<i16>,
+    /// `hold_block`'s held samples and codes (empty unless an upsert offers priors).
+    hold_held: Vec<f64>,
+    hold_codes: Vec<u8>,
 }
 
 impl EncoderScratch {
     /// Allocates scratch buffers sized for the longest block in the group.
-    fn new(max_len: usize, use_target: bool) -> Self {
+    fn new(max_len: usize, use_target: bool, holding: bool) -> Self {
+        let hold_len = if holding { max_len } else { 0 };
         Self {
             quantized: vec![0i32; max_len],
             rational: vec![0i32; max_len],
@@ -124,6 +130,8 @@ impl EncoderScratch {
             noise_diffs: vec![0.0f64; max_len],
             noise_weights: vec![0.0f64; max_len],
             budget_residuals: vec![0i16; if use_target { max_len } else { 0 }],
+            hold_held: vec![0.0f64; hold_len],
+            hold_codes: vec![0u8; hold_len],
         }
     }
 }
@@ -135,6 +143,40 @@ struct BlockEncoding {
     anchor_index: i64,
     anchor: f64,
     grid_scale: i64,
+}
+
+/// A stored block's grid decision, offered to the encoder when an upsert re-encodes the block
+/// with new samples (ENCODER.md §6): the grid kind (`BLOCK_FLAG_DECIMAL | BLOCK_FLAG_SCALED`
+/// bits), exponent and scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockPrior {
+    /// `flags & (BLOCK_FLAG_DECIMAL | BLOCK_FLAG_SCALED)` of the stored block.
+    pub grid_kind: u8,
+    /// The stored grid exponent.
+    pub grid_exp: i16,
+    /// The stored grid scale (`N | D << SCALE_SHIFT`, `0` when unscaled).
+    pub grid_scale: i64,
+}
+
+/// Where a sample of a re-encoded block comes from: new, or kept from a stored block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SampleOrigin {
+    /// A new sample: escaped or not by the usual outlier test.
+    New,
+    /// Kept from its stored block, on that block's grid.
+    Kept,
+    /// Kept from its stored block, where it was escaped.
+    KeptEscaped,
+}
+
+/// Stored decisions to hold while re-encoding: one optional [`BlockPrior`] per block, and each
+/// sample's [`SampleOrigin`] (both empty when no block has a prior).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Priors<'a> {
+    /// Per block: the decision to hold, or `None` to decide afresh.
+    pub blocks: &'a [Option<BlockPrior>],
+    /// Per sample: new, or kept (escaped or not) from a stored block.
+    pub origins: &'a [SampleOrigin],
 }
 
 // ======================================================================================
@@ -540,10 +582,34 @@ fn encode_block(
         }
     }
 
-    // Predictor variance is invariant to constant shifts, so select order first.
-    let selected_order = select_predictor_order(scratch_quantized, orders_mask);
-    let (final_anchor_index, final_anchor) = center_anchor(
+    finish_block(
         scratch_quantized,
+        orders_mask,
+        flags,
+        grid_exp,
+        anchor_index,
+        anchor,
+        grid_scale,
+        out_residuals,
+    )
+}
+
+/// Picks the predictor order, centers the anchor, and computes residuals for a quantized block.
+#[allow(clippy::too_many_arguments)]
+fn finish_block(
+    quantized: &mut [i32],
+    orders_mask: u8,
+    flags: u8,
+    grid_exp: i16,
+    anchor_index: i64,
+    anchor: f64,
+    grid_scale: i64,
+    out_residuals: &mut [i16],
+) -> BlockEncoding {
+    // Predictor variance is invariant to constant shifts, so select order first.
+    let selected_order = select_predictor_order(quantized, orders_mask);
+    let (final_anchor_index, final_anchor) = center_anchor(
+        quantized,
         selected_order,
         flags,
         grid_exp,
@@ -551,7 +617,7 @@ fn encode_block(
         anchor,
         grid_scale,
     );
-    compute_residuals(scratch_quantized, selected_order, out_residuals);
+    compute_residuals(quantized, selected_order, out_residuals);
     BlockEncoding {
         flags: flags | selected_order,
         grid_exp,
@@ -559,6 +625,180 @@ fn encode_block(
         anchor: final_anchor,
         grid_scale,
     }
+}
+
+/// Re-encodes a block on its stored decision ([`BlockPrior`] and the kept samples' stored
+/// escapes; new samples alone get the usual outlier test), if that decision is admissible for
+/// the block's current samples; `None` leaves it to the fresh path.
+///
+/// Admissible means the decision keeps every guarantee for the merged block:
+/// - escapes within `1 / ESCAPE_MAX_SHARE`, and the bulk's index span within the `max_bits`
+///   budget;
+/// - a power-of-two step no coarser than the guarantee allows: the `min_bits` bound when a noise
+///   floor could apply (`noise_factor > 0` and at least `NOISE_MIN_LEN` samples), else the
+///   `max_bits` one, or the absolute tolerance's;
+/// - on a decimal or scaled lattice, every sample within a quarter of the finer of its step and
+///   the `max_bits` step, or (scaled lattices only) within half a step when that is inside the
+///   absolute tolerance. Stored samples are on it exactly, so its step itself doesn't matter.
+///
+/// Constant bulks and bulks near float64's range limit (`WIDE_RANGE`) always take the fresh
+/// path. The noise estimate, escape search and grid detection are skipped: those are the
+/// decisions being held.
+///
+/// `samples` has non-finite samples held already; `codes` holds their codes and receives the
+/// stored escapes on success (unchanged on `None`). `held` and `new_codes` are scratch.
+#[allow(clippy::too_many_arguments)]
+fn hold_block(
+    samples: &[f64],
+    codes: &mut [u8],
+    has_codes: bool,
+    stats: (f64, f64, f64),
+    origins: &[SampleOrigin],
+    prior: &BlockPrior,
+    params: &EncodeParams,
+    held: &mut [f64],
+    new_codes: &mut [u8],
+    quantized: &mut [i32],
+    out_residuals: &mut [i16],
+) -> Option<(BlockEncoding, bool, f64, f64)> {
+    let n = samples.len();
+    // New samples are escaped as a fresh encode would escape them (the stored floor isn't
+    // known, so only the tolerance gates the gain); kept samples keep their stored status.
+    new_codes.copy_from_slice(codes);
+    if origins.contains(&SampleOrigin::New) && n >= ESCAPE_MIN_LEN {
+        let (block_min, block_max, block_mean) = stats;
+        let escaped = escape_outliers(
+            samples,
+            held,
+            new_codes,
+            has_codes,
+            block_mean,
+            block_min,
+            block_max,
+            params.tolerance_exp,
+            params.max_bits,
+            params.grids,
+            quantized,
+        )
+        .0;
+        if escaped {
+            for (code, (&origin, &stored)) in
+                new_codes.iter_mut().zip(origins.iter().zip(codes.iter()))
+            {
+                if origin != SampleOrigin::New {
+                    *code = stored;
+                }
+            }
+        }
+    }
+    let mut escapes = 0usize;
+    for ((code, &origin), &value) in new_codes.iter_mut().zip(origins).zip(samples) {
+        if origin == SampleOrigin::KeptEscaped && *code == CODE_ON_GRID && value.is_finite() {
+            *code = CODE_ESCAPE;
+        }
+        escapes += usize::from(*code == CODE_ESCAPE && value.is_finite());
+    }
+    if escapes * ESCAPE_MAX_SHARE > n {
+        return None;
+    }
+    let has_codes = new_codes.iter().any(|&c| c != CODE_ON_GRID);
+    hold_exception_samples(samples, new_codes, held);
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for (&value, &code) in held.iter().zip(new_codes.iter()) {
+        if code == CODE_ON_GRID {
+            lo = lo.min(value);
+            hi = hi.max(value);
+        }
+    }
+    let (lo, hi) = (lo + 0.0, hi + 0.0);
+    if !(hi > lo) || !(hi - lo < WIDE_RANGE) {
+        return None; // constant or extreme bulks take the fresh path
+    }
+    let fine_exp = snapped_exponent_for_range(lo, hi, params.max_bits);
+    let floor_possible = params.noise_factor > 0.0 && n >= NOISE_MIN_LEN;
+    let mut coarsest = if floor_possible {
+        snapped_exponent_for_range(lo, hi, params.min_bits)
+    } else {
+        fine_exp
+    };
+    if params.tol_step > 0.0 {
+        coarsest = coarsest.max(params.tolerance_exp);
+    }
+    let budget = if params.max_bits < 16 {
+        1i64 << params.max_bits
+    } else {
+        i64::from(u16::MAX)
+    };
+
+    let (flags, grid_exp, anchor_index, anchor) = if prior.grid_kind == 0 {
+        let exp = prior.grid_exp;
+        if exp < fine_exp || exp > coarsest {
+            return None;
+        }
+        let (_, base_index) = snap_anchor(lo, hi, exp);
+        if !(base_index.abs() < pow2_exact(63)) {
+            return None;
+        }
+        let anchor = quantize_power_of_two(held, lo, hi, exp, quantized);
+        (0u8, exp, 0i64, anchor)
+    } else {
+        let decimal = (prior.grid_kind & BLOCK_FLAG_DECIMAL) != 0;
+        let scaled = (prior.grid_kind & BLOCK_FLAG_SCALED) != 0;
+        let (num, den) = if scaled {
+            (
+                (prior.grid_scale & i64::from(SCALE_MASK)) as u32,
+                (prior.grid_scale >> SCALE_SHIFT) as u32,
+            )
+        } else {
+            (1, 1)
+        };
+        let step = block_grid_step(prior.grid_kind, prior.grid_exp, prior.grid_scale);
+        if !(step > 0.0) {
+            return None;
+        }
+        // Kept samples are exact on the lattice whatever its step; new samples must come within
+        // a quarter of the finer of its step and the max_bits step (as grid detection asks).
+        // On a scaled lattice (guaranteed within half a step) inside the absolute tolerance,
+        // any sample may round to it, as on the tolerance grid; an unscaled decimal grid keeps
+        // its quarter-step guarantee.
+        let mut tolerance = 0.25 * step.min(ldexp(1.0, i32::from(fine_exp)));
+        if scaled && params.tol_step > 0.0 && step <= params.tol_step {
+            tolerance = tolerance.max(0.5 * step);
+        }
+        let anchor_index = try_rational_grid(
+            held,
+            lo,
+            decimal,
+            prior.grid_exp,
+            num,
+            den,
+            tolerance,
+            quantized,
+        )?;
+        (prior.grid_kind, prior.grid_exp, anchor_index, lo)
+    };
+    let span = quantized
+        .iter()
+        .fold((i32::MAX, i32::MIN), |(a, b), &q| (a.min(q), b.max(q)));
+    if i64::from(span.1) - i64::from(span.0) > budget {
+        return None;
+    }
+    let enc = finish_block(
+        quantized,
+        params.orders_mask,
+        flags,
+        grid_exp,
+        anchor_index,
+        anchor,
+        if flags & BLOCK_FLAG_SCALED != 0 {
+            prior.grid_scale
+        } else {
+            0
+        },
+        out_residuals,
+    );
+    codes.copy_from_slice(new_codes);
+    Some((enc, has_codes, lo, hi))
 }
 
 /// Encodes a block's anchor into the `i64` column as either an integer index or IEEE-754 `f64`
@@ -865,6 +1105,31 @@ pub fn encode_value_columns(
     time_flags: &[u8],
     params: &EncodeParams,
 ) -> Result<EncodedValueColumns, String> {
+    encode_value_columns_holding(
+        samples,
+        block_sizes,
+        ticks,
+        time_flags,
+        params,
+        Priors::default(),
+    )
+}
+
+/// [`encode_value_columns`], holding stored decisions where `priors` offers them and they're
+/// admissible ([`hold_block`]); blocks under a bit target are always decided afresh.
+pub fn encode_value_columns_holding(
+    samples: &[f64],
+    block_sizes: &[i64],
+    ticks: &[i64],
+    time_flags: &[u8],
+    params: &EncodeParams,
+    priors: Priors<'_>,
+) -> Result<EncodedValueColumns, String> {
+    if !priors.blocks.is_empty()
+        && (priors.blocks.len() != block_sizes.len() || priors.origins.len() != samples.len())
+    {
+        return Err("priors don't match the blocks and samples".to_string());
+    }
     let num_blocks = block_sizes.len();
     let num_samples = samples.len();
     let (sample_offsets, max_len) = validate_block_sizes(num_samples, block_sizes)?;
@@ -883,7 +1148,7 @@ pub fn encode_value_columns(
     }
 
     let use_target = params.target_bits > 0.0;
-    let mut scratch = EncoderScratch::new(max_len, use_target);
+    let mut scratch = EncoderScratch::new(max_len, use_target, !priors.blocks.is_empty());
 
     let mut out_block_flags = vec![0u8; num_blocks];
     let mut out_grid_exponents = vec![0i64; num_blocks];
@@ -895,6 +1160,15 @@ pub fn encode_value_columns(
     let mut out_block_maxima = vec![0.0f64; num_blocks];
     let mut out_block_means = vec![0.0f64; num_blocks];
 
+    // Kept escapes of held blocks, stored without re-rounding.
+    let mut keep_exact = vec![
+        false;
+        if priors.blocks.is_empty() {
+            0
+        } else {
+            num_samples
+        }
+    ];
     let mut block_exponents = vec![0i16; num_blocks];
     let mut coarsest_exponents = vec![0i16; num_blocks];
     let mut block_weights = vec![0i64; num_blocks];
@@ -965,6 +1239,48 @@ pub fn encode_value_columns(
             out_grid_exponents[block_idx] = i64::from(grid_exp);
             out_block_anchors[block_idx] = encode_anchor_bits(flags, anchor, anchor_index);
             continue;
+        }
+
+        if let Some(prior) = priors.blocks.get(block_idx).copied().flatten() {
+            if !use_target && finite_count > 0 {
+                let block_samples = if use_held {
+                    &scratch.held[..block_len]
+                } else {
+                    raw_block
+                };
+                if let Some((enc, has_codes, _, _)) = hold_block(
+                    block_samples,
+                    block_codes,
+                    has_sample_codes,
+                    (block_min, block_max, block_mean),
+                    &priors.origins[first_sample..end_sample],
+                    &prior,
+                    params,
+                    &mut scratch.hold_held[..block_len],
+                    &mut scratch.hold_codes[..block_len],
+                    block_quantized,
+                    block_residuals,
+                ) {
+                    let flags = enc.flags
+                        | if has_codes {
+                            BLOCK_FLAG_SAMPLE_CODES
+                        } else {
+                            0
+                        };
+                    out_block_flags[block_idx] = flags;
+                    out_grid_exponents[block_idx] = i64::from(enc.grid_exp);
+                    out_grid_scales[block_idx] = enc.grid_scale;
+                    out_block_anchors[block_idx] =
+                        encode_anchor_bits(flags, enc.anchor, enc.anchor_index);
+                    for (keep, &origin) in keep_exact[first_sample..end_sample]
+                        .iter_mut()
+                        .zip(&priors.origins[first_sample..end_sample])
+                    {
+                        *keep = origin == SampleOrigin::KeptEscaped;
+                    }
+                    continue;
+                }
+            }
         }
 
         base_lower_bounds[block_idx] = block_min;
@@ -1163,6 +1479,7 @@ pub fn encode_value_columns(
         &out_block_minima,
         &out_block_maxima,
         params.max_bits,
+        &keep_exact,
     );
 
     Ok(EncodedValueColumns {

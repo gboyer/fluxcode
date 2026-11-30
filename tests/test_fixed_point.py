@@ -4,10 +4,11 @@
 decoded y"), found by the guarantee checks added to the Rust property test and libFuzzer target
 (rust/crates/fluxcode-core/tests/common/guarantees.rs).
 
-Each case is the smallest ordinary-looking input found for one family; all are strict xfails, so
-fixing the encoder turns them into failures to delete the marker (and to drop the matching
-``KnownFixedPointIssue`` arm in guarantees.rs). Every case is within its error bounds: only the
-re-encode of the decoded data moves.
+Each case is the smallest ordinary-looking input found for one family; the open ones are strict
+xfails, so fixing the encoder turns them into failures to delete the marker (and to drop the
+matching ``KnownFixedPointIssue`` arm in guarantees.rs). Every case is within its error bounds:
+only the re-encode of the decoded data moves. These are plain re-encodes; ``upsert`` holds a
+block's decisions instead (tests/test_upsert_hold.py).
 """
 
 import numpy as np
@@ -49,11 +50,11 @@ def test_noise_floor_step_default_params():
     assert moved_on_reencode(x, Params()) == []
 
 
-@pytest.mark.xfail(strict=True, reason="escape decision not idempotent")
-def test_escape_decision_flips():
-    """The first encode escapes the 19 outliers and quantizes the bulk on 1/8; the decoded
-    block escapes none, so 4 bits over the outliers' range round the whole bulk to 0 (and 400
-    to 384)."""
+def test_escape_decision_holds_on_reencode():
+    """The first encode escapes the 19 outliers and quantizes the bulk on 1/8. The decoded
+    block used to escape none (4 bits over the outliers' range then rounded the whole bulk to 0,
+    and 400 to 384): its outliers, stored rounded to 384, moved the mean just past the old
+    heuristic pre-check (within 5% of an end). The exact end-gap pre-check has no such edge."""
     x = np.random.default_rng(118).uniform(-1, 1, 400)
     x[::22] = 400.0
     params = Params(min_quantize_bits=3, max_quantize_bits=4, noise_floor_sigma=0)
