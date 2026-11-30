@@ -6,9 +6,10 @@
 //!
 //! These mirror `fluxcode.verify` (the Python oracle) closely enough that a failure here is a
 //! guarantee violation, not a checker quirk:
-//! - every finite sample within `max(range / (2^min_bits - 1/2), absolute_tolerance)`;
+//! - every finite sample within `max(range / (2^min_bits - 1/2), absolute_tolerance)`
+//!   (`range / 65535` at 16 bits, the index budget);
 //! - with no target, blocks the noise floor can't touch within
-//!   `max(range / (2^max_bits - 1/2), absolute_tolerance)`;
+//!   `max(range / (2^max_bits - 1/2), absolute_tolerance)` (likewise at 16 bits);
 //! - non-finite values decode as themselves, finite ones finite;
 //! - exact times stay exact, rounded ones move at most `1.02 e` mean intervals with at most 1 in
 //!   20 moving more than `e` of their own interval, and the series stays non-decreasing;
@@ -46,6 +47,17 @@ fn spacing(x: f64) -> f64 {
         up - a
     } else {
         a - a.next_down()
+    }
+}
+
+/// Divisor of a block's range in the error bound at `bits`: 2^bits - 1/2, except at 16 bits,
+/// where the index budget is 65,535 steps, so the snapped step's half-step error is only bounded
+/// by range / 65,535 (`fluxcode.verify` `bits_divisor`).
+fn bits_divisor(bits: u8) -> f64 {
+    if bits >= 16 {
+        65535.0
+    } else {
+        2f64.powi(i32::from(bits)) - 0.5
     }
 }
 
@@ -97,10 +109,10 @@ pub fn check_block_values(orig: &[f64], got: &[f64], s: &Settings<'_>) -> Result
     let half_ulps = 2.0 * spacing(magnitude);
     let tol_half = s.absolute_tolerance / 2.0;
     let p = s.params;
-    let range_half = (half_range / (2f64.powi(i32::from(p.min_bits)) - 0.5)).max(tol_half);
+    let range_half = (half_range / bits_divisor(p.min_bits)).max(tol_half);
     let fine =
         p.target_bits == 0.0 && (p.noise_factor == 0.0 || orig.len() < NOISE_FLOOR_MIN_SAMPLES);
-    let fine_half = (half_range / (2f64.powi(i32::from(p.max_bits)) - 0.5)).max(tol_half);
+    let fine_half = (half_range / bits_divisor(p.max_bits)).max(tol_half);
     for (i, (&x, &y)) in orig.iter().zip(got).enumerate() {
         if !x.is_finite() {
             continue;

@@ -194,7 +194,9 @@ def test_lengths_and_short_groups(n):
     assert len(lo) == -(-n // 1000)
     y = decode_series(groups)
     assert y.shape == (n,)
-    assert np.abs(y - x).max() <= (hi - lo).max() / (2**16 - 0.5)
+    assert (
+        np.abs(y - x).max() <= (hi - lo).max() / 65535
+    )  # the 16-bit index budget (ENCODER §6)
     last = x[(len(lo) - 1) * 1000 :]
     assert lo[-1] == last.min() and hi[-1] == last.max()
     assert np.isclose(mean[-1], last.mean())
@@ -269,7 +271,9 @@ def test_extreme_offsets():
     assert np.abs(decode_series(groups) - x).max() <= (hi - lo)[0] / 63.5
     y = np.linspace(-4e307, 4e307, 1000)
     groups, lo, hi, _ = encode_series(y, OFF)
-    assert np.abs(decode_series(groups) - y).max() <= (hi - lo)[0] / (2**16 - 0.5)
+    assert (
+        np.abs(decode_series(groups) - y).max() <= (hi - lo)[0] / 65535
+    )  # the 16-bit index budget (ENCODER §6)
 
 
 DBL_MAX = np.finfo(np.float64).max

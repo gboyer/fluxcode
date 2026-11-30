@@ -18,6 +18,16 @@ from ._verify_common import (
 from ._verify_decode import Decoded
 
 
+def bits_divisor(bits: int) -> float:
+    """Divisor of a block's range in the error bound at ``bits`` (ENCODER.md §6).
+
+    2^bits - 1/2, except at 16 bits, where the grid index budget is 65,535 steps
+    (not 2^16), so the snapped step's half-step error is only bounded by
+    range / 65,535.
+    """
+    return 65535.0 if bits >= 16 else 2.0**bits - 0.5
+
+
 def check_values(
     found: list[Violation],
     given: np.ndarray,
@@ -55,10 +65,11 @@ def check_values(
             (
                 "range_bound",
                 np.maximum(
-                    half_range / (2.0**params.min_quantize_bits - 0.5),
+                    half_range / bits_divisor(params.min_quantize_bits),
                     tol_half,
                 ),
-                "range / (2^min_quantize_bits - 1/2), or absolute_tolerance",
+                "range / (2^min_quantize_bits - 1/2) (65,535 at 16 bits), or "
+                "absolute_tolerance",
                 half_error,
             ),
             ("step_bound", grid_half, "the stored grid's", bulk_error),
@@ -76,7 +87,7 @@ def check_values(
             fine_bound = np.where(
                 fine,
                 np.maximum(
-                    half_range / (2.0**params.max_quantize_bits - 0.5),
+                    half_range / bits_divisor(params.max_quantize_bits),
                     tol_half,
                 ),
                 np.inf,
@@ -85,7 +96,8 @@ def check_values(
                 (
                     "fine_bound",
                     fine_bound,
-                    "range / (2^max_quantize_bits - 1/2), or absolute_tolerance",
+                    "range / (2^max_quantize_bits - 1/2) (65,535 at 16 bits), or "
+                    "absolute_tolerance",
                     half_error,
                 )
             )

@@ -24,9 +24,9 @@ Violation ``check`` names:
     - ``"nonfinite"``: NaN/±inf did not round-trip, or a finite sample decoded
       non-finite.
     - ``"range_bound"``: sample error exceeded ``range / (2^min_quantize_bits - 1/2)``
-      (or tolerance).
+      (``range / 65535`` at 16 bits, the index budget; or tolerance).
     - ``"fine_bound"``: uncoarsenable block error exceeded ``range /
-      (2^max_quantize_bits - 1/2)``.
+      (2^max_quantize_bits - 1/2)`` (``range / 65535`` at 16 bits).
     - ``"step_bound"``: sample error exceeded its stored grid's half-step (or escaped
       sample bound).
     - ``"untouched"``: carried-over block in an update decoded differently.

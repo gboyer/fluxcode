@@ -447,3 +447,20 @@ def test_reference_time_sizing_matches_rust(seed):
         assert np.array_equal(got, want), (seed, case, sizing)
         assert int(got.sum()) == n and int(got.min()) >= 1
         assert int(got.max()) <= sizing.max_block_len
+
+
+def test_16_bit_bound_is_the_index_budget():
+    """At 16 bits the grid holds 65,535 steps, not 2^16. Endpoints rounding outward (0.12 down,
+    16,383.99 up) need 65,536 quarter steps, so a range of 16,383.87 gets step 1/2, and a sample
+    on a tie (1.25) moves a quarter: over range / (2^16 - 1/2), within range / 65,535. Found by
+    the roundtrip fuzzer; verify used to report it."""
+    x = np.linspace(0.12, 16383.99, 43)  # spread: no outlier to escape
+    x[1] = 1.25
+    params = Params(
+        min_quantize_bits=15, max_quantize_bits=16, noise_floor_sigma=0, grids="binary"
+    )
+    result = fluxcode.encode_blocks(x, [43], params)
+    error = np.abs(fluxcode.decode_group(result.payload).values - x).max()
+    span = 16383.99 - 0.12
+    assert span / 65535.5 < error <= span / 65535
+    assert verify.encode_blocks(result, x, [43], params) == []

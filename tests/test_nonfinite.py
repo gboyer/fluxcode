@@ -342,7 +342,9 @@ def test_update_whole_non_finite_blocks():
     group = fluxcode.update(group, {5: new}).payload
     y2 = fluxcode.decode_group(group).values.reshape(-1, L)
     np.testing.assert_array_equal(y2[:5], y[:5])
-    assert np.abs(y2[5] - new).max() <= (new.max() - new.min()) / (2**16 - 0.5)
+    assert (
+        np.abs(y2[5] - new).max() <= (new.max() - new.min()) / 65535
+    )  # the 16-bit index budget (ENCODER §6)
 
 
 def test_bulk_encode_rows_round_trip():

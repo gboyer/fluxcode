@@ -113,7 +113,9 @@ def test_short_blocks_skip_the_analysis(size, decimal):
             else 0
         )
         assert rows.grid_exponents[0] == fine
-        assert np.nanmax(np.abs(y - x), initial=0) <= rng_x / (2**16 - 0.5)
+        assert (
+            np.nanmax(np.abs(y - x), initial=0) <= rng_x / 65535
+        )  # the 16-bit index budget (ENCODER §6)
         anchor = rows.block_anchors.view(np.float64)[0]
         q = (np.rint(finite / 2.0**fine) - np.rint(anchor / 2.0**fine)).astype(np.int64)
     # Order 0: the residuals are the quantized values themselves (signed 16-bit)

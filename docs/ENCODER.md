@@ -887,10 +887,13 @@ N their total samples.
 - **Max error ≤ half the step used = 2^(e−1)**, up to one rounding of the sample's magnitude.
   - **Always ≤ max(range / (2^min_quantize_bits − ½), `absolute_tolerance`)**, whatever the noise
     floor or the target does: range/63.5 (1.6% of the block's range) at the default of 6 when
-    `absolute_tolerance = 0`. The ½ is from the exponent bump in §5.1.
+    `absolute_tolerance = 0`. The ½ is from the exponent bump in §5.1. At 16 bits the divisor is
+    65,535 instead of 65,535.5: the index budget is 65,535 steps there, not 2^16, so the snapped
+    step's half step is only bounded by range / 65,535 (0.0008% looser; found by fuzzing,
+    2026-11-30, with `fluxcode.verify` and the docs both stating the ½ form).
   - Blocks at `max_quantize_bits` (neither noise floor nor target applied):
-    ≤ max(range / (2^max − ½), `absolute_tolerance`), about 2^−max of the block's range
-    (0.0015% at 16) when `absolute_tolerance = 0`.
+    ≤ max(range / (2^max − ½), `absolute_tolerance`) (range / 65,535 at 16 bits), about 2^−max
+    of the block's range (0.0015% at 16) when `absolute_tolerance = 0`.
   - Noise-floor blocks: ≤ f·σ/2, in the signal's units. This is not bounded relative to the
     range: a block that is all noise has a range of only a few σ.
   - Decimal grid: exact, or within `tol` = 2^e/4 if the samples were within tolerance of the grid.
@@ -1049,7 +1052,7 @@ alone, it uses today's encoder as an oracle: that is not a guarantee (§6).
 
 1. **Round trip:** decode(encode(x)) has
    - max error ≤ 2^(e−1) for every block (≤ f·σ/2 on noise-floor blocks);
-   - max error ≤ range / (2^min_quantize_bits − ½) always;
+   - max error ≤ range / (2^min_quantize_bits − ½) always (range / 65,535 at 16 bits);
    - the decoded minimum within half a step of the minimum.
 2. **Decimal:** values generated as `K / 10^d` with a range under 2^B steps decode bit-identical.
    **Scaled grids** (`tests/test_scaled.py`): thirds, 0.05, °F from 0.1 °C, 10 V / 4096 and
