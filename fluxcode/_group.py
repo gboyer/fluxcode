@@ -25,13 +25,10 @@ from ._types import (
 )
 
 
-def kernel_args(
-    params: Params, absolute_tolerance: float = 0.0
-) -> tuple[int, int, int, float, float, int, int, float]:
-    """Converts ``Params`` and ``absolute_tolerance`` into the positional scalar
-    arguments expected by ``fluxcode_rs``.
+def kernel_args(params: Params) -> tuple[int, int, int, float, float, int]:
+    """Converts scale-free ``Params`` into the positional scalar arguments expected by
+    ``fluxcode_rs``.
     """
-    tol = check_absolute_tolerance(absolute_tolerance)
     return (
         params.min_quantize_bits,
         params.max_quantize_bits,
@@ -39,8 +36,6 @@ def kernel_args(
         float(params.noise_floor_sigma),
         float(params.target_bits_per_sample or 0.0),
         _format.GRIDS_LEVELS[params.grids],
-        _format.tolerance_exponent(tol),
-        _format.tolerance_step(tol),
     )
 
 
@@ -70,7 +65,6 @@ def encode(
     tagged when ``tag`` is given.
     """
     _args.check_group_counts(block_sizes.shape[0], samples.shape[0], block_sizes)
-    effort_policy = _compress.EFFORTS[check_effort(effort)]
     payload, block_min, block_max, block_mean, starts = _compress._rust.encode_group(
         np.ascontiguousarray(samples, np.float64),
         np.ascontiguousarray(block_sizes, np.int64),
@@ -78,10 +72,9 @@ def encode(
         time_unit,
         float(params.time_error),
         snap,
-        *kernel_args(params, absolute_tolerance),
-        effort_policy.layout,
-        effort_policy.flush,
-        list(effort_policy.zstd_levels),
+        *kernel_args(params),
+        check_absolute_tolerance(absolute_tolerance),
+        check_effort(effort),
         tag,
     )
     start_times = None if starts is None else starts.view(time_dtype(time_unit))
@@ -107,14 +100,12 @@ def encode_tagged(
     """Encodes several tagged series into one block group, stored in ``order``."""
     if not tags:
         raise ValueError("a tagged block group holds 1 to 65535 series, got 0")
-    effort_policy = _compress.EFFORTS[check_effort(effort)]
-    tols = (
+    tols = np.array(
         [0.0] * len(tags)
         if tolerances is None
-        else [check_absolute_tolerance(t) for t in tolerances]
+        else [check_absolute_tolerance(t) for t in tolerances],
+        dtype=np.float64,
     )
-    tol_exps = np.array([_format.tolerance_exponent(t) for t in tols], np.int16)
-    tol_steps = np.array([_format.tolerance_step(t) for t in tols], np.float64)
     flat_ticks = None if ticks is None else np.concatenate(ticks).astype(np.int64)
     (payload, block_min, block_max, block_mean, starts), stored = (
         _compress._rust.encode_tagged_group(
@@ -125,12 +116,9 @@ def encode_tagged(
             flat_ticks,
             time_unit,
             float(params.time_error),
-            *kernel_args(params)[:6],
-            tol_exps,
-            tol_steps,
-            effort_policy.layout,
-            effort_policy.flush,
-            list(effort_policy.zstd_levels),
+            *kernel_args(params),
+            tols,
+            check_effort(effort),
             order,
         )
     )
@@ -223,7 +211,6 @@ def update(
     indices, samples, sizes, ticks = _args.update_blocks(
         blocks, times, header.time_unit
     )
-    effort_policy = _compress.EFFORTS[check_effort(effort)]
     payload, out_indices, block_min, block_max, block_mean, starts = (
         _compress._rust.update_group(
             group,
@@ -232,10 +219,9 @@ def update(
             np.ascontiguousarray(sizes, np.int64),
             None if ticks is None else np.ascontiguousarray(ticks, np.int64),
             float(params.time_error),
-            *kernel_args(params, absolute_tolerance),
-            effort_policy.layout,
-            effort_policy.flush,
-            list(effort_policy.zstd_levels),
+            *kernel_args(params),
+            check_absolute_tolerance(absolute_tolerance),
+            check_effort(effort),
         )
     )
     start_times = None if starts is None else starts.view(time_dtype(header.time_unit))
@@ -252,14 +238,11 @@ def split_tagged(
     keep_tag: bool = True,
 ) -> dict[str, bytes]:
     """Losslessly demultiplexes a tagged group into per-tag standalone payloads."""
-    effort_policy = _compress.EFFORTS[check_effort(effort)]
     tag_list = None if tags is None else list(tags)
     pairs = _compress._rust.split_tagged_group(
         payload,
         tag_list,
-        effort_policy.layout,
-        effort_policy.flush,
-        list(effort_policy.zstd_levels),
+        check_effort(effort),
         bool(keep_tag),
     )
     return dict(pairs)
@@ -273,13 +256,10 @@ def concat(
     """Losslessly concatenates one or more non-overlapping single-series (or untagged)
     block groups into a single block group without re-quantizing.
     """
-    effort_policy = _compress.EFFORTS[check_effort(effort)]
     raw_list = [p if isinstance(p, bytes) else bytes(p) for p in payloads]
     return _compress._rust.concat_groups(
         raw_list,
-        effort_policy.layout,
-        effort_policy.flush,
-        list(effort_policy.zstd_levels),
+        check_effort(effort),
     )
 
 
@@ -310,7 +290,6 @@ def upsert(
         )
     unit_code = header.time_unit
     _args.check_stored_time_unit(time_unit, unit_code)
-    effort_policy = _compress.EFFORTS[check_effort(effort)]
 
     fixed_block_len: int | None
     preferred_size: int
@@ -372,10 +351,9 @@ def upsert(
             preferred_size,
             preferred_durations,
             max_block_len,
-            *kernel_args(params, absolute_tolerance),
-            effort_policy.layout,
-            effort_policy.flush,
-            list(effort_policy.zstd_levels),
+            *kernel_args(params),
+            check_absolute_tolerance(absolute_tolerance),
+            check_effort(effort),
         )
     )
     start_times = None if starts is None else starts.view(time_dtype(unit_code))

@@ -2,13 +2,17 @@
 // Copyright (c) 2026 Garry Boyer
 //! PyO3 extension module wrapping `fluxcode_core` without holding the GIL.
 //!
-//! All algorithmic work lives in `fluxcode_core` (pure Rust, zero Python dependencies). This
-//! crate validates NumPy slices and Python arguments under the GIL, releases the GIL via
-//! `Python::detach`, delegates to `fluxcode_core`, and converts results back into Python objects.
+//! All algorithmic work, compression-effort policy, tolerance-step math, epoch-aligned block
+//! sizing, and contiguous-range detection live in `fluxcode_core` (pure Rust, zero Python
+//! dependencies). This crate validates NumPy slices and Python arguments under the GIL, releases
+//! the GIL via `Python::detach`, delegates to `fluxcode_core`, and converts results back into
+//! Python objects.
 
-use fluxcode_core::compress::{self, ResidualLayout};
+use fluxcode_core::api::{self, check_absolute_tolerance, Effort};
+use fluxcode_core::compress;
 use fluxcode_core::decoder::{self, DecodeError};
 use fluxcode_core::encoder::EncodeParams;
+use fluxcode_core::grids::{tolerance_exponent, tolerance_step, NO_FLOOR_EXP};
 use fluxcode_core::group;
 use fluxcode_core::planes;
 use fluxcode_core::time_rounding;
@@ -21,7 +25,7 @@ use pyo3::types::PyBytes;
 ///
 /// `fluxcode` and `fluxcode_rs` are always developed and deployed in lockstep—no cross-version
 /// ABI compatibility is intended. Bump this freely whenever the Python↔Rust boundary changes.
-const INTERFACE_VERSION: u32 = 17;
+const INTERFACE_VERSION: u32 = 18;
 
 /// Converts a `DecodeError` into a Python `ValueError` or `zstandard.ZstdError`.
 fn decode_err_to_py(py: Python<'_>, err: DecodeError) -> PyErr {
@@ -76,6 +80,58 @@ fn zstd_version() -> (u32, u32, u32) {
     fluxcode_core::zstd_version()
 }
 
+/// Returns `(layout, flush, zstd_levels)` for an effort level in `1..=9`.
+#[pyfunction]
+fn effort_policy(effort: u8) -> PyResult<(&'static str, bool, Vec<i32>)> {
+    let policy = Effort::new(effort)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?
+        .policy();
+    Ok((
+        policy.layout.as_str(),
+        policy.flush,
+        policy.zstd_levels.to_vec(),
+    ))
+}
+
+/// Computes epoch-aligned block sizes for a validated 1D int64 `ticks` array.
+#[pyfunction]
+fn time_block_sizes<'py>(
+    py: Python<'py>,
+    ticks: PyReadonlyArray1<i64>,
+    preferred_size: usize,
+    preferred_durations: PyReadonlyArray1<i64>,
+    max_block_len: usize,
+) -> PyResult<Bound<'py, PyArray1<i64>>> {
+    let ticks = ticks.as_slice()?;
+    let durs = preferred_durations.as_slice()?;
+    let sizes = py
+        .detach(|| api::time_block_sizes_ticks(ticks, preferred_size, durs, max_block_len))
+        .map_err(|err| decode_err_to_py(py, err))?;
+    Ok(PyArray1::from_vec(py, sizes))
+}
+
+/// Finds contiguous `[start, end)` tick regions covered by `ticks`, returned as a flat `2*k`
+/// int64 array `[start_0, end_0, start_1, end_1, ...]`.
+#[pyfunction]
+#[pyo3(signature = (ticks, max_gap = None, deadband = None))]
+fn contiguous_ranges<'py>(
+    py: Python<'py>,
+    ticks: PyReadonlyArray1<i64>,
+    max_gap: Option<i64>,
+    deadband: Option<i64>,
+) -> PyResult<Bound<'py, PyArray1<i64>>> {
+    let ticks = ticks.as_slice()?;
+    let ranges = py
+        .detach(|| api::contiguous_ranges(ticks, max_gap, deadband))
+        .map_err(|err| decode_err_to_py(py, err))?;
+    let mut flat = Vec::with_capacity(ranges.len() * 2);
+    for (start, end) in ranges {
+        flat.push(start);
+        flat.push(end);
+    }
+    Ok(PyArray1::from_vec(py, flat))
+}
+
 /// Return type of `encode_group` and `encode_tagged_group`.
 type EncodedGroupPy<'py> = (
     Bound<'py, PyBytes>,
@@ -122,8 +178,7 @@ fn updated_group_to_py<'py>(py: Python<'py>, upd: group::UpdatedGroup) -> Update
 #[pyfunction]
 #[pyo3(signature = (
     samples, block_sizes, ticks, time_unit, time_error, snap, min_bits, max_bits, orders_mask,
-    noise_factor, target_bits, grids, tolerance_exp, tol_step, layout, flush, zstd_levels,
-    tag = None
+    noise_factor, target_bits, grids, absolute_tolerance, effort, tag = None
 ))]
 #[allow(clippy::too_many_arguments)]
 fn encode_group<'py>(
@@ -140,11 +195,8 @@ fn encode_group<'py>(
     noise_factor: f64,
     target_bits: f64,
     grids: u8,
-    tolerance_exp: i16,
-    tol_step: f64,
-    layout: &str,
-    flush: bool,
-    zstd_levels: Vec<i32>,
+    absolute_tolerance: f64,
+    effort: u8,
     tag: Option<String>,
 ) -> PyResult<EncodedGroupPy<'py>> {
     let samples = samples.as_slice()?;
@@ -153,7 +205,11 @@ fn encode_group<'py>(
         Some(t) => Some(t.as_slice()?),
         None => None,
     };
-    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
+    let tol = check_absolute_tolerance(absolute_tolerance)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let policy = Effort::new(effort)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?
+        .policy();
     let params = EncodeParams {
         min_bits,
         max_bits,
@@ -161,8 +217,8 @@ fn encode_group<'py>(
         noise_factor,
         target_bits,
         grids,
-        tolerance_exp,
-        tol_step,
+        tolerance_exp: tolerance_exponent(tol),
+        tol_step: tolerance_step(tol),
     };
     let encoded = py
         .detach(|| {
@@ -174,9 +230,9 @@ fn encode_group<'py>(
                 time_error,
                 snap,
                 &params,
-                layout,
-                flush,
-                &zstd_levels,
+                policy.layout,
+                policy.flush,
+                policy.zstd_levels,
                 tag.as_deref(),
             )
         })
@@ -191,8 +247,7 @@ fn encode_group<'py>(
 #[pyfunction]
 #[pyo3(signature = (
     tags, samples, block_sizes, series_block_counts, ticks, time_unit, time_error, min_bits,
-    max_bits, orders_mask, noise_factor, target_bits, grids, tolerance_exps, tol_steps, layout,
-    flush, zstd_levels, order
+    max_bits, orders_mask, noise_factor, target_bits, grids, absolute_tolerances, effort, order
 ))]
 #[allow(clippy::too_many_arguments)]
 fn encode_tagged_group<'py>(
@@ -210,18 +265,14 @@ fn encode_tagged_group<'py>(
     noise_factor: f64,
     target_bits: f64,
     grids: u8,
-    tolerance_exps: PyReadonlyArray1<i16>,
-    tol_steps: PyReadonlyArray1<f64>,
-    layout: &str,
-    flush: bool,
-    zstd_levels: Vec<i32>,
+    absolute_tolerances: PyReadonlyArray1<f64>,
+    effort: u8,
     order: &str,
 ) -> PyResult<(EncodedGroupPy<'py>, Bound<'py, PyArray1<i64>>)> {
     let samples = samples.as_slice()?;
     let block_sizes = block_sizes.as_slice()?;
     let counts = series_block_counts.as_slice()?;
-    let tol_exps = tolerance_exps.as_slice()?;
-    let tol_steps = tol_steps.as_slice()?;
+    let tolerances = absolute_tolerances.as_slice()?;
     let ticks_slice = match &ticks {
         Some(t) => Some(t.as_slice()?),
         None => None,
@@ -231,9 +282,9 @@ fn encode_tagged_group<'py>(
             "one non-negative block count per tag is required",
         ));
     }
-    if tol_exps.len() != tags.len() || tol_steps.len() != tags.len() {
+    if tolerances.len() != tags.len() {
         return Err(PyValueError::new_err(
-            "one tolerance_exp and tol_step per tag is required",
+            "one absolute_tolerance per tag is required",
         ));
     }
     let total_blocks = counts
@@ -256,7 +307,9 @@ fn encode_tagged_group<'py>(
             "series block counts, block sizes, samples and times don't match",
         ));
     }
-    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
+    let policy = Effort::new(effort)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?
+        .policy();
     let order = group::SeriesOrder::parse(order).map_err(PyValueError::new_err)?;
     let params = EncodeParams {
         min_bits,
@@ -265,12 +318,14 @@ fn encode_tagged_group<'py>(
         noise_factor,
         target_bits,
         grids,
-        tolerance_exp: fluxcode_core::grids::NO_FLOOR_EXP,
+        tolerance_exp: NO_FLOOR_EXP,
         tol_step: 0.0,
     };
     let mut series = Vec::with_capacity(tags.len());
     let (mut block_pos, mut sample_pos) = (0usize, 0usize);
     for (i, (tag, &count)) in tags.iter().zip(counts).enumerate() {
+        let tol = check_absolute_tolerance(tolerances[i])
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
         let sizes = &block_sizes[block_pos..block_pos + count as usize];
         let n = sizes.iter().sum::<i64>() as usize;
         series.push(group::TaggedSeries {
@@ -278,7 +333,7 @@ fn encode_tagged_group<'py>(
             samples: &samples[sample_pos..sample_pos + n],
             block_sizes: sizes,
             ticks: ticks_slice.map(|t| &t[sample_pos..sample_pos + n]),
-            tolerance: Some((tol_exps[i], tol_steps[i])),
+            tolerance: Some((tolerance_exponent(tol), tolerance_step(tol))),
         });
         block_pos += count as usize;
         sample_pos += n;
@@ -290,9 +345,9 @@ fn encode_tagged_group<'py>(
                 time_unit,
                 time_error,
                 &params,
-                layout,
-                flush,
-                &zstd_levels,
+                policy.layout,
+                policy.flush,
+                policy.zstd_levels,
                 order,
             )
         })
@@ -308,7 +363,7 @@ fn encode_tagged_group<'py>(
 #[pyfunction]
 #[pyo3(signature = (
     payload, indices, samples, block_sizes, ticks, time_error, min_bits, max_bits, orders_mask,
-    noise_factor, target_bits, grids, tolerance_exp, tol_step, layout, flush, zstd_levels
+    noise_factor, target_bits, grids, absolute_tolerance, effort
 ))]
 #[allow(clippy::too_many_arguments)]
 fn update_group<'py>(
@@ -325,11 +380,8 @@ fn update_group<'py>(
     noise_factor: f64,
     target_bits: f64,
     grids: u8,
-    tolerance_exp: i16,
-    tol_step: f64,
-    layout: &str,
-    flush: bool,
-    zstd_levels: Vec<i32>,
+    absolute_tolerance: f64,
+    effort: u8,
 ) -> PyResult<UpdatedGroupPy<'py>> {
     let indices = indices.as_slice()?;
     let samples = samples.as_slice()?;
@@ -338,7 +390,11 @@ fn update_group<'py>(
         Some(t) => Some(t.as_slice()?),
         None => None,
     };
-    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
+    let tol = check_absolute_tolerance(absolute_tolerance)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let policy = Effort::new(effort)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?
+        .policy();
     let params = EncodeParams {
         min_bits,
         max_bits,
@@ -346,8 +402,8 @@ fn update_group<'py>(
         noise_factor,
         target_bits,
         grids,
-        tolerance_exp,
-        tol_step,
+        tolerance_exp: tolerance_exponent(tol),
+        tol_step: tolerance_step(tol),
     };
     let updated = py
         .detach(|| {
@@ -359,9 +415,9 @@ fn update_group<'py>(
                 ticks_slice,
                 time_error,
                 &params,
-                layout,
-                flush,
-                &zstd_levels,
+                policy.layout,
+                policy.flush,
+                policy.zstd_levels,
             )
         })
         .map_err(|err| decode_err_to_py(py, err))?;
@@ -412,17 +468,17 @@ fn snap_ticks<'py>(
 
 /// Losslessly demultiplexes a tagged block group into per-tag standalone block groups.
 #[pyfunction]
-#[pyo3(signature = (payload, tags, layout, flush, zstd_levels, keep_tag))]
+#[pyo3(signature = (payload, tags, effort, keep_tag))]
 fn split_tagged_group<'py>(
     py: Python<'py>,
     payload: &[u8],
     tags: Option<Vec<String>>,
-    layout: &str,
-    flush: bool,
-    zstd_levels: Vec<i32>,
+    effort: u8,
     keep_tag: bool,
 ) -> PyResult<Vec<(String, Bound<'py, PyBytes>)>> {
-    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
+    let policy = Effort::new(effort)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?
+        .policy();
     let split = py
         .detach(|| {
             let filter_refs: Option<Vec<&str>> = tags
@@ -431,9 +487,9 @@ fn split_tagged_group<'py>(
             group::split_tagged_group(
                 payload,
                 filter_refs.as_deref(),
-                layout,
-                flush,
-                &zstd_levels,
+                policy.layout,
+                policy.flush,
+                policy.zstd_levels,
                 keep_tag,
             )
         })
@@ -446,20 +502,27 @@ fn split_tagged_group<'py>(
 
 /// Losslessly slices blocks `[start_block, end_block)` from a single-series or untagged group.
 #[pyfunction]
-#[pyo3(signature = (payload, start_block, end_block, layout, flush, zstd_levels))]
+#[pyo3(signature = (payload, start_block, end_block, effort))]
 fn slice_group_blocks<'py>(
     py: Python<'py>,
     payload: &[u8],
     start_block: usize,
     end_block: usize,
-    layout: &str,
-    flush: bool,
-    zstd_levels: Vec<i32>,
+    effort: u8,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
+    let policy = Effort::new(effort)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?
+        .policy();
     let out = py
         .detach(|| {
-            group::slice_group_blocks(payload, start_block, end_block, layout, flush, &zstd_levels)
+            group::slice_group_blocks(
+                payload,
+                start_block,
+                end_block,
+                policy.layout,
+                policy.flush,
+                policy.zstd_levels,
+            )
         })
         .map_err(|err| decode_err_to_py(py, err))?;
     Ok(PyBytes::new(py, &out))
@@ -467,18 +530,18 @@ fn slice_group_blocks<'py>(
 
 /// Losslessly concatenates one or more non-overlapping single-series (or untagged) block groups.
 #[pyfunction]
-#[pyo3(signature = (payloads, layout, flush, zstd_levels))]
+#[pyo3(signature = (payloads, effort))]
 fn concat_groups<'py>(
     py: Python<'py>,
     payloads: Vec<Bound<'py, PyBytes>>,
-    layout: &str,
-    flush: bool,
-    zstd_levels: Vec<i32>,
+    effort: u8,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
+    let policy = Effort::new(effort)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?
+        .policy();
     let slices: Vec<&[u8]> = payloads.iter().map(|b| b.as_bytes()).collect();
     let out = py
-        .detach(|| group::concat_groups(&slices, layout, flush, &zstd_levels))
+        .detach(|| group::concat_groups(&slices, policy.layout, policy.flush, policy.zstd_levels))
         .map_err(|err| decode_err_to_py(py, err))?;
     Ok(PyBytes::new(py, &out))
 }
@@ -489,7 +552,7 @@ fn concat_groups<'py>(
 #[pyo3(signature = (
     payload, samples, ticks, delete_ranges_flat, start_time, end_time, fixed_block_len,
     preferred_size, preferred_durations, max_block_len, min_bits, max_bits, orders_mask,
-    noise_factor, target_bits, grids, tolerance_exp, tol_step, layout, flush, zstd_levels
+    noise_factor, target_bits, grids, absolute_tolerance, effort
 ))]
 #[allow(clippy::too_many_arguments)]
 fn upsert_group<'py>(
@@ -510,11 +573,8 @@ fn upsert_group<'py>(
     noise_factor: f64,
     target_bits: f64,
     grids: u8,
-    tolerance_exp: i16,
-    tol_step: f64,
-    layout: &str,
-    flush: bool,
-    zstd_levels: Vec<i32>,
+    absolute_tolerance: f64,
+    effort: u8,
 ) -> PyResult<UpdatedGroupPy<'py>> {
     let samples = samples.as_slice()?;
     let ticks = ticks.as_slice()?;
@@ -553,7 +613,11 @@ fn upsert_group<'py>(
             }
         }
     };
-    let layout = ResidualLayout::parse(layout).map_err(PyValueError::new_err)?;
+    let tol = check_absolute_tolerance(absolute_tolerance)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let policy = Effort::new(effort)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?
+        .policy();
     let params = EncodeParams {
         min_bits,
         max_bits,
@@ -561,8 +625,8 @@ fn upsert_group<'py>(
         noise_factor,
         target_bits,
         grids,
-        tolerance_exp,
-        tol_step,
+        tolerance_exp: tolerance_exponent(tol),
+        tol_step: tolerance_step(tol),
     };
     let updated = py
         .detach(|| {
@@ -575,9 +639,9 @@ fn upsert_group<'py>(
                 end_time,
                 &sizing,
                 &params,
-                layout,
-                flush,
-                &zstd_levels,
+                policy.layout,
+                policy.flush,
+                policy.zstd_levels,
             )
         })
         .map_err(|err| decode_err_to_py(py, err))?;
@@ -596,6 +660,9 @@ fn fluxcode_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(upsert_group, m)?)?;
     m.add_function(wrap_pyfunction!(update_group, m)?)?;
     m.add_function(wrap_pyfunction!(snap_ticks, m)?)?;
+    m.add_function(wrap_pyfunction!(time_block_sizes, m)?)?;
+    m.add_function(wrap_pyfunction!(contiguous_ranges, m)?)?;
+    m.add_function(wrap_pyfunction!(effort_policy, m)?)?;
     m.add_function(wrap_pyfunction!(zstd_version, m)?)?;
     m.add_function(wrap_pyfunction!(simd_path, m)?)?;
     // Version gate checked by `fluxcode/_compress.py` before loading this extension.

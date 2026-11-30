@@ -32,7 +32,8 @@ use crate::time_rounding::{decrease_error_message, snap_ticks, TIME_ERROR_SLACK}
 /// Result of encoding a block group (untimed or timed).
 #[derive(Debug, Clone)]
 pub struct EncodedGroup {
-    /// Complete compressed block group bytes (8-byte header + zstd frame).
+    /// Complete compressed block group bytes (8-byte header + zstd frame, or 10-byte header when
+    /// tagged).
     pub payload: Vec<u8>,
     /// Per-block minimum finite sample (`NaN` if empty or all non-finite).
     pub block_min: Vec<f64>,
@@ -42,6 +43,10 @@ pub struct EncodedGroup {
     pub block_mean: Vec<f64>,
     /// Per-block start timestamp ticks (`INT64_MIN` for empty blocks), or `None` when untimed.
     pub block_start_times: Option<Vec<i64>>,
+    /// Stored series tags in group order, or `None` for an untagged group.
+    pub tags: Option<Vec<String>>,
+    /// Block counts per stored series, or `None` for an untagged group.
+    pub series_block_counts: Option<Vec<usize>>,
 }
 
 /// Result of updating (splicing) blocks in an existing block group.
@@ -232,6 +237,8 @@ pub fn encode_group(
             block_max: stats.block_max,
             block_mean: stats.block_mean,
             block_start_times: None,
+            tags: None,
+            series_block_counts: None,
         });
     }
 
@@ -287,6 +294,8 @@ pub fn encode_group(
         block_max: encoded.stats.block_max,
         block_mean: encoded.stats.block_mean,
         block_start_times: Some(start_times),
+        tags: None,
+        series_block_counts: None,
     })
 }
 
@@ -1131,6 +1140,8 @@ pub fn encode_tagged_group(
             block_max,
             block_mean,
             block_start_times: all_start_times,
+            tags: Some(table.tags),
+            series_block_counts: Some(table.block_counts),
         },
         series_order,
     })
@@ -1524,7 +1535,7 @@ fn split_oversized_counts(counts: Vec<i64>, max_len: i64) -> Vec<i64> {
     out
 }
 
-fn compute_block_sizes(ticks: &[i64], sizing: &BlockSizing) -> Vec<i64> {
+pub(crate) fn compute_block_sizes(ticks: &[i64], sizing: &BlockSizing) -> Vec<i64> {
     let n = ticks.len();
     if n == 0 {
         return Vec::new();

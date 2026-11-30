@@ -2,7 +2,6 @@
 # Copyright (c) 2026 Garry Boyer
 """Type stubs for the ``fluxcode_rs`` Rust extension."""
 
-from collections.abc import Sequence
 from typing import Literal
 
 import numpy as np
@@ -37,11 +36,8 @@ def encode_group(
     noise_factor: float,
     target_bits: float,
     grids: int,
-    tolerance_exp: int,
-    tol_step: float,
-    layout: str,
-    flush: bool,
-    zstd_levels: Sequence[int],
+    absolute_tolerance: float,
+    effort: int,
     tag: str | None = None,
 ) -> tuple[
     bytes,
@@ -64,11 +60,8 @@ def encode_tagged_group(
     noise_factor: float,
     target_bits: float,
     grids: int,
-    tolerance_exps: npt.NDArray[np.int16],
-    tol_steps: npt.NDArray[np.float64],
-    layout: str,
-    flush: bool,
-    zstd_levels: Sequence[int],
+    absolute_tolerances: npt.NDArray[np.float64],
+    effort: int,
     order: str,
 ) -> tuple[
     tuple[
@@ -93,11 +86,8 @@ def update_group(
     noise_factor: float,
     target_bits: float,
     grids: int,
-    tolerance_exp: int,
-    tol_step: float,
-    layout: str,
-    flush: bool,
-    zstd_levels: Sequence[int],
+    absolute_tolerance: float,
+    effort: int,
 ) -> tuple[
     bytes,
     npt.NDArray[np.int64],
@@ -109,24 +99,18 @@ def update_group(
 def split_tagged_group(
     payload: bytes,
     tags: list[str] | None,
-    layout: str,
-    flush: bool,
-    zstd_levels: Sequence[int],
+    effort: int,
     keep_tag: bool,
 ) -> list[tuple[str, bytes]]: ...
 def slice_group_blocks(
     payload: bytes,
     start_block: int,
     end_block: int,
-    layout: str,
-    flush: bool,
-    zstd_levels: Sequence[int],
+    effort: int,
 ) -> bytes: ...
 def concat_groups(
     payloads: list[bytes],
-    layout: str,
-    flush: bool,
-    zstd_levels: Sequence[int],
+    effort: int,
 ) -> bytes: ...
 def upsert_group(
     payload: bytes,
@@ -145,11 +129,8 @@ def upsert_group(
     noise_factor: float,
     target_bits: float,
     grids: int,
-    tolerance_exp: int,
-    tol_step: float,
-    layout: str,
-    flush: bool,
-    zstd_levels: Sequence[int],
+    absolute_tolerance: float,
+    effort: int,
 ) -> tuple[
     bytes,
     npt.NDArray[np.int64],
@@ -163,5 +144,17 @@ def snap_ticks(
     block_sizes: npt.NDArray[np.int64],
     time_error: float,
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]]: ...
+def time_block_sizes(
+    ticks: npt.NDArray[np.int64],
+    preferred_size: int,
+    preferred_durations: npt.NDArray[np.int64],
+    max_block_len: int,
+) -> npt.NDArray[np.int64]: ...
+def contiguous_ranges(
+    ticks: npt.NDArray[np.int64],
+    max_gap: int | None = None,
+    deadband: int | None = None,
+) -> npt.NDArray[np.int64]: ...
+def effort_policy(effort: int) -> tuple[str, bool, list[int]]: ...
 def simd_path() -> Literal["neon", "sse2", "scalar"]: ...
 def zstd_version() -> tuple[int, int, int]: ...

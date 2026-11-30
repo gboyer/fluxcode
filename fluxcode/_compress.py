@@ -3,12 +3,11 @@
 """Compression effort policy and ``fluxcode_rs`` Rust backend loader."""
 
 import importlib
-from collections.abc import Sequence
 from typing import Literal, NamedTuple, Protocol, cast
 
 import numpy as np
 
-RUST_INTERFACE_VERSION: int = 17
+RUST_INTERFACE_VERSION: int = 18
 """Lockstep version guard matching ``fluxcode_rs.INTERFACE_VERSION``.
 
 ``fluxcode`` and ``fluxcode_rs`` are always developed and deployed in lockstep (no
@@ -51,11 +50,8 @@ class _RustAccelerator(Protocol):
         noise_factor: float,
         target_bits: float,
         grids: int,
-        tolerance_exp: int,
-        tol_step: float,
-        layout: str,
-        flush: bool,
-        zstd_levels: Sequence[int],
+        absolute_tolerance: float,
+        effort: int,
         tag: str | None = None,
     ) -> tuple[bytes, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]: ...
 
@@ -74,11 +70,8 @@ class _RustAccelerator(Protocol):
         noise_factor: float,
         target_bits: float,
         grids: int,
-        tolerance_exps: np.ndarray,
-        tol_steps: np.ndarray,
-        layout: str,
-        flush: bool,
-        zstd_levels: Sequence[int],
+        absolute_tolerances: np.ndarray,
+        effort: int,
         order: str,
     ) -> tuple[
         tuple[bytes, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None],
@@ -99,11 +92,8 @@ class _RustAccelerator(Protocol):
         noise_factor: float,
         target_bits: float,
         grids: int,
-        tolerance_exp: int,
-        tol_step: float,
-        layout: str,
-        flush: bool,
-        zstd_levels: Sequence[int],
+        absolute_tolerance: float,
+        effort: int,
     ) -> tuple[
         bytes, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None
     ]: ...
@@ -112,9 +102,7 @@ class _RustAccelerator(Protocol):
         self,
         payload: bytes,
         tags: list[str] | None,
-        layout: str,
-        flush: bool,
-        zstd_levels: Sequence[int],
+        effort: int,
         keep_tag: bool,
     ) -> list[tuple[str, bytes]]: ...
 
@@ -123,17 +111,13 @@ class _RustAccelerator(Protocol):
         payload: bytes,
         start_block: int,
         end_block: int,
-        layout: str,
-        flush: bool,
-        zstd_levels: Sequence[int],
+        effort: int,
     ) -> bytes: ...
 
     def concat_groups(
         self,
         payloads: list[bytes],
-        layout: str,
-        flush: bool,
-        zstd_levels: Sequence[int],
+        effort: int,
     ) -> bytes: ...
 
     def upsert_group(
@@ -154,11 +138,8 @@ class _RustAccelerator(Protocol):
         noise_factor: float,
         target_bits: float,
         grids: int,
-        tolerance_exp: int,
-        tol_step: float,
-        layout: str,
-        flush: bool,
-        zstd_levels: Sequence[int],
+        absolute_tolerance: float,
+        effort: int,
     ) -> tuple[
         bytes, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None
     ]: ...
@@ -169,6 +150,23 @@ class _RustAccelerator(Protocol):
         block_sizes: np.ndarray,
         time_error: float,
     ) -> tuple[np.ndarray, np.ndarray]: ...
+
+    def time_block_sizes(
+        self,
+        ticks: np.ndarray,
+        preferred_size: int,
+        preferred_durations: np.ndarray,
+        max_block_len: int,
+    ) -> np.ndarray: ...
+
+    def contiguous_ranges(
+        self,
+        ticks: np.ndarray,
+        max_gap: int | None = None,
+        deadband: int | None = None,
+    ) -> np.ndarray: ...
+
+    def effort_policy(self, effort: int) -> tuple[str, bool, list[int]]: ...
 
     def simd_path(self) -> Literal["neon", "sse2", "scalar"]: ...
 
@@ -201,7 +199,7 @@ _rust: _RustAccelerator = _load_rust()
 
 
 class Effort(NamedTuple):
-    """Compression policy for a single ``Params.effort`` level.
+    """Compression policy for a single ``effort`` level, sourced from ``fluxcode-core``.
 
     Attributes:
         layout: ``"heuristic"`` (choose byte vs. bit planes from residual width and
@@ -218,29 +216,32 @@ class Effort(NamedTuple):
     zstd_levels: tuple[int, ...]
 
 
-EFFORTS: dict[int, Effort] = {
-    1: Effort("heuristic", True, (1,)),
-    2: Effort("heuristic", True, (3,)),
-    **dict.fromkeys(range(3, 9), Effort("best", True, (3,))),
-    9: Effort("best", True, (3, 9)),
-}
-"""Mapping from ``Params.effort`` (1..9) to its ``Effort`` policy."""
+def _load_efforts() -> dict[int, Effort]:
+    out: dict[int, Effort] = {}
+    for level in range(1, 10):
+        layout, flush, levels = _rust.effort_policy(level)
+        out[level] = Effort(layout, flush, tuple(levels))
+    return out
 
-BYTE_PLANES_BIT: int = 7
-BYTE_PLANES_MAX_SHARE: float = 0.01
+
+EFFORTS: dict[int, Effort] = _load_efforts()
+"""Mapping from ``effort`` (1..9) to its ``Effort`` policy (sourced from Rust)."""
+
+BYTE_PLANES_BIT: int = _rust.BYTE_PLANES_BIT
+BYTE_PLANES_MAX_SHARE: float = _rust.BYTE_PLANES_MAX_SHARE
 """Heuristic layout threshold: pick byte planes when fewer than 1% of zigzagged
 residuals reach 2^7.
 """
 
-FLUSH_MIN_DENSITY: int = 16
+FLUSH_MIN_DENSITY: int = _rust.FLUSH_MIN_DENSITY
 """Minimum non-zero byte fraction (``> 1 / 16``) for a residual plane to earn its own
 zstd block.
 """
 
-FLUSH_MIN_PLANE_BYTES: int = 1024
+FLUSH_MIN_PLANE_BYTES: int = _rust.FLUSH_MIN_PLANE_BYTES
 """Minimum byte length of a single residual plane for plane-level zstd flushes."""
 
-SERIES_FLUSH_MIN_BYTES: int = 16_384
+SERIES_FLUSH_MIN_BYTES: int = _rust.SERIES_FLUSH_MIN_BYTES
 """Minimum byte length on both sides of a series boundary inside a residual plane to
 earn a series-boundary zstd flush.
 """

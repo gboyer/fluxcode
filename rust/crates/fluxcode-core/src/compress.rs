@@ -27,7 +27,7 @@ pub const BYTE_PLANES_MAX_SHARE: f64 = 0.01;
 const DENSITY_CHUNK_BYTES: usize = 4096;
 
 /// Policy controlling which residual layout(s) to compress.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResidualLayout {
     /// Choose byte planes when fewer than `BYTE_PLANES_MAX_SHARE` of residuals reach
     /// `2^BYTE_PLANES_BIT`, otherwise choose bit planes (one layout compressed).
@@ -43,6 +43,14 @@ impl ResidualLayout {
             "heuristic" => Ok(ResidualLayout::Heuristic),
             "best" => Ok(ResidualLayout::Best),
             _ => Err(format!("unknown layout {name:?}")),
+        }
+    }
+
+    /// Returns the canonical string name (`"heuristic"` or `"best"`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ResidualLayout::Heuristic => "heuristic",
+            ResidualLayout::Best => "best",
         }
     }
 }

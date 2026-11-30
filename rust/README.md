@@ -30,6 +30,50 @@ lives in `fluxcode/_reference_decoder.py` and serves as the independent oracle f
 > against stale local builds (checked against `RUST_INTERFACE_VERSION` in `fluxcode/_compress.py`)
 > and is bumped freely whenever the internal Python↔Rust boundary changes.
 
+## Quickstart (Rust)
+
+`fluxcode_core` exposes a standalone, ergonomic crate-root API (`Params`, `Effort`, `TimeUnit`,
+`SeriesInput`, `TimeBlockSizing`, `encode_group`, `encode_tagged`, `decode_group`, `update`,
+`upsert`, `split_tagged`, `concat`, `time_block_sizes`, and `contiguous_ranges`):
+
+```rust
+use fluxcode_core::{
+    contiguous_ranges, decode_group, encode_tagged, split_tagged, upsert, Effort, SeriesInput,
+    SplitOptions, TaggedOptions, TimeUnit, UpsertOptions,
+};
+
+let ticks: Vec<i64> = (0..1000).map(|i| 1_700_000_000_000 + i * 100).collect();
+let temp: Vec<f64> = (0..1000).map(|i| 20.0 + (i as f64 * 0.02).sin()).collect();
+let pressure: Vec<f64> = (0..1000).map(|i| 101.3 + (i as f64 * 0.01).cos()).collect();
+
+// Pack multiple tagged timed series into one compressed block group.
+let group = encode_tagged(
+    &[
+        ("temp", SeriesInput::new(&temp, &ticks).with_tolerance(0.01)),
+        ("pressure", SeriesInput::new(&pressure, &ticks)),
+    ],
+    TimeUnit::Millis,
+    &TaggedOptions::default().with_effort(Effort::DEFAULT),
+)?;
+
+// Decode with zero-copy borrowed views per tag.
+let decoded = decode_group(&group.payload)?;
+let temp_view = decoded.series_by_tag("temp").unwrap();
+assert_eq!(temp_view.values.len(), 1000);
+
+// Demux losslessly and upsert a backfill window without re-quantizing untouched blocks.
+let per_tag = split_tagged(&group.payload, Some(&["temp"]), &SplitOptions::default())?;
+let backfill_t = &ticks[100..120];
+let backfill_v = vec![22.5; 20];
+let ranges = contiguous_ranges(backfill_t, None, None)?;
+let updated = upsert(
+    &per_tag[0].1,
+    &backfill_v,
+    backfill_t,
+    &UpsertOptions::default().with_delete_ranges(&ranges),
+)?;
+```
+
 ## Building and testing
 
 ```sh
