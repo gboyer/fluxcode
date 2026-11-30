@@ -1155,6 +1155,31 @@ struct TimeMetadata {
 
 /// Reads only the per-block time metadata (`starts`, `steps`, `refs`) without allocating a
 /// per-sample `residuals` buffer.
+/// Last tick of a regular-time block, `start + (len - 1) * step * reference`, rejecting the
+/// negative steps and int64 overflow that `expand_times` rejects, so splicing never trusts
+/// time metadata the decoder wouldn't (a corrupt payload overflowed even i128 here).
+fn regular_last_tick(
+    block_idx: usize,
+    start: i64,
+    step: i64,
+    reference: u64,
+    len: i64,
+) -> Result<i64, DecodeError> {
+    if step < 0 {
+        return Err(DecodeError::InvalidFormat(format!(
+            "block {block_idx}: negative time step"
+        )));
+    }
+    (len.max(1) as u128 - 1)
+        .checked_mul(step as u128)
+        .and_then(|d| d.checked_mul(u128::from(reference)))
+        .and_then(|d| i128::try_from(d).ok())
+        .and_then(|d| i64::try_from(i128::from(start) + d).ok())
+        .ok_or_else(|| {
+            DecodeError::InvalidFormat(format!("block {block_idx}: times overflow int64"))
+        })
+}
+
 fn read_parsed_time_metadata(parsed: &ParsedGroup) -> Result<TimeMetadata, DecodeError> {
     let n = parsed.header.num_blocks;
     let mut starts = vec![0i64; n];
@@ -1429,9 +1454,13 @@ pub fn concat_groups(
                     .rposition(|&s| s > 0)
                     .expect("has at least one non-empty block");
                 let last_t = if (parsed.block_flags()[last_b] & BLOCK_FLAG_IRREGULAR_TIME) == 0 {
-                    let count = (parsed.block_sizes[last_b] as i128) - 1;
-                    let delta = count * (steps[last_b] as i128) * (refs[last_b] as i128);
-                    (starts[last_b] as i128 + delta) as i64
+                    regular_last_tick(
+                        last_b,
+                        starts[last_b],
+                        steps[last_b],
+                        refs[last_b],
+                        parsed.block_sizes[last_b],
+                    )?
                 } else {
                     let mut tc = read_parsed_time_columns(parsed, &[last_b])?;
                     last_ticks(parsed, &mut tc, &[last_b])?[0]
@@ -1737,8 +1766,7 @@ pub fn upsert_group(
         let first_t = starts[b];
         b_start[b] = first_t;
         if (block_flags[b] & BLOCK_FLAG_IRREGULAR_TIME) == 0 {
-            let delta = ((sz - 1) as i128) * (steps[b] as i128) * (refs[b] as i128);
-            b_end[b] = (first_t as i128 + delta) as i64;
+            b_end[b] = regular_last_tick(b, first_t, steps[b], refs[b], sz)?;
         } else {
             let upper = next_start[b];
             let might_overlap = interval_overlaps_ranges(first_t, upper, delete_ranges)

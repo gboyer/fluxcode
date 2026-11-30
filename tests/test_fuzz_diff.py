@@ -553,3 +553,79 @@ def test_fuzz_diff_tagged():
             )
             assert split[tag].times is not None and alone_dec.times is not None
             np.testing.assert_array_equal(split[tag].times, alone_dec.times)
+
+
+def _patch_time_column(
+    body: bytearray, column: int, num_blocks: int, block: int, value: int
+) -> None:
+    """Writes a uint64 into a byte-planed time column (§2): starts at 17, steps at 25 and
+    reference quotients at 33 bytes per block; byte k of block b at col + k * blocks + b."""
+    for k in range(8):
+        body[column * num_blocks + k * num_blocks + block] = (value >> (8 * k)) & 0xFF
+
+
+def _time_corruptions() -> list[tuple[str, bytes, bool]]:
+    """(name, payload, splice_must_reject) for time metadata the decoder must reject: a regular
+    block whose last tick overflows int64 (even i128, for step and ref both maxed), a negative
+    step, a group_time_step that overflows a step, and an irregular block whose reference
+    quotient overflows. Splicing (upsert, concat) must reject the regular-block cases: it reads
+    those fields itself (it once overflowed i128 there, carrying corrupt blocks over)."""
+    start = np.datetime64("2026-01-01", "ms")
+    regular = fluxcode.encode_blocks(
+        np.arange(40.0), [20, 20], times=start + np.arange(40) * np.timedelta64(1, "ms")
+    ).payload
+    stepped = fluxcode.encode_blocks(
+        np.arange(40.0),
+        [20, 20],
+        times=start + np.arange(40) * np.timedelta64(10, "ms"),
+    ).payload
+    jitter = np.cumsum(np.r_[0, np.random.default_rng(0).integers(1, 4, 39)])
+    irregular = fluxcode.encode_blocks(
+        np.arange(40.0), [20, 20], times=start + jitter * np.timedelta64(1, "ms")
+    ).payload
+    out = []
+
+    def patched(payload, edits, name, splice_must_reject):
+        hdr, body = _decompressed_group(payload)
+        buf = bytearray(body)
+        for column, block, value in edits:
+            if column == "trailer":
+                buf[-8:] = value.to_bytes(8, "little")
+            else:
+                _patch_time_column(buf, column, 2, block, value)
+        out.append((name, hdr + _CCTX.compress(bytes(buf)), splice_must_reject))
+
+    i64_max, u64_max = 2**63 - 1, 2**64 - 1
+    patched(regular, [(25, 1, i64_max), (33, 1, u64_max)], "step and ref maxed", True)
+    patched(regular, [(25, 1, i64_max)], "step maxed", True)
+    patched(regular, [(25, 1, u64_max)], "negative step", True)
+    patched(stepped, [("trailer", 0, 2**62)], "group_time_step overflow", True)
+    patched(irregular, [(33, 1, 2**62)], "irregular ref overflow", False)
+    return out
+
+
+def test_corrupt_time_metadata_is_rejected_everywhere():
+    for name, payload, splice_must_reject in _time_corruptions():
+        rs_kind, rs_res = _run_decode(fluxcode.decode_group, payload)
+        ref_kind, ref_res = _run_decode(ref_decode_group, payload)
+        assert (rs_kind, ref_kind) == ("ValueError", "ValueError"), (
+            name,
+            rs_res,
+            ref_res,
+        )
+        # The upsert touches block 0 only.
+        new_t = np.array(["2026-01-01T00:00:00.005"], dtype="datetime64[ms]")
+        for op in ("upsert", "concat"):
+            try:
+                if op == "upsert":
+                    out = fluxcode.upsert(payload, [1.5], new_t).payload
+                else:
+                    out = fluxcode.concat([payload])
+            except ValueError:
+                continue
+            assert not splice_must_reject, f"{name}: {op} accepted a corrupt group"
+            # Carried over verbatim, the corruption must still be caught on decode.
+            assert _run_decode(fluxcode.decode_group, out)[0] == "ValueError", (
+                name,
+                op,
+            )
