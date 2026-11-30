@@ -517,7 +517,11 @@ fn encode_block(
             scratch_quantized,
         );
         let (_, base_index) = snap_anchor(lower_bound, upper_bound, quant_exp);
-        if grids >= GRIDS_RATIONAL && non_constant && !base_index.is_nan() {
+        // The base index must fit int64 exactly (NaN fails too): near-constant blocks plan steps
+        // far below an ulp (|lower_bound| / 2^quant_exp past 2^63), and a saturating cast to
+        // i64::MIN has 63 trailing zeros, which the common-factor fold would shift into a bogus
+        // in-range anchor (-1000 +- 3 ulps decoded as -64).
+        if grids >= GRIDS_RATIONAL && non_constant && base_index.abs() < pow2_exact(63) {
             let (extra_flags, new_exp, new_anchor_index, new_scale) = try_scale_binary_grid(
                 samples,
                 lower_bound,

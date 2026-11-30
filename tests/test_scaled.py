@@ -10,7 +10,7 @@ import pytest
 import zstandard
 
 import fluxcode
-from fluxcode import Params, _format
+from fluxcode import Params, _format, verify
 from fluxcode._format import BLOCK_FLAG_DECIMAL, BLOCK_FLAG_SCALED, SCALE_SHIFT
 from tests._series import (
     EncodedBlockColumns,
@@ -445,3 +445,29 @@ def test_mixed_updates_keep_a_bounded_error():
         err = np.abs(decode(group)[kept] - original).max()
         assert err < max(steps)
     assert len(kinds) >= 4  # the block moved between grids
+
+
+@pytest.mark.parametrize(
+    "base,ulps",
+    [
+        (-1000.0, 3),
+        (-7.0, 6),
+        (-1.0773087426743213, 15),
+        (-1.0, 2),
+        (1000.0, 3),
+        (-(2.0**62), 5),
+        (-3e-300, 4),
+    ],
+)
+@pytest.mark.parametrize("grids", ["binary", "decimal", "rational"])
+def test_near_constant_blocks_keep_their_values(base, ulps, grids):
+    """A block a few ulps wide plans a step far below an ulp, so its base index
+    (|x| / 2^quant_exp) passes 2^63. A saturating cast made that i64::MIN, whose 63 trailing
+    zeros the common-factor fold shifted into an in-range anchor: -1000 and -1000 - 3 ulps
+    decoded as -64 under default Params. Such blocks are on their own ulp grid: lossless."""
+    ulp = np.spacing(abs(base))
+    x = np.array([base - ulps * ulp * (i % 2) for i in range(10)])
+    params = Params(grids=grids)
+    result = fluxcode.encode_group(x, params, block_len=1000)
+    assert verify.encode_group(result, x, params, block_len=1000) == []
+    assert np.array_equal(fluxcode.decode_group(result.payload).values, x)
