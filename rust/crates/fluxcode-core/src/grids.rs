@@ -216,9 +216,13 @@ pub fn preserve_finer_grid(
     if !(floor_step > 0.0) || (floor_step.log2().floor() as i32) != i32::from(planned_exp) {
         return planned_exp;
     }
+    if std::env::var_os("FX_TRACE").is_some() {
+        eprintln!("floor: ratio {:.6} planned {planned_exp}", floor_step / ldexp(1.0, i32::from(planned_exp)));
+    }
     // Quantizing with step s <= f*sigma adds s^2/12 of variance: sigma rises by up to
     // sqrt(1 + f^2/12), which FLOOR_MARGIN covers at f = 1/4; scale it for larger f.
-    let margin = FLOOR_MARGIN
+    let base = std::env::var("FX_MARGIN").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(FLOOR_MARGIN);
+    let margin = base
         * ((1.0 + noise_factor * noise_factor / 12.0) / (1.0 + 1.0 / 192.0))
             .sqrt()
             .max(1.0);

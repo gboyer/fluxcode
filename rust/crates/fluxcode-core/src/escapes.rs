@@ -164,7 +164,8 @@ fn triggers_outlier_check(
     span: f64,
 ) -> bool {
     // Fast O(1) trigger: one-sided outliers pull the mean within ESCAPE_TRIGGER of one end.
-    if mean - lower_bound < ESCAPE_TRIGGER * span || upper_bound - mean < ESCAPE_TRIGGER * span {
+    let trigger = std::env::var("FX_TRIGGER").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(ESCAPE_TRIGGER);
+    if mean - lower_bound < trigger * span || upper_bound - mean < trigger * span {
         return true;
     }
     // Secondary trigger for symmetric/two-sided outliers: range exceeds ESCAPE_RANGE_SPREAD * SD.
@@ -263,11 +264,11 @@ pub fn escape_outliers(
     let num_samples = samples.len();
     let span = upper_bound - lower_bound;
     if num_samples < ESCAPE_MIN_LEN || !(span > 0.0) || !span.is_finite() {
-        return (false, lower_bound, upper_bound);
+        { if std::env::var_os("FX_TRACE").is_some() { eprintln!("escape: exit at line {}", line!()); } return (false, lower_bound, upper_bound); }
     }
     let old_exp = snapped_exponent_for_range(lower_bound, upper_bound, max_bits);
     if old_exp - floor_exp < ESCAPE_MIN_GAIN {
-        return (false, lower_bound, upper_bound);
+        { if std::env::var_os("FX_TRACE").is_some() { eprintln!("escape: exit at line {}", line!()); } return (false, lower_bound, upper_bound); }
     }
     if !triggers_outlier_check(
         samples,
@@ -278,15 +279,15 @@ pub fn escape_outliers(
         upper_bound,
         span,
     ) {
-        return (false, lower_bound, upper_bound);
+        { if std::env::var_os("FX_TRACE").is_some() { eprintln!("escape: exit at line {}", line!()); } return (false, lower_bound, upper_bound); }
     }
     let Some((center_val, deviation)) = trimmed_center_and_mad(samples, codes, has_codes, mean)
     else {
-        return (false, lower_bound, upper_bound);
+        { if std::env::var_os("FX_TRACE").is_some() { eprintln!("escape: exit at line {}", line!()); } return (false, lower_bound, upper_bound); }
     };
     let threshold = ESCAPE_DEVIATIONS * MAD_TO_SD * deviation;
     if !threshold.is_finite() || threshold < 0.0 {
-        return (false, lower_bound, upper_bound);
+        { if std::env::var_os("FX_TRACE").is_some() { eprintln!("escape: exit at line {}", line!()); } return (false, lower_bound, upper_bound); }
     }
 
     // Measure outlier count and bulk bounds without mutating codes yet.
@@ -305,7 +306,7 @@ pub fn escape_outliers(
         }
     }
     if num_escaped == 0 || num_escaped * ESCAPE_MAX_SHARE > num_samples || !(bulk_max >= bulk_min) {
-        return (false, lower_bound, upper_bound);
+        { if std::env::var_os("FX_TRACE").is_some() { eprintln!("escape: exit at line {}", line!()); } return (false, lower_bound, upper_bound); }
     }
     let new_exp = if bulk_max > bulk_min {
         snapped_exponent_for_range(bulk_min, bulk_max, max_bits)
@@ -313,12 +314,12 @@ pub fn escape_outliers(
         old_exp - ESCAPE_MIN_GAIN
     };
     if old_exp - new_exp.max(floor_exp) < ESCAPE_MIN_GAIN {
-        return (false, lower_bound, upper_bound);
+        { if std::env::var_os("FX_TRACE").is_some() { eprintln!("escape: exit at line {}", line!()); } return (false, lower_bound, upper_bound); }
     }
 
     // Do not escape samples when the full-range grid already represents the entire block exactly.
     if on_binary_grid_masked(samples, codes, has_codes, old_exp) {
-        return (false, lower_bound, upper_bound);
+        { if std::env::var_os("FX_TRACE").is_some() { eprintln!("escape: exit at line {}", line!()); } return (false, lower_bound, upper_bound); }
     }
     if grids >= GRIDS_DECIMAL && span < WIDE_RANGE {
         let (decimal_exp, _, _) = choose_decimal_or_binary_grid(
@@ -329,7 +330,7 @@ pub fn escape_outliers(
             scratch_quantized,
         );
         if decimal_exp != NO_DECIMAL && on_decimal_grid(samples, codes, has_codes, decimal_exp) {
-            return (false, lower_bound, upper_bound);
+            { if std::env::var_os("FX_TRACE").is_some() { eprintln!("escape: exit at line {}", line!()); } return (false, lower_bound, upper_bound); }
         }
     }
 
@@ -344,6 +345,7 @@ pub fn escape_outliers(
         }
     }
     hold_exception_samples(samples, codes, held);
+    if std::env::var_os("FX_TRACE").is_some() { eprintln!("escape: escaped, old_exp {old_exp} new_exp {new_exp} floor {floor_exp}"); }
     (true, bulk_min, bulk_max)
 }
 
