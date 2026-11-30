@@ -61,6 +61,21 @@ def test_escape_decision_holds_on_reencode():
     assert moved_on_reencode(x, params) == []
 
 
+@pytest.mark.xfail(strict=True, reason="escape decision flips at its robust thresholds")
+def test_escape_decision_low_bits_tolerance():
+    """The exact escape shortcut removed the common flip (test above); this rarer one (1 in
+    600,000 property-test cases) is the full test's own thresholds. At 1-2 bits with an
+    absolute tolerance of 0.5, the first encode escapes the three -9999 glitches and stores the
+    slow decay as 10 and 11; the decoded block escapes none, and 2 bits over the glitches'
+    range round the decay to 0 (and the glitches to -10,000). upsert holds the escapes instead
+    (no move)."""
+    t = np.arange(54)
+    x = 11.0 - 0.5 * (t / 53) ** 2
+    x[[10, 11, 43]] = -9999.0
+    params = Params(min_quantize_bits=1, max_quantize_bits=2)
+    assert moved_on_reencode(x, params, absolute_tolerance=0.5) == []
+
+
 @pytest.mark.xfail(strict=True, reason="scaled grid fitted with help of moved samples")
 def test_scaled_grid_lost_on_reencode():
     """The rational search fits a scaled grid that -0.125 helps pick and that then rounds

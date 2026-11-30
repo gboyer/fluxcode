@@ -247,9 +247,8 @@ fn same_doubles(a: &[f64], b: &[f64]) -> Option<usize> {
 }
 
 /// Known encoder issues that break the fixed point of a plain re-encode for one block, so the
-/// property tests and fuzzers keep checking every other block. Each but `EscapeDecision` has a
-/// strict-xfail reproduction in `tests/test_fixed_point.py`; remove its arm once the encoder is
-/// fixed. (`upsert` holds decisions instead: `tests/test_upsert_hold.py`.)
+/// property tests and fuzzers keep checking every other block. Each has a strict-xfail
+/// reproduction in `tests/test_fixed_point.py`; remove its arm once the encoder is fixed. (`upsert` holds decisions instead: `tests/test_upsert_hold.py`.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KnownFixedPointIssue {
     /// Quantizing adds variance (σ'² ≈ σ² + q²/12): when f·σ sits just under a power of two,
@@ -259,9 +258,9 @@ pub enum KnownFixedPointIssue {
     /// first encode escapes finite outliers and quantizes the bulk finely, and the decoded block
     /// doesn't escape them, so its bulk is re-quantized over the full range (or the reverse: a
     /// decoded block whose bulk became constant now escapes a sample, rounding it again). Much
-    /// rarer since the exact shortcut replaced the mean trigger (1 in 240,000 property-test
-    /// cases, 2026-11-29: the 16-robust-sigma cutoff and the n/16 share remain thresholds); its
-    /// old reproduction now passes, and no small new one is pinned yet.
+    /// rarer since the exact shortcut replaced the mean trigger (1 in 600,000 property-test
+    /// cases: the full test's own thresholds remain); reproduced by
+    /// `test_escape_decision_low_bits_tolerance`.
     EscapeDecision,
     /// The decimal or scaled grid differs between the original and the decoded block (kind,
     /// exponent or scale). Grid detection takes evidence from samples the chosen grid then moves: e.g.
