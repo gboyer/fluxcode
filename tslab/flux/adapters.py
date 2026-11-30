@@ -11,7 +11,7 @@ import time
 import fluxcode
 import numpy as np
 import zstandard
-from fluxcode import Params, _bitpacking, _body, _encoder, _format, _group
+from fluxcode import Params, _format, _reference_decoder
 
 from tslab.common.datasets import DISCRETE, load, load_discrete
 
@@ -23,25 +23,38 @@ class FluxCodec:
     Params.effort decides) -> zstd; with f, the step
     is at most f * sigma on blocks that look like white noise. `params` overrides bits / noise_f."""
 
-    def __init__(self, bits=16, noise_f=None, params=None):
+    def __init__(self, bits=16, noise_f=None, params=None, effort=fluxcode.DEFAULT_EFFORT):
         self.params = params or Params(max_quantize_bits=bits, noise_floor_sigma=noise_f or 0)
+        self.effort = effort
         self.name = f"fluxcode-{bits}" + (f"-f{noise_f:g}" if noise_f else "")
         self.label = (f"fluxcode, B = {bits}: power-of-two or decimal step, delta order 0/1/2/3, bit or byte planes, zstd"
                       + (f", noise floor f = {noise_f:g}" if noise_f else ""))
 
     def group(self, X):
-        return fluxcode.encode_group(np.ascontiguousarray(X).ravel(), self.params, block_len=X.shape[1]).payload
+        return fluxcode.encode_group(
+            np.ascontiguousarray(X).ravel(),
+            self.params,
+            block_len=X.shape[1],
+            effort=self.effort,
+        ).payload
 
     def encode_group(self, X):
         group = self.group(X)
-        parsed = _group.decompress(group)  # the package's own reader: no layout assumptions here
-        nb = parsed.header.num_blocks
-        params = [int(_format.get_int16(parsed.body, _format.grid_exponents_start(nb), nb, b)) for b in range(nb)]
-        scales = [int(_format.get_uint32(parsed.body, _format.grid_scales_start(nb), nb, b)) for b in range(nb)]
-        infos = [{"order": int(f & _format.BLOCK_FLAG_ORDER), "decimal": bool(f & _format.BLOCK_FLAG_DECIMAL),
-                  "special": bool(f & _format.BLOCK_FLAG_SAMPLE_CODES), "param": p,
-                  "scale": (s & _format.SCALE_MASK, s >> _format.SCALE_SHIFT) if f & _format.BLOCK_FLAG_SCALED else None}
-                 for f, p, s in zip(parsed.block_flags, params, scales)]
+        parsed = _reference_decoder.decode_detailed(group)
+        infos = [
+            {
+                "order": int(f & _format.BLOCK_FLAG_ORDER),
+                "decimal": bool(f & _format.BLOCK_FLAG_DECIMAL),
+                "special": bool(f & _format.BLOCK_FLAG_SAMPLE_CODES),
+                "param": int(p),
+                "scale": (
+                    (int(s) & _format.SCALE_MASK, int(s) >> _format.SCALE_SHIFT)
+                    if f & _format.BLOCK_FLAG_SCALED
+                    else None
+                ),
+            }
+            for f, p, s in zip(parsed.flags, parsed.exponents, parsed.scales)
+        ]
         return group, infos
 
     def decode_group(self, data, nb, n):
@@ -78,28 +91,51 @@ def run(codec, mins):
             "enc": 1e6 * te / nblocks, "dec": 1e6 * td / nblocks}
 
 
+def _best_order_residuals(q):
+    """Selects fixed polynomial predictor order 0..3 by residual energy and returns (order, int16 residuals)."""
+    candidates = [q]
+    for _ in range(3):
+        prev = candidates[-1]
+        candidates.append(np.diff(prev, prepend=0))
+    best_order = 0
+    best_resid = candidates[0].astype(np.int16)
+    best_cost = float(np.sum(best_resid.astype(np.float64) ** 2))
+    for order in range(1, 4):
+        r = candidates[order].astype(np.int16)
+        cost = float(np.sum(r.astype(np.float64) ** 2))
+        if cost < best_cost:
+            best_order, best_resid, best_cost = order, r, cost
+    return best_order, best_resid
+
+
 def ideal_quantum(mins):
     """Lossless reference for discretized data: the same pipeline (orders 0-3 over the whole block,
     bit planes, zstd-3, block minima as anchors) with step = the data's quantum, told in advance."""
     zc = zstandard.ZstdCompressor(level=3, write_checksum=False)
     total, nblocks = 0, 0
     for _, X, lo, hi, qt in mins:
-        nb = len(X)
+        nb, n = X.shape
         head = np.empty(nb, np.uint8)
-        resid = np.empty((nb, 1000), np.int16)
+        resid = np.empty((nb, n), np.int16)
         for b in range(nb):
             q = np.rint((X[b] - lo[b]) / qt).astype(np.int32)
-            head[b] = _encoder.select_predictor_order(q, 0b1111)
-            _encoder.compute_residuals(q, head[b], resid[b])
-        anchors = np.ascontiguousarray(lo, np.float64).view(np.int64)  # where each block's grid starts
-        sizes = np.full(nb, 1000, np.int64)
-        offsets = _format.compute_body_layout(head, sizes)
-        byte_body = _body.write_body(
-            head, sizes, np.zeros(nb, np.int64), np.zeros(nb, np.int64), anchors,
-            resid.ravel(), np.zeros(0, np.uint8), None, offsets,
+            head[b], resid[b] = _best_order_residuals(q)
+        # Zigzag int16 -> uint16 and transpose into 16 LSB-first bit planes (8 samples/byte).
+        r32 = resid.astype(np.int32)
+        u = ((r32 << 1) ^ (r32 >> 15)) & 0xFFFF
+        pad = (-n) % 8
+        if pad:
+            u = np.pad(u, ((0, 0), (0, pad)))
+        planes = np.concatenate(
+            [np.packbits(((u >> j) & 1).astype(np.uint8), axis=1, bitorder="little").ravel() for j in range(16)]
         )
-        bit_body = _bitpacking.to_bit_planes(byte_body, nb, int(offsets.plane_byte_offsets[-1]), False)
-        total += len(zc.compress(bit_body))
+        # Byte-planed metadata columns (17 bytes/block: flags, sizes, exponents, scales, anchors).
+        sizes = np.full(nb, n, np.uint16).view(np.uint8).reshape(nb, 2).T.ravel()
+        exponents = np.zeros(2 * nb, np.uint8)
+        scales = np.zeros(4 * nb, np.uint8)
+        anchors = np.ascontiguousarray(lo, np.float64).view(np.uint8).reshape(nb, 8).T.ravel()
+        body = np.concatenate([head, sizes, exponents, scales, anchors, planes])
+        total += len(zc.compress(body))
         nblocks += nb
     return 8 * total / (nblocks * 1000)
 

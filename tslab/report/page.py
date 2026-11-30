@@ -9,11 +9,13 @@ import matplotlib.pyplot as plt
 from tslab.report.order import assert_data
 
 plt.rcParams["svg.fonttype"] = "none"  # text stays text: smaller and crisper than PNG
+plt.rcParams["svg.hashsalt"] = "fluxcode"  # byte-deterministic SVG clip-path IDs
 
 SITE_NAV = [
     ("overview", "Overview", "index.html"),
     ("benchmarks", "Benchmarks", "public.html"),
     ("time", "Timestamps", "time.html"),
+    ("series", "Multi-Series", "series.html"),
     ("prune", "Fluxprune", "prune.html"),
     ("spec", "Spec", "spec.html"),
     ("experiments", "Experiments", "experiments.html"),
@@ -134,7 +136,7 @@ def save_fig(fig, out_dir, name, alt):
     assert (out_dir, name) not in _SAVED, f"two charts share the file {name}.svg"
     _SAVED.add((out_dir, name))
     assert_data(fig, name)
-    fig.savefig(out_dir / f"{name}.svg", format="svg")
+    fig.savefig(out_dir / f"{name}.svg", format="svg", metadata={"Date": None})
     plt.close(fig)
     return f"<img src='{name}.svg' alt='{html.escape(alt)}'>"
 
