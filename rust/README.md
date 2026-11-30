@@ -108,7 +108,14 @@ Available targets:
 - `decode_body`: arbitrary 8-byte header + zstd-compressed arbitrary body to bypass zstd framing
   and stress header/layout/metadata/SIMD/escape/time decoding directly.
 - `roundtrip`: structure-aware encode → decode round-trips over randomized `EncodeParams`,
-  layouts, timestamps, and extreme IEEE-754 values.
-- `update_splice`: valid and mutated binary-splicing updates via `update_group` and `upsert_group`.
+  layouts, timestamps, and extreme IEEE-754 values, checking the documented guarantees (value and
+  time error bounds, fixed point) rather than only that the payload decodes.
+- `update_splice`: valid and mutated binary-splicing updates via `update_group` and `upsert_group`;
+  valid upserts are checked against a naive model.
+
+The guarantee checks live in `crates/fluxcode-core/tests/common/guarantees.rs`, shared with the
+cargo property tests. Its `KnownFixedPointIssue` lists the open fixed-point breaks it tolerates
+(each reproduced by a strict xfail in `tests/test_fixed_point.py`). To print a crashing case for
+triage, rerun its artifact with `FLUXCODE_FUZZ_DUMP=1`.
 
 See [docs/PERFORMANCE.md](../docs/PERFORMANCE.md) for throughput and scaling benchmarks.

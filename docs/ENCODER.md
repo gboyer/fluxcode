@@ -919,6 +919,12 @@ N their total samples.
 - **Decoded data is a fixed point:** decode(encode(y)) = y for any decoded y (with a target, nearly
   always: §5.8). The block group bytes
   are identical from the second encode on.
+  - Known exceptions, found by fuzzing (2026-11-29) and kept as strict xfails in
+    `tests/test_fixed_point.py`: the noise-floor step can double on re-encode (quantizing adds
+    variance, so f·σ just under a power of two crosses it; 1 of 20,000 random noisy blocks at
+    the default params in testing); the outlier escape decision (§5.1.1) can flip; a decimal or
+    scaled grid fitted with help of samples it then moved isn't found again; and blocks whose range
+    overflows float64. Every case stays within the error bounds above.
 - **Edits are stable.** Changing a sample leaves every other sample's q unchanged unless the step
   changes.
   - The step changes only when the range crosses a power of two: the grid is absolute, so a new

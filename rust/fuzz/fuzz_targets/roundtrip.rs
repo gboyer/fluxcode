@@ -20,6 +20,9 @@ use fluxcode_core::grids::{
 use fluxcode_core::group::{encode_group, encode_tagged_group, SeriesOrder, TaggedSeries};
 use libfuzzer_sys::fuzz_target;
 
+#[path = "../../crates/fluxcode-core/tests/common/guarantees.rs"]
+mod guarantees;
+
 const MAX_FUZZ_BLOCKS: usize = 8;
 const MAX_FUZZ_SAMPLES: usize = 256;
 
@@ -164,12 +167,13 @@ fuzz_target!(|data: &[u8]| {
     let snap = (flags & 8) != 0;
     let time_unit = if timed { ((flags >> 4) % 4) + 1 } else { 0 };
     let time_error = if timed {
+        // Valid `time_error`s are 0..=MAX_TIME_ERROR (0.5), as shares of an interval.
         match cur.next_u8() % 5 {
             0 => 0.0,
-            1 => 1.0,
-            2 => 5.0,
-            3 => 50.0,
-            _ => 1000.0,
+            1 => 0.01,
+            2 => 0.05,
+            3 => 0.2,
+            _ => 0.5,
         }
     } else {
         0.0
@@ -262,7 +266,10 @@ fuzz_target!(|data: &[u8]| {
         .expect("encode_tagged_group must succeed on valid fuzz inputs");
         let dec =
             decode_group(&enc.group.payload).expect("decode_group must succeed on tagged payload");
-        let table = dec.series.as_ref().expect("tagged group must decode series");
+        let table = dec
+            .series
+            .as_ref()
+            .expect("tagged group must decode series");
         assert_eq!(table.tags.len(), num_series);
         assert_eq!(
             table.block_counts.iter().sum::<usize>(),
@@ -270,6 +277,21 @@ fuzz_target!(|data: &[u8]| {
         );
         assert_eq!(dec.values.len(), samples.len());
         assert_eq!(dec.time_unit, time_unit);
+        let inputs: Vec<guarantees::SeriesIn<'_>> = series
+            .iter()
+            .map(|s| guarantees::SeriesIn {
+                tag: s.tag,
+                samples: s.samples,
+                block_sizes: s.block_sizes,
+                ticks: s.ticks,
+            })
+            .collect();
+        let effective_error = if snap { time_error } else { 0.0 };
+        if let Err(e) =
+            guarantees::check_tagged(&enc.group.payload, &inputs, effective_error, &params)
+        {
+            panic!("tagged guarantee violated: {e}");
+        }
         return;
     }
 
@@ -289,6 +311,40 @@ fuzz_target!(|data: &[u8]| {
     .expect("encode_group must succeed on valid fuzz inputs");
 
     let dec = decode_group(&enc.payload).expect("decode_group must succeed on encoded payload");
+
+    // Every documented guarantee, as `fluxcode.verify` checks it (value and time error bounds,
+    // fixed point), not only that the payload decodes.
+    let packing = guarantees::Packing {
+        layout: residual_layout,
+        flush,
+        levels: &[1],
+    };
+    if let Err(e) = guarantees::check_encode(
+        &enc.payload,
+        &samples,
+        &block_sizes,
+        ticks_vec.as_deref(),
+        if snap { time_error } else { 0.0 },
+        &params,
+        &packing,
+    ) {
+        // FLUXCODE_FUZZ_DUMP=1 cargo fuzz run ... <artifact> prints the case for triage.
+        if std::env::var_os("FLUXCODE_FUZZ_DUMP").is_some() {
+            eprintln!("samples {samples:?}\nblock_sizes {block_sizes:?}\nticks {ticks_vec:?}");
+            eprintln!(
+                "bits {}..{} orders {:#x} noise {} target {} grids {} tol_step {} snap {snap} \
+                 time_error {time_error}",
+                params.min_bits,
+                params.max_bits,
+                params.orders_mask,
+                params.noise_factor,
+                params.target_bits,
+                params.grids,
+                params.tol_step
+            );
+        }
+        panic!("guarantee violated: {e}");
+    }
 
     assert_eq!(dec.block_sizes, block_sizes, "decoded block_sizes mismatch");
     assert_eq!(dec.values.len(), samples.len(), "decoded length mismatch");

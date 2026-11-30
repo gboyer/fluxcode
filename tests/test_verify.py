@@ -288,3 +288,162 @@ def test_violation_reads(series):
         replace(result, block_min=result.block_min - 1), x, block_len=1000
     )
     assert str(violation).startswith("stats: block 0: block_min ")
+
+
+# ======================================================================================
+# encode_tagged: the default time sizing, and results whose layout doesn't match
+# ======================================================================================
+
+
+@pytest.fixture(scope="module")
+def tagged():
+    """Three series on different clocks, divided by the default TimeBlockSizing: 1 Hz over
+    3 hours (crosses 1 h buckets), a 20 Hz burst, and sparse events with a long gap."""
+    rng = np.random.default_rng(3)
+    start = np.datetime64("2026-11-29T22:47:13", "ms")
+    slow_t = start + np.arange(10_800) * np.timedelta64(1, "s")
+    burst_t = start + np.sort(rng.integers(0, 120_000, 2_400)) * np.timedelta64(1, "ms")
+    event_t = np.sort(
+        np.concatenate(
+            [
+                start + rng.integers(0, 600_000, 300) * np.timedelta64(1, "ms"),
+                start
+                + rng.integers(86_400_000, 90_000_000, 50) * np.timedelta64(1, "ms"),
+            ]
+        )
+    )
+    series = {
+        "slow": fluxcode.SeriesInput(np.cumsum(rng.normal(size=10_800)), slow_t),
+        "burst": fluxcode.SeriesInput(np.round(rng.normal(size=2_400), 2), burst_t),
+        "event": fluxcode.SeriesInput(rng.normal(size=350) * 1e3, event_t),
+    }
+    return series, fluxcode.encode_tagged(series, order="input")
+
+
+def test_tagged_default_time_sizing(tagged):
+    """verify.encode_tagged divides series without block_sizes with its own NumPy sizing, so
+    it disagrees if Rust's epoch-aligned sizing changes."""
+    series, result = tagged
+    assert verify.encode_tagged(result, series, order="input") == []
+    for order in ("shape", "tag"):
+        other = fluxcode.encode_tagged(series, order=order)
+        assert verify.encode_tagged(other, series, order=order) == []
+    # Encoded with one sizing, checked against another.
+    assert checks(
+        verify.encode_tagged(
+            result,
+            series,
+            block_sizing=fluxcode.TimeBlockSizing(preferred_size=50),
+            order="input",
+        )
+    ) == {"layout"}
+
+
+def test_tagged_wrong_layout(tagged):
+    series, result = tagged
+    assert result.tags == ("slow", "burst", "event")
+    assert result.series_block_counts is not None
+
+    def found(bad, of=series, **kwargs):
+        return checks(verify.encode_tagged(bad, of, order="input", **kwargs))
+
+    assert found(replace(result, tags=("burst", "slow", "event"))) == {"layout"}
+    counts = result.series_block_counts.copy()
+    counts[0] += 1
+    assert found(replace(result, series_block_counts=counts)) == {"layout"}
+    assert found(result, of={**series, "more": series["event"]}) == {"layout"}
+    assert found(result, of={k: series[k] for k in ("slow", "burst")}) == {"layout"}
+    # Stored in input order, so neither tag nor (here) shape order holds.
+    assert checks(verify.encode_tagged(result, series, order="tag")) == {"layout"}
+    # Times given in a coarser unit than stored.
+    coarse = {
+        tag: fluxcode.SeriesInput(item.values, item.times.astype("datetime64[s]"))
+        for tag, item in series.items()
+    }
+    assert found(result, of=coarse) == {"layout"}
+
+
+def test_tagged_wrong_block_start_times(tagged):
+    series, result = tagged
+    starts = result.block_start_times
+    assert starts is not None
+    assert checks(
+        verify.encode_tagged(
+            replace(result, block_start_times=starts + np.timedelta64(1, "ms")),
+            series,
+            order="input",
+        )
+    ) == {"stats"}
+    assert checks(
+        verify.encode_tagged(
+            replace(result, block_start_times=starts.astype("datetime64[us]")),
+            series,
+            order="input",
+        )
+    ) == {"stats"}
+    assert checks(
+        verify.encode_tagged(
+            replace(result, block_start_times=None), series, order="input"
+        )
+    ) == {"stats"}
+
+
+def test_tagged_values_moved(tagged):
+    """A value moved past its bound in one series is reported, at that series' block."""
+    series, result = tagged
+    values = np.array(series["burst"].values, dtype=np.float64)
+    values[5] += 1.0
+    moved = {**series, "burst": fluxcode.SeriesInput(values, series["burst"].times)}
+    violations = verify.encode_tagged(result, moved, order="input")
+    assert (
+        {"range_bound", "step_bound", "stats"} >= checks(violations) >= {"step_bound"}
+    )
+    slow_blocks = int(result.series_block_counts[0])
+    assert all(v.block >= slow_blocks for v in violations if v.block >= 0)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_reference_time_sizing_matches_rust(seed):
+    """verify's NumPy time sizing against Rust's on adversarial clocks: duplicate ticks over
+    max_block_len (fallback halving and splitting), pre-epoch ticks, durations that don't
+    divide each other, and log-ratio ties."""
+    from fluxcode._verify_times import ref_ticks_to_block_sizes
+
+    units: dict[fluxcode.TimeUnit, int] = {"s": 1, "ms": 2, "us": 3, "ns": 4}
+    rng = np.random.default_rng([seed, 2026])
+    for case in range(400):
+        n = int(rng.integers(1, 400))
+        kind = case % 6
+        if kind == 0:
+            gaps = rng.integers(0, 3, n)
+        elif kind == 1:
+            gaps = rng.integers(0, 1000, n)
+        elif kind == 2:
+            gaps = np.where(rng.random(n) < 0.9, 0, rng.integers(1, 10**6, n))
+        elif kind == 3:
+            gaps = rng.geometric(0.01, n)
+        elif kind == 4:
+            gaps = np.full(n, int(rng.integers(1, 50)))
+        else:
+            gaps = np.zeros(n, np.int64)
+        start = int(rng.integers(-(10**6), 10**6)) * int(
+            rng.choice([1, 7, 1000, 10**9])
+        )
+        ticks = (start + np.cumsum(gaps)).astype(np.int64)
+        unit = list(units)[int(rng.integers(0, 4))]
+        durations = [
+            int(d)
+            for d in rng.choice(
+                [1, 2, 3, 5, 7, 10, 64, 100, 1000, 4096, 10**6], int(rng.integers(1, 5))
+            )
+        ]
+        sizing = fluxcode.TimeBlockSizing(
+            preferred_size=int(rng.integers(1, 300)),
+            preferred_durations=durations,
+            max_block_len=int(rng.integers(1, 200)),
+        )
+        got = fluxcode.time_block_sizes(ticks, sizing, time_unit=unit)
+        want = ref_ticks_to_block_sizes(ticks, units[unit], sizing)
+        assert np.array_equal(got, want), (seed, case, sizing)
+        assert int(got.sum()) == n and int(got.min()) >= 1
+        assert int(got.max()) <= sizing.max_block_len

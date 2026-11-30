@@ -6,7 +6,8 @@
 //! Builds a small valid timed or untimed block group from fuzzer bytes, then:
 //! 1. Exercises valid `update_group` and `upsert_group` calls,
 //!    asserting that the resulting payload always decodes and that every untouched block's
-//!    decoded values and timestamps are bit-for-bit identical to before the splice.
+//!    decoded values and timestamps are bit-for-bit identical to before the splice; upserts are
+//!    also checked against a naive model (`guarantees::check_upsert`).
 //! 2. Mutates both the raw payload and the decompressed/recompressed body, feeding them to
 //!    both update APIs and asserting zero panics.
 
@@ -19,6 +20,9 @@ use fluxcode_core::format::{GROUP_FLAG_SERIES, HEADER_BYTES, SERIES_HEADER_BYTES
 use fluxcode_core::grids::{GRIDS_BINARY, GRIDS_DECIMAL, GRIDS_RATIONAL, NO_FLOOR_EXP};
 use fluxcode_core::group::{encode_group, update_group, upsert_group, BlockSizing};
 use libfuzzer_sys::fuzz_target;
+
+#[path = "../../crates/fluxcode-core/tests/common/guarantees.rs"]
+mod guarantees;
 
 const MAX_INIT_BLOCKS: usize = 6;
 const MAX_BLOCK_SAMPLES: usize = 20;
@@ -353,7 +357,12 @@ fuzz_target!(|data: &[u8]| {
             .map(|_| start_time + (i64::from(cur.next_u16()) % total_span))
             .collect();
         upsert_ticks.sort_unstable();
-        upsert_ticks.dedup();
+        // New samples sharing a timestamp are all kept, in order: dedup only sometimes.
+        let flags = cur.next_u8();
+        if (flags & 1) == 0 {
+            upsert_ticks.dedup();
+        }
+        let end_time = ((flags & 2) != 0).then_some(start_time + total_span);
         let upsert_samples: Vec<f64> = (0..upsert_ticks.len()).map(|_| cur.next_sample()).collect();
 
         let n_ranges = usize::from(cur.next_u8() % 3);
@@ -375,7 +384,7 @@ fuzz_target!(|data: &[u8]| {
             &upsert_ticks,
             &delete_ranges,
             Some(start_time),
-            None,
+            end_time,
             &BlockSizing::Fixed(64),
             &upd_params,
             upd_layout,
@@ -383,7 +392,21 @@ fuzz_target!(|data: &[u8]| {
             &[1],
         )
         .expect("valid upsert_group must succeed");
-        let _ = decode_group(&updated.payload).expect("upserted payload must decode");
+        // The result must match the naive model (deletions, replacement of equal timestamps,
+        // stable merge), keep values within their bounds and carry other blocks over verbatim.
+        if let Err(e) = guarantees::check_upsert(
+            &init_payload,
+            &upsert_ticks,
+            &upsert_samples,
+            &delete_ranges,
+            &upd_params,
+            &updated.payload,
+            &updated.indices,
+            &updated.block_min,
+            &updated.block_max,
+        ) {
+            panic!("upsert guarantee violated: {e}");
+        }
     }
 
     // 3. Mutated raw and recompressed payloads must never panic in any splice API.

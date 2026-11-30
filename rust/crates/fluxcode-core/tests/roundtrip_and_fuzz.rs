@@ -9,6 +9,9 @@
 
 use std::env;
 
+#[path = "common/guarantees.rs"]
+mod guarantees;
+
 use fluxcode_core::compress::ResidualLayout;
 use fluxcode_core::decoder::{decode_group, DecodeError};
 use fluxcode_core::encoder::EncodeParams;
@@ -434,7 +437,7 @@ fn gen_ticks(rng: &mut SplitMix64, total_samples: usize) -> (Vec<i64>, u8, f64) 
     let time_error = if rng.bool(2, 3) {
         0.0
     } else {
-        *rng.choose(&[0.01, 0.05, 0.1])
+        *rng.choose(&[0.01, 0.05, 0.1, 0.25, 0.5])
     };
     if total_samples == 0 {
         return (Vec::new(), unit, time_error);
@@ -670,6 +673,24 @@ fn prop_encode_decode_roundtrip() {
 
         let dec = decode_group(&enc.payload)
             .unwrap_or_else(|e| panic!("iter {iter}: decode_group failed: {e}"));
+
+        // Every documented guarantee (range/fine bounds whatever the noise floor, target or
+        // tolerance do; time displacement caps; fixed point), as `fluxcode.verify` checks them.
+        let packing = guarantees::Packing {
+            layout,
+            flush,
+            levels: &levels,
+        };
+        guarantees::check_encode(
+            &enc.payload,
+            &samples,
+            &block_sizes,
+            ticks_opt,
+            time_error,
+            &params,
+            &packing,
+        )
+        .unwrap_or_else(|e| panic!("iter {iter}: {e}"));
 
         assert_eq!(
             dec.block_sizes, block_sizes,
@@ -1894,4 +1915,240 @@ fn regression_short_rational_grid_not_skipped_by_chance_gcd() {
             "1/3 rational grid lost exactness on 13-sample block"
         );
     }
+}
+
+// ======================================================================================
+// e. upsert against a naive model (public API)
+// ======================================================================================
+
+/// `fluxcode_core::upsert` through the public API against `guarantees::upsert_model`: new ticks
+/// colliding with stored ones (replacing them), new ticks sharing a timestamp (all kept, in
+/// order), unsorted overlapping delete ranges, start/end bounds (rejected exactly when a new
+/// tick falls outside), stored times that were rounded at encode, and both block sizings.
+#[test]
+fn prop_upsert_matches_model() {
+    use fluxcode_core::{upsert, BlockSizing as ApiSizing, Params, TimeBlockSizing, UpsertOptions};
+    let iters = fuzz_iters();
+    let mut rng = SplitMix64::new(fuzz_seed() ^ 0x5555_6666_7777_8888);
+    let mut checked = 0usize;
+    for iter in 0..iters {
+        // A timed group: 1..6 blocks of 0..300 samples on a jittered clock.
+        let num_blocks = rng.range_usize(1, 7);
+        let block_sizes: Vec<i64> = (0..num_blocks)
+            .map(|_| rng.range_usize(0, 300) as i64)
+            .collect();
+        let total: usize = block_sizes.iter().map(|&s| s as usize).sum();
+        if total == 0 {
+            continue;
+        }
+        let step = rng.range_i64(1, 1000);
+        let start = rng.range_i64(-1_000_000, 1_000_000);
+        let mut ticks = Vec::with_capacity(total);
+        let mut t = start;
+        for _ in 0..total {
+            ticks.push(t);
+            t += match rng.range_usize(0, 10) {
+                0 => 0,
+                1 => step * rng.range_i64(2, 50),
+                _ => step + rng.range_i64(-(step / 4), step / 4),
+            }
+            .max(0);
+        }
+        let values: Vec<f64> = (0..total)
+            .map(|i| (i as f64 * 0.05).sin() * 100.0 + rng.next_signed_f64())
+            .collect();
+        let rounded = rng.bool(1, 3);
+        let (params, _, _, _) = gen_params(&mut rng);
+        let enc = encode_group(
+            &values,
+            &block_sizes,
+            Some(&ticks),
+            TimeUnitCode::Milliseconds as u8,
+            if rounded { 0.2 } else { 0.0 },
+            true,
+            &params,
+            ResidualLayout::Heuristic,
+            false,
+            &[1],
+            None,
+        )
+        .unwrap();
+        let stored = decode_group(&enc.payload).unwrap().times.unwrap();
+        let (lo, hi) = (stored[0], stored[total - 1]);
+
+        // New samples: some on stored ticks, some repeated, some outside the old span.
+        let n_new = rng.range_usize(0, 40);
+        let mut new_ticks: Vec<i64> = (0..n_new)
+            .map(|_| match rng.range_usize(0, 4) {
+                0 => stored[rng.range_usize(0, total)],
+                1 => rng.range_i64(lo - 5 * step, hi + 5 * step),
+                _ => rng.range_i64(lo, hi),
+            })
+            .collect();
+        if n_new > 1 && rng.bool(1, 2) {
+            let k = rng.range_usize(0, n_new);
+            new_ticks.push(new_ticks[k]);
+        }
+        new_ticks.sort_unstable();
+        let new_values: Vec<f64> = (0..new_ticks.len())
+            .map(|_| rng.next_signed_f64() * 200.0)
+            .collect();
+        let delete_ranges: Vec<(i64, i64)> = (0..rng.range_usize(0, 4))
+            .map(|_| {
+                let a = rng.range_i64(lo - step, hi + step);
+                (a, a + rng.range_i64(0, 40 * step))
+            })
+            .collect();
+        let start_time = rng.bool(1, 4).then(|| rng.range_i64(lo - step, hi));
+        let end_time = rng.bool(1, 4).then(|| rng.range_i64(lo, hi + 2 * step));
+
+        let api_params = Params::default()
+            .with_quantize_bits(params.min_bits, params.max_bits)
+            .with_noise_floor_sigma(params.noise_factor);
+        let sizing = if rng.bool(1, 2) {
+            ApiSizing::Fixed(rng.range_usize(1, 400))
+        } else {
+            ApiSizing::Time(TimeBlockSizing::default().with_preferred_size(rng.range_usize(1, 300)))
+        };
+        let mut opts = UpsertOptions::default()
+            .with_params(api_params)
+            .with_delete_ranges(&delete_ranges)
+            .with_block_sizing(sizing);
+        opts.start_time = start_time;
+        opts.end_time = end_time;
+        let res = upsert(&enc.payload, &new_values, &new_ticks, &opts);
+
+        let out_of_bounds = new_ticks
+            .first()
+            .is_some_and(|&t| start_time.is_some_and(|s| t < s))
+            || new_ticks
+                .last()
+                .is_some_and(|&t| end_time.is_some_and(|e| t >= e))
+            || matches!((start_time, end_time), (Some(s), Some(e)) if e < s);
+        match res {
+            Err(e) if out_of_bounds => {
+                let _ = e;
+                continue;
+            }
+            Err(e) => panic!("iter {iter}: valid upsert failed: {e}"),
+            Ok(_) if out_of_bounds => panic!(
+                "iter {iter}: upsert accepted new ticks outside [{start_time:?}, {end_time:?})"
+            ),
+            Ok(up) => {
+                let enc_params = api_params.to_encode_params(0.0).unwrap();
+                guarantees::check_upsert(
+                    &enc.payload,
+                    &new_ticks,
+                    &new_values,
+                    &delete_ranges,
+                    &enc_params,
+                    &up.payload,
+                    &up.indices,
+                    &up.block_min,
+                    &up.block_max,
+                )
+                .unwrap_or_else(|e| panic!("iter {iter}: {e}"));
+                checked += 1;
+            }
+        }
+    }
+    assert!(
+        checked * 2 >= iters / 2,
+        "only {checked} of {iters} upserts checked"
+    );
+}
+
+/// A near-constant negative block (a few ulps wide) planned a step far below an ulp, so its
+/// base index passed 2^63 and saturated to i64::MIN; the common-factor fold then shifted that
+/// into an in-range anchor, and [-1000, -1000 - 3 ulps, ..] decoded as -64. Found by the
+/// libFuzzer `roundtrip` target's range-bound check.
+#[test]
+fn regression_near_constant_negative_block_saturated_base_index() {
+    for (base, ulps) in [(-1000.0f64, 3.0), (-7.0, 6.0), (-1.0773087426743213, 15.0)] {
+        let ulp = base.abs().next_up() - base.abs();
+        let samples: Vec<f64> = (0..10)
+            .map(|i| base - ulps * ulp * f64::from(i % 2))
+            .collect();
+        let enc = encode_group(
+            &samples,
+            &[10],
+            None,
+            0,
+            0.0,
+            false,
+            &default_params(),
+            ResidualLayout::Heuristic,
+            false,
+            &[1],
+            None,
+        )
+        .unwrap();
+        let dec = decode_group(&enc.payload).unwrap();
+        assert_values_bit_identical(&dec.values, &samples, &format!("base {base}"));
+    }
+}
+
+/// Splicing reads a regular block's last tick, `start + (len - 1) * step * ref`, straight from
+/// the time columns. A corrupt step overflowed even i128 there (a panic with overflow checks,
+/// a silent wrap and a wrong touched-block set without): `upsert` and `concat` must reject the
+/// metadata the decoder rejects. Found by the libFuzzer `update_splice` target.
+#[test]
+fn regression_splice_rejects_overflowing_regular_time_metadata() {
+    use fluxcode_core::format::{time_ref_quotients_start, time_steps_start};
+    use fluxcode_core::group::concat_groups;
+
+    let samples: Vec<f64> = (0..40).map(f64::from).collect();
+    // A 1-tick clock: no group_time_step trailer, so the step column is used as stored.
+    let ticks: Vec<i64> = (0..40).map(|i| 1_000 + i).collect();
+    let enc = encode_group(
+        &samples,
+        &[20, 20],
+        Some(&ticks),
+        TimeUnitCode::Milliseconds as u8,
+        0.0,
+        false,
+        &default_params(),
+        ResidualLayout::Heuristic,
+        false,
+        &[1],
+        None,
+    )
+    .unwrap();
+    let hdr_len = payload_header_len(&enc.payload).unwrap();
+    let mut body = raw_zstd_decompress(&enc.payload).unwrap();
+    // Block 1's step and reference quotient, stored byte-planed (byte k of block b at
+    // col + k * num_blocks + b): 19 * (2^63 - 1) * (2^64 - 1) overflows i128.
+    for (col, value) in [
+        (time_steps_start(2), i64::MAX as u64),
+        (time_ref_quotients_start(2), u64::MAX),
+    ] {
+        for k in 0..8 {
+            body[col + k * 2 + 1] = (value >> (8 * k)) as u8;
+        }
+    }
+    let bad = raw_zstd_recompress(&enc.payload[..hdr_len], &body);
+    assert!(decode_group(&bad).is_err(), "the decoder rejects the step");
+    // Touches block 0 only, so without the check block 1 was carried over unread.
+    let upserted = upsert_group(
+        &bad,
+        &[1.0],
+        &[1_005],
+        &[],
+        None,
+        None,
+        &BlockSizing::Fixed(64),
+        &default_params(),
+        ResidualLayout::Heuristic,
+        false,
+        &[1],
+    );
+    assert!(
+        upserted.is_err(),
+        "upsert accepted an overflowing time step"
+    );
+    let concatenated = concat_groups(&[&bad], ResidualLayout::Heuristic, false, &[1]);
+    assert!(
+        concatenated.is_err(),
+        "concat accepted an overflowing time step"
+    );
 }
