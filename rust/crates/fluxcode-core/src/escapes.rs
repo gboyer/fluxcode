@@ -173,7 +173,8 @@ fn may_escape(
     } else {
         f64::from(u16::MAX)
     };
-    let gap = span * (budget - 1.0) / (4.0 * budget) * (1.0 - pow2_exact(-30));
+    // The fraction first: span * (budget - 1) overflows for spans past f64::MAX / budget.
+    let gap = span * ((budget - 1.0) / (4.0 * budget) * (1.0 - pow2_exact(-30)));
     let limit = samples.len() / ESCAPE_MAX_SHARE;
     let (mut low, mut high) = (0usize, 0usize);
     for (idx, &value) in samples.iter().enumerate() {
@@ -664,22 +665,103 @@ mod tests {
         }
     }
 
-    /// `may_escape` is a necessary condition: on blocks built at its boundary (a dense core,
-    /// bulk tails reaching just under or over the 2-bit-gain width, up to n/16 + 1 outliers at
-    /// both ends, and sometimes both end intervals crowded just inside or outside the derived
-    /// gap), the decision with the shortcut equals the decision without it.
+    fn budget(max_bits: u8) -> f64 {
+        if max_bits < 16 {
+            f64::from(1u32 << max_bits)
+        } else {
+            65535.0
+        }
+    }
+
+    /// A block as the encoder hands it to `escape_outliers`: optionally rescaled by a power of
+    /// two (subnormal spans to spans past f64::MAX / 65535, where `span * (L - 1)` once
+    /// overflowed), sometimes far from zero, with some samples non-finite (coded and held) and
+    /// sometimes a finite floor exponent.
+    struct Block {
+        x: Vec<f64>,
+        codes: Vec<u8>,
+        has_codes: bool,
+        floor_exp: i16,
+        lower: f64,
+        upper: f64,
+        mean: f64,
+    }
+
+    fn block(rng: &mut Rng, mut x: Vec<f64>) -> Block {
+        let n = x.len();
+        let shift = [0i32, 0, -1060, -600, 600, 1000][rng.below(6)];
+        let offset = if shift < 900 && rng.below(3) == 0 {
+            2f64.powi(52)
+        } else {
+            0.0
+        };
+        for v in x.iter_mut() {
+            *v = ldexp(*v + offset, shift);
+        }
+        let mut codes = vec![CODE_ON_GRID; n];
+        let has_codes = rng.below(3) == 0;
+        if has_codes {
+            for _ in 0..1 + rng.below(4) {
+                let at = 4 + rng.below(n - 4);
+                codes[at] = CODE_NAN;
+                x[at] = x[at - 1]; // held, as replace_nonfinite does
+            }
+        }
+        let floor_exp = if rng.below(3) == 0 {
+            (shift - 3).clamp(-1000, 1000) as i16
+        } else {
+            NO_FLOOR_EXP
+        };
+        let on_grid = || (0..n).filter(|&i| codes[i] == CODE_ON_GRID);
+        let lower = on_grid().map(|i| x[i]).fold(f64::INFINITY, f64::min);
+        let upper = on_grid().map(|i| x[i]).fold(f64::NEG_INFINITY, f64::max);
+        let count = on_grid().count() as f64;
+        let mean = on_grid().map(|i| x[i] / count).sum::<f64>();
+        Block {
+            x,
+            codes,
+            has_codes,
+            floor_exp,
+            lower,
+            upper,
+            mean,
+        }
+    }
+
+    /// `(escaped, bulk_min bits, bulk_max bits, codes)`, with or without the shortcut.
+    fn decide(b: &Block, max_bits: u8, grids: u8, shortcut: bool) -> (bool, u64, u64, Vec<u8>) {
+        let n = b.x.len();
+        let mut held = vec![0.0; n];
+        let mut codes = b.codes.clone();
+        let mut q = vec![0i32; n];
+        let out = escape_outliers_checked(
+            &b.x,
+            &mut held,
+            &mut codes,
+            b.has_codes,
+            b.mean,
+            b.lower,
+            b.upper,
+            b.floor_exp,
+            max_bits,
+            grids,
+            &mut q,
+            shortcut,
+        );
+        (out.0, out.1.to_bits(), out.2.to_bits(), codes)
+    }
+
+    /// `may_escape` is a necessary condition: on blocks near its boundary (a dense core, bulk
+    /// tails reaching just under or over the 2-bit-gain width, up to n/16 + 1 outliers at both
+    /// ends, and sometimes both end intervals crowded just inside or outside the derived gap),
+    /// at every scale, the decision with the shortcut equals the decision without it.
     #[test]
     fn may_escape_never_changes_a_decision() {
         let mut rng = Rng(2026_1129);
         let (mut escaped, mut cut) = (0usize, 0usize);
-        let mut widest = [0.0f64; 7];
         for case in 0..30_000 {
             let max_bits = [2u8, 3, 4, 6, 8, 12, 16][case % 7];
-            let budget = if max_bits < 16 {
-                f64::from(1u32 << max_bits)
-            } else {
-                65535.0
-            };
+            let budget = budget(max_bits);
             let rho = (budget + 1.0) / (2.0 * budget);
             let n = 32 + rng.below(300);
             let limit = n / ESCAPE_MAX_SHARE;
@@ -692,15 +774,15 @@ mod tests {
             let mut x: Vec<f64> = (0..n).map(|_| (rng.unit() - 0.5) * 1.6).collect();
             x[0] = -half_bulk;
             x[1] = half_bulk;
-            let mut at = 2;
+            x[2] = lo;
+            x[3] = hi;
+            let mut at = 4;
             let mut put = |x: &mut Vec<f64>, v: f64| {
                 if at < n {
                     x[at] = v;
                     at += 1;
                 }
             };
-            put(&mut x, lo);
-            put(&mut x, hi);
             if case % 3 == 0 {
                 // Crowd both end intervals just inside or just outside the derived gap.
                 let gap = span * (budget - 1.0) / (4.0 * budget);
@@ -714,66 +796,27 @@ mod tests {
                     put(&mut x, if j % 2 == 0 { lo } else { hi });
                 }
             }
-            let (lower, upper) = x
-                .iter()
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
-                    (a.min(v), b.max(v))
-                });
-            let mean = x.iter().sum::<f64>() / n as f64;
+            let b = block(&mut rng, x);
             let grids = if case % 2 == 0 {
                 GRIDS_BINARY
             } else {
                 GRIDS_RATIONAL
             };
-            let run = |shortcut: bool| {
-                let mut held = vec![0.0; n];
-                let mut codes = vec![CODE_ON_GRID; n];
-                let mut q = vec![0i32; n];
-                let out = escape_outliers_checked(
-                    &x,
-                    &mut held,
-                    &mut codes,
-                    false,
-                    mean,
-                    lower,
-                    upper,
-                    NO_FLOOR_EXP,
-                    max_bits,
-                    grids,
-                    &mut q,
-                    shortcut,
-                );
-                (out.0, out.1.to_bits(), out.2.to_bits(), codes)
-            };
-            let (with, without) = (run(true), run(false));
+            let without = decide(&b, max_bits, grids, false);
             assert_eq!(
-                with,
+                decide(&b, max_bits, grids, true),
                 without,
                 "case {case}: max_bits {max_bits}, n {n}, bulk/span {}",
                 bulk / span
             );
             escaped += usize::from(without.0);
-            if without.0 {
-                // The lemma behind may_escape, on the real decision (grid snapping included).
-                let (bulk_min, bulk_max) = (f64::from_bits(without.1), f64::from_bits(without.2));
-                let full = upper - lower;
-                let ratio = (bulk_max - bulk_min) / full;
-                let q = (budget - 1.0) / (4.0 * budget);
-                assert!(ratio < rho, "case {case}: bulk/span {ratio} >= rho {rho}");
-                assert!(
-                    (bulk_min - lower).max(upper - bulk_max) > q * full,
-                    "case {case}: no end gap over {q} of the span"
-                );
-                let slot = &mut widest[case % 7];
-                *slot = slot.max(ratio);
-            }
             cut += usize::from(!may_escape(
-                &x,
-                &[],
-                false,
-                lower,
-                upper,
-                upper - lower,
+                &b.x,
+                &b.codes,
+                b.has_codes,
+                b.lower,
+                b.upper,
+                b.upper - b.lower,
                 max_bits,
             ));
         }
@@ -782,25 +825,23 @@ mod tests {
             escaped > 2_000 && cut > 2_000,
             "escaped {escaped}, cut {cut}"
         );
-        let _ = widest;
     }
 
     /// Blocks built at the rounding boundaries that make the bound tight, for every `max_bits`:
-    /// steps 2^(e-1) for the full range and 2^(e-2) for the bulk (e = 2 here), each endpoint just
-    /// inside or outside its half-step rounding boundary; the bulk is a spread core with one
-    /// sample at each bulk end, high outliers beyond 16 robust sigma. Wherever the full test
-    /// escapes, the bulk is under rho = (L + 1) / (2 L) of the span and an end gap is at least
-    /// (L - 1) / (4 L) of it; the shortcut never changes the decision; and the cases reach past
-    /// half the span (only snapping allows that), so the bound is exercised where it binds.
+    /// steps 2^(e-1) for the full range and 2^(e-2) for the bulk (before rescaling), each
+    /// endpoint just inside or outside its half-step rounding boundary; the bulk is a spread
+    /// core with one sample at each bulk end, outliers beyond 16 robust sigma, and in half the
+    /// cases the bulk centered with more than n/16 samples crowded at each bulk edge. Wherever
+    /// the full test escapes, the bulk is at most rho = (L + 1) / (2 L) of the span and an end
+    /// gap at least (L - 1) / (4 L) of it; the shortcut never changes the decision; and the
+    /// cases reach past half the span (only snapping allows that), so the bound is exercised
+    /// where it binds. A flat quarter, or the fraction computed as `span * (L - 1) / (4 L)`
+    /// (overflowing for huge spans), fails here.
     #[test]
     fn may_escape_bound_holds_at_the_rounding_boundaries() {
         let mut rng = Rng(7);
         for max_bits in 1u8..=16 {
-            let budget = if max_bits < 16 {
-                f64::from(1u32 << max_bits)
-            } else {
-                65535.0
-            };
+            let budget = budget(max_bits);
             let (rho, q) = (
                 (budget + 1.0) / (2.0 * budget),
                 (budget - 1.0) / (4.0 * budget),
@@ -829,62 +870,40 @@ mod tests {
                     let top = 2.0 * (m + budget) + 1.0 + jitter(&mut rng).abs() + 0.01 * rng.unit();
                     (bulk_lo, top)
                 };
-                let mut at = 0;
-                let mut put = |x: &mut Vec<f64>, v: f64| {
-                    if at < n {
-                        x[at] = v;
-                        at += 1;
-                    }
-                };
-                put(&mut x, bulk_lo);
-                put(&mut x, bulk_hi);
+                x[0] = bulk_lo;
+                x[1] = bulk_hi;
+                x[2] = lo;
+                x[3] = hi;
+                let mut at = 4;
                 if centered {
                     // Crowd each bulk edge with more samples than may escape.
                     for _ in 0..=limit {
-                        put(&mut x, bulk_lo + 1e-3 * half * rng.unit());
-                        put(&mut x, bulk_hi - 1e-3 * half * rng.unit());
+                        if at + 1 < n {
+                            x[at] = bulk_lo + 1e-3 * half * rng.unit();
+                            x[at + 1] = bulk_hi - 1e-3 * half * rng.unit();
+                            at += 2;
+                        }
                     }
                 }
-                for j in 0..1 + rng.below(limit.max(1)) {
+                for j in 0..rng.below(limit.max(1)) {
                     x[n - 1 - j] = if centered && j % 2 == 1 { lo } else { hi };
                 }
-                let (lower, upper) = x
-                    .iter()
-                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
-                        (a.min(v), b.max(v))
-                    });
-                let mean = x.iter().sum::<f64>() / n as f64;
-                let run = |shortcut: bool| {
-                    let mut held = vec![0.0; n];
-                    let mut codes = vec![CODE_ON_GRID; n];
-                    let mut qz = vec![0i32; n];
-                    let out = escape_outliers_checked(
-                        &x,
-                        &mut held,
-                        &mut codes,
-                        false,
-                        mean,
-                        lower,
-                        upper,
-                        NO_FLOOR_EXP,
-                        max_bits,
-                        GRIDS_BINARY,
-                        &mut qz,
-                        shortcut,
-                    );
-                    (out.0, out.1.to_bits(), out.2.to_bits(), codes)
-                };
-                let (with, without) = (run(true), run(false));
-                assert_eq!(with, without, "max_bits {max_bits}");
+                let b = block(&mut rng, x);
+                let without = decide(&b, max_bits, GRIDS_BINARY, false);
+                assert_eq!(
+                    decide(&b, max_bits, GRIDS_BINARY, true),
+                    without,
+                    "max_bits {max_bits}"
+                );
                 if without.0 {
                     let (bmin, bmax) = (f64::from_bits(without.1), f64::from_bits(without.2));
-                    let full = upper - lower;
+                    let full = b.upper - b.lower;
                     let ratio = (bmax - bmin) / full;
                     assert!(
                         ratio <= rho,
                         "max_bits {max_bits}: bulk/span {ratio} > {rho}"
                     );
-                    assert!((bmin - lower).max(upper - bmax) >= q * full * (1.0 - 1e-12));
+                    assert!((bmin - b.lower).max(b.upper - bmax) >= q * full * (1.0 - 1e-12));
                     widest = widest.max(ratio);
                 }
             }

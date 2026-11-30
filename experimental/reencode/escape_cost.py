@@ -1,5 +1,10 @@
 """Encode time (best of 7) and output for the corpus and an outlier stress set, for the current
-build. Prints one line; run once per build."""
+build. Prints one line; run once per build, from the repo root:
+
+    uv run --project experimental python experimental/reencode/escape_cost.py LABEL [OUT_DIR]
+
+With OUT_DIR, saves the stress set's decoded values as OUT_DIR/stress_LABEL.npy, to compare
+builds."""
 
 import sys
 import time
@@ -37,7 +42,8 @@ def timed(fn):
 tc, rc = timed(lambda: [fluxcode.encode(x, Params(), block_len=bl, blocks_per_group=bpg) for _s, _n, x, bl, bpg in data])
 ts, rs = timed(lambda: fluxcode.encode(stress, Params(), block_len=1000, blocks_per_group=60))
 dec = np.concatenate([fluxcode.decode_group(g.payload).values for g in rs.groups])
-np.save(f"/private/tmp/claude-502/-Users-garryboyer-fluxcode/66b9866b-7c9f-4e1e-bfd1-17924650e25c/scratchpad/stress_{label}.npy", dec)
+if len(sys.argv) > 2:
+    np.save(f"{sys.argv[2]}/stress_{label}.npy", dec)
 cb = sum(len(g.payload) for r in rc for g in r.groups)
 sb = sum(len(g.payload) for g in rs.groups)
 print(f"{label}: corpus {tc / nblocks * 1e6:.2f} us/block, {cb} B | stress {ts / 3000 * 1e6:.2f} us/block, {sb} B")

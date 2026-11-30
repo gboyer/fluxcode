@@ -1673,12 +1673,13 @@ enum UpsertPiece {
 /// The stored decisions an upsert offers each re-encoded block ([`BlockPrior`]), and each
 /// sample's [`SampleOrigin`].
 ///
-/// A new block gets its stored block's grid when all its kept samples come from that one block
-/// and it hasn't grown across a power of two: `floor(log2(new len)) <= floor(log2(stored len))`.
-/// Sample counts survive decoding exactly, so this rule has no knife edge of its own; each
-/// decision then rests on at least half the block's samples (a block grown from 100 to 10,000
-/// samples is re-decided at 128, 256, ..., 8,192). Blocks mixing stored blocks, or with only new
-/// samples, are decided afresh.
+/// A new block gets its stored block's grid when all its kept samples come from that one block,
+/// they are at least half of it, and it hasn't grown across a power of two since:
+/// `floor(log2(new len)) <= floor(log2(stored len))`. Sample counts survive decoding exactly, so
+/// these rules add no knife edge of their own; each held decision rests on at least half the
+/// block's samples, and a block grown from 100 to 10,000 samples by upserts is re-decided at
+/// 128, 256, ..., 8,192 (after a deletion, as soon as new samples outnumber the kept ones).
+/// Blocks mixing stored blocks, or with only new samples, are decided afresh.
 fn stored_priors(
     parsed: &ParsedGroup,
     sizes: &[i64],
@@ -1697,17 +1698,17 @@ fn stored_priors(
     let mut priors = vec![None; sizes.len()];
     let mut first = 0usize;
     for (prior, &size) in priors.iter_mut().zip(sizes) {
-        let block = &sources[first..first + size as usize];
-        first += size as usize;
+        let len = usize::try_from(size).unwrap_or(0);
+        let block = &sources[first..first + len];
+        first += len;
         let mut origin = None;
+        let mut kept = 0usize;
         let mut mixed = false;
         for &(stored, _) in block.iter().flatten() {
+            kept += 1;
             match origin {
                 None => origin = Some(stored),
-                Some(o) if o != stored => {
-                    mixed = true;
-                    break;
-                }
+                Some(o) if o != stored => mixed = true,
                 _ => {}
             }
         }
@@ -1715,7 +1716,9 @@ fn stored_priors(
             continue;
         };
         let stored_len = parsed.block_sizes[stored] as usize;
-        if size <= 0 || (size as usize).ilog2() > stored_len.max(1).ilog2() {
+        // Counts only: the stored decision must rest on at least half the block's samples (kept
+        // ones), and the block mustn't have grown across a power of two since it was stored.
+        if 2 * kept < len || len.ilog2() > stored_len.max(1).ilog2() {
             continue;
         }
         let grid_kind = flags[stored] & (BLOCK_FLAG_DECIMAL | BLOCK_FLAG_SCALED);

@@ -142,3 +142,42 @@ def test_power_of_two_growth_redecides(added, redecided):
         np.testing.assert_array_equal(d.values, fresh.values)
     else:
         np.testing.assert_array_equal(kept(g2, t0), old.values)
+
+
+def test_mostly_new_block_redecides():
+    """After a deletion, a block whose new samples outnumber its kept ones is re-decided: a
+    noise-floor step held from 1,000 noisy samples isn't kept for 900 clean ones replacing 990
+    of them (it was, 256x coarser than a fresh encode, before the kept-count rule)."""
+    rng = np.random.default_rng(4)
+    params = Params(noise_floor_sigma=0.5)
+    g, t0 = timed_block(rng.normal(size=1000), params)
+    new_t = np.arange(900, dtype=np.int64) * SP + 500
+    new_v = np.sin(np.arange(900) / 40)
+    result = fluxcode.upsert(
+        g,
+        new_v,
+        new_t,
+        params,
+        delete_ranges=np.array([[0, 990 * SP]]),
+        block_sizing=65_535,
+        time_unit="ms",
+    )
+    assert (
+        verify.upsert(
+            result,
+            g,
+            new_v,
+            new_t,
+            params,
+            delete_ranges=np.array([[0, 990 * SP]]),
+            time_unit="ms",
+        )
+        == []
+    )
+    d = fluxcode.decode_group(result.payload)
+    merged_t = np.concatenate([new_t, t0[990:]])
+    merged_v = np.concatenate([new_v, fluxcode.decode_group(g).values[990:]])
+    fresh = fluxcode.encode_blocks(
+        merged_v, [910], params, times=merged_t, time_unit="ms"
+    )
+    np.testing.assert_array_equal(d.values, fluxcode.decode_group(fresh.payload).values)

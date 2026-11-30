@@ -113,11 +113,15 @@ struct EncoderScratch {
     noise_diffs: Vec<f64>,
     noise_weights: Vec<f64>,
     budget_residuals: Vec<i16>,
+    /// `hold_block`'s held samples and codes (empty unless an upsert offers priors).
+    hold_held: Vec<f64>,
+    hold_codes: Vec<u8>,
 }
 
 impl EncoderScratch {
     /// Allocates scratch buffers sized for the longest block in the group.
-    fn new(max_len: usize, use_target: bool) -> Self {
+    fn new(max_len: usize, use_target: bool, holding: bool) -> Self {
+        let hold_len = if holding { max_len } else { 0 };
         Self {
             quantized: vec![0i32; max_len],
             rational: vec![0i32; max_len],
@@ -126,6 +130,8 @@ impl EncoderScratch {
             noise_diffs: vec![0.0f64; max_len],
             noise_weights: vec![0.0f64; max_len],
             budget_residuals: vec![0i16; if use_target { max_len } else { 0 }],
+            hold_held: vec![0.0f64; hold_len],
+            hold_codes: vec![0u8; hold_len],
         }
     }
 }
@@ -621,23 +627,26 @@ fn finish_block(
     }
 }
 
-/// Re-encodes a block on its stored decision ([`BlockPrior`], the kept samples' stored escapes,
-/// and the usual outlier test for new samples only), if that
-/// decision is admissible for the block's current samples; `None` leaves it to the fresh path.
+/// Re-encodes a block on its stored decision ([`BlockPrior`] and the kept samples' stored
+/// escapes; new samples alone get the usual outlier test), if that decision is admissible for
+/// the block's current samples; `None` leaves it to the fresh path.
 ///
-/// Admissible means the decision keeps every guarantee for the merged block: escapes within
-/// `1 / ESCAPE_MAX_SHARE`; a bulk index span within the `max_bits` budget; for a power-of-two
-/// grid, a step no coarser than the guarantee allows (the `min_bits` bound when a noise floor
-/// could apply, else the `max_bits` one, or the absolute tolerance's); for a decimal or scaled
-/// lattice, every sample within a quarter of the finer of its step and the `max_bits` step, or
-/// (scaled lattices only) within half a step when that is inside the absolute tolerance (stored
-/// samples are on it
-/// exactly, so its step itself doesn't matter). Bulks near float64's range limit
-/// (`WIDE_RANGE`) and constant bulks always take the fresh path. The noise estimate, escape search and grid detection are
-/// skipped: those are the decisions being held.
+/// Admissible means the decision keeps every guarantee for the merged block:
+/// - escapes within `1 / ESCAPE_MAX_SHARE`, and the bulk's index span within the `max_bits`
+///   budget;
+/// - a power-of-two step no coarser than the guarantee allows: the `min_bits` bound when a noise
+///   floor could apply (`noise_factor > 0` and at least `NOISE_MIN_LEN` samples), else the
+///   `max_bits` one, or the absolute tolerance's;
+/// - on a decimal or scaled lattice, every sample within a quarter of the finer of its step and
+///   the `max_bits` step, or (scaled lattices only) within half a step when that is inside the
+///   absolute tolerance. Stored samples are on it exactly, so its step itself doesn't matter.
+///
+/// Constant bulks and bulks near float64's range limit (`WIDE_RANGE`) always take the fresh
+/// path. The noise estimate, escape search and grid detection are skipped: those are the
+/// decisions being held.
 ///
 /// `samples` has non-finite samples held already; `codes` holds their codes and receives the
-/// stored escapes on success (unchanged on `None`).
+/// stored escapes on success (unchanged on `None`). `held` and `new_codes` are scratch.
 #[allow(clippy::too_many_arguments)]
 fn hold_block(
     samples: &[f64],
@@ -648,19 +657,20 @@ fn hold_block(
     prior: &BlockPrior,
     params: &EncodeParams,
     held: &mut [f64],
+    new_codes: &mut [u8],
     quantized: &mut [i32],
     out_residuals: &mut [i16],
 ) -> Option<(BlockEncoding, bool, f64, f64)> {
     let n = samples.len();
     // New samples are escaped as a fresh encode would escape them (the stored floor isn't
     // known, so only the tolerance gates the gain); kept samples keep their stored status.
-    let mut new_codes = codes.to_vec();
+    new_codes.copy_from_slice(codes);
     if origins.contains(&SampleOrigin::New) && n >= ESCAPE_MIN_LEN {
         let (block_min, block_max, block_mean) = stats;
         let escaped = escape_outliers(
             samples,
             held,
-            &mut new_codes,
+            new_codes,
             has_codes,
             block_mean,
             block_min,
@@ -692,9 +702,9 @@ fn hold_block(
         return None;
     }
     let has_codes = new_codes.iter().any(|&c| c != CODE_ON_GRID);
-    hold_exception_samples(samples, &new_codes, held);
+    hold_exception_samples(samples, new_codes, held);
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    for (&value, &code) in held.iter().zip(&new_codes) {
+    for (&value, &code) in held.iter().zip(new_codes.iter()) {
         if code == CODE_ON_GRID {
             lo = lo.min(value);
             hi = hi.max(value);
@@ -787,7 +797,7 @@ fn hold_block(
         },
         out_residuals,
     );
-    codes.copy_from_slice(&new_codes);
+    codes.copy_from_slice(new_codes);
     Some((enc, has_codes, lo, hi))
 }
 
@@ -1138,7 +1148,7 @@ pub fn encode_value_columns_holding(
     }
 
     let use_target = params.target_bits > 0.0;
-    let mut scratch = EncoderScratch::new(max_len, use_target);
+    let mut scratch = EncoderScratch::new(max_len, use_target, !priors.blocks.is_empty());
 
     let mut out_block_flags = vec![0u8; num_blocks];
     let mut out_grid_exponents = vec![0i64; num_blocks];
@@ -1238,7 +1248,6 @@ pub fn encode_value_columns_holding(
                 } else {
                     raw_block
                 };
-                let mut held = vec![0.0f64; block_len];
                 if let Some((enc, has_codes, _, _)) = hold_block(
                     block_samples,
                     block_codes,
@@ -1247,7 +1256,8 @@ pub fn encode_value_columns_holding(
                     &priors.origins[first_sample..end_sample],
                     &prior,
                     params,
-                    &mut held,
+                    &mut scratch.hold_held[..block_len],
+                    &mut scratch.hold_codes[..block_len],
                     block_quantized,
                     block_residuals,
                 ) {

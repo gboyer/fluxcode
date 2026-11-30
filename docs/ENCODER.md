@@ -981,11 +981,12 @@ N their total samples.
     them. That skips the noise estimate, escape search and grid detection, whose thresholds would
     otherwise move kept samples whenever the merged block lands near one (each time within the
     bounds below, but avoidably). It holds while:
-    - all of the block's kept samples come from one stored block, and the block hasn't grown
-      across a power of two: ⌊log₂ n⌋ ≤ ⌊log₂ n_stored⌋. Counts survive decoding exactly, so this
-      adds no threshold of its own, and every decision rests on at least half its block's
-      samples: a block grown from 100 to 10,000 samples by upserts is re-decided at 128, 256, …,
-      8,192, and in between its character can drift only so far before the next re-decision;
+    - all of the block's kept samples come from one stored block and are at least half of it,
+      and the block hasn't grown across a power of two: ⌊log₂ n⌋ ≤ ⌊log₂ n_stored⌋. Counts survive
+      decoding exactly, so these rules add no threshold of their own, and every held decision
+      rests on at least half its block's samples: a block grown from 100 to 10,000 samples by
+      upserts is re-decided at 128, 256, …, 8,192; after a deletion, as soon as new samples
+      outnumber the kept ones;
     - the decision is still admissible for the merged block: escapes within n/16; the bulk's index
       span within the `max_quantize_bits` budget; a power-of-two step no coarser than the
       guarantee allows (`min_quantize_bits`' bound when a noise floor could apply, else
@@ -994,10 +995,13 @@ N their total samples.
       scaled lattice's step when that is inside the tolerance);
     - there is no `target_bits_per_sample` (the group's target re-coarsens blocks anyway).
 
-    Otherwise, as for blocks of only new samples, it is decided afresh. Holding costs only bytes,
-    never error: a block whose new samples are noisier than its old keeps the finer step until the
-    next re-decision, so it is never larger than with the noise floor off. Re-encodes through the
-    public decode and encode don't hold anything (the exceptions above).
+    Otherwise, as for blocks of only new samples, it is decided afresh. Holding stays within the
+    guarantees but can differ from a fresh encode either way until the next re-decision: new
+    samples noisier than the old keep the old, finer step (more bytes, never more than at
+    `max_quantize_bits`); new samples cleaner than the old keep a step the noise floor coarsened
+    (more error than a fresh encode's on them, within `min_quantize_bits`' bound), even if the
+    block's times no longer meet the floor's cadence rule. Re-encodes through the public decode
+    and encode don't hold anything (the exceptions above).
   - **Error of kept samples:**
     - they are already points of the absolute grid (§5.5), so on the same or a finer step they
       come back bit for bit, however the merged block's min and max moved;
