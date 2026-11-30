@@ -2,9 +2,12 @@
 # Copyright (c) 2026 Garry Boyer
 """Time-axis and time-block verification checks for ``fluxcode.verify``."""
 
+import math
+
 import numpy as np
 
-from . import _format
+from . import _args, _format
+from ._sizing import TimeBlockSizing
 from ._verify_common import (
     MAX_REPORTED,
     TIME_SLACK,
@@ -13,6 +16,72 @@ from ._verify_common import (
     report_blocks,
 )
 from ._verify_decode import Decoded
+
+
+def ref_ticks_to_block_sizes(
+    ticks: np.ndarray, unit_code: int, sizing: TimeBlockSizing
+) -> np.ndarray:
+    """Pure-NumPy independent reference implementation of epoch-aligned block sizing.
+
+    Used by ``fluxcode.verify`` so it does not check Rust's block sizing against itself.
+    """
+    n = ticks.shape[0]
+    if n == 0:
+        return np.empty(0, dtype=np.int64)
+    if (ticks == _format.INT64_MIN).any():
+        raise ValueError("times contain NaT")
+    if n > 1:
+        dec = np.flatnonzero(ticks[1:] < ticks[:-1])
+        if dec.size:
+            raise _args.decrease_error(ticks, int(dec[0]) + 1)
+    durations = sorted(
+        {
+            _args.to_ticks(d, unit_code, "preferred_durations", duration=True)
+            for d in sizing.preferred_durations
+        }
+    )
+    if not durations or durations[0] <= 0:
+        raise ValueError("preferred_durations must be non-empty positive durations")
+
+    def bucket_counts(dur: int) -> np.ndarray:
+        buckets = ticks // dur
+        boundaries = np.flatnonzero(buckets[1:] != buckets[:-1]) + 1
+        starts = np.empty(boundaries.shape[0] + 2, dtype=np.int64)
+        starts[0] = 0
+        starts[1:-1] = boundaries
+        starts[-1] = n
+        return np.diff(starts)
+
+    max_len = int(sizing.max_block_len)
+    target = float(sizing.preferred_size)
+    best_counts: np.ndarray | None = None
+    best_score = math.inf
+    for dur in durations:
+        counts = bucket_counts(dur)
+        if int(counts.max()) > max_len:
+            continue
+        med = float(np.median(counts))
+        score = abs(math.log(med / target))
+        if score < best_score - 1e-12:
+            best_score = score
+            best_counts = counts
+    if best_counts is not None:
+        return best_counts
+    dur = durations[0]
+    counts = bucket_counts(dur)
+    while int(counts.max()) > max_len and dur >= 2:
+        dur //= 2
+        counts = bucket_counts(dur)
+    if int(counts.max()) <= max_len:
+        return counts
+    out: list[int] = []
+    for c in counts.tolist():
+        while c > max_len:
+            out.append(max_len)
+            c -= max_len
+        if c:
+            out.append(c)
+    return np.array(out, dtype=np.int64)
 
 
 def in_ranges(ticks: np.ndarray, ranges: np.ndarray) -> np.ndarray:

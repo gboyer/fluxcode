@@ -3,6 +3,8 @@
 """Compression effort policy and ``fluxcode_rs`` Rust backend loader."""
 
 import importlib
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Literal, NamedTuple, Protocol, cast
 
 import numpy as np
@@ -224,8 +226,8 @@ def _load_efforts() -> dict[int, Effort]:
     return out
 
 
-EFFORTS: dict[int, Effort] = _load_efforts()
-"""Mapping from ``effort`` (1..9) to its ``Effort`` policy (sourced from Rust)."""
+EFFORTS: Mapping[int, Effort] = MappingProxyType(_load_efforts())
+"""Read-only mapping from ``effort`` (1..9) to its ``Effort`` policy (from Rust)."""
 
 BYTE_PLANES_BIT: int = _rust.BYTE_PLANES_BIT
 BYTE_PLANES_MAX_SHARE: float = _rust.BYTE_PLANES_MAX_SHARE

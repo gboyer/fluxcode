@@ -50,7 +50,6 @@ from . import (
     _api,
     _args,
     _group,
-    _sizing,
     _verify_common,
     _verify_decode,
     _verify_times,
@@ -232,7 +231,7 @@ def encode_tagged(
                     f"series {tag!r}: block_sizes don't add up to its samples"
                 )
         elif isinstance(block_sizing, TimeBlockSizing):
-            sizes = _sizing.ticks_to_block_sizes(ticks, code, block_sizing)
+            sizes = _verify_times.ref_ticks_to_block_sizes(ticks, code, block_sizing)
         else:
             sizes = (
                 np.empty(0, np.int64)

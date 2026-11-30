@@ -2,10 +2,11 @@
 // Copyright (c) 2026 Garry Boyer
 //! Ergonomic, idiomatic Rust SDK facade for `fluxcode_core`.
 //!
-//! This module is the single source of truth for configuration validation, compression-effort
-//! policy, epoch-aligned time-block sizing, contiguous range detection, and high-level group
-//! operations. Both `fluxcode_rs` (Python/PyO3) and external Rust or FFI consumers build on these
-//! types and functions.
+//! This module is the single source of truth for compression-effort policy, epoch-aligned
+//! time-block sizing, contiguous range detection, delete-range normalization, and high-level
+//! group operations. `fluxcode_rs` (Python/PyO3) delegates decoding, container operations, effort
+//! policy, sizing, contiguous ranges, and delete-range normalization to this module, while
+//! external Rust and FFI consumers can build directly on the typed crate-root API.
 
 use std::ops::BitOr;
 use std::time::Duration;
@@ -814,7 +815,7 @@ pub fn contiguous_ranges(
         Some(g) => g as u64,
         None => {
             if cadence > 0 {
-                ((5u128 * u128::from(cadence)) / 2).max(1) as u64
+                ((5u128 * u128::from(cadence)) / 2).clamp(1, u128::from(u64::MAX)) as u64
             } else {
                 0
             }
@@ -1505,7 +1506,7 @@ pub fn update(
 }
 
 /// Validates, sorts, drops empty, and coalesces overlapping/adjacent `[start, end)` delete ranges.
-fn normalize_delete_ranges(ranges: &[(i64, i64)]) -> Result<Vec<(i64, i64)>, FluxError> {
+pub fn normalize_delete_ranges(ranges: &[(i64, i64)]) -> Result<Vec<(i64, i64)>, FluxError> {
     let mut non_empty = Vec::with_capacity(ranges.len());
     for (idx, &(start, end)) in ranges.iter().enumerate() {
         if start == INT64_MIN || end == INT64_MIN {

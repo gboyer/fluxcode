@@ -99,6 +99,8 @@ def ticks_to_block_sizes(
     """Computes epoch-aligned block sizes for a validated 1D int64 ``ticks`` array."""
     if ticks.ndim != 1:
         raise ValueError(f"times must be 1-D, got shape {ticks.shape}")
+    if ticks.shape[0] == 0:
+        return np.empty(0, dtype=np.int64)
     durations = np.array(
         sorted(
             {

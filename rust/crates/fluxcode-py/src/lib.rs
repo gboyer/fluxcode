@@ -8,9 +8,9 @@
 //! the GIL via `Python::detach`, delegates to `fluxcode_core`, and converts results back into
 //! Python objects.
 
-use fluxcode_core::api::{self, check_absolute_tolerance, Effort};
+use fluxcode_core::api::{self, check_absolute_tolerance, Effort, SplitOptions};
 use fluxcode_core::compress;
-use fluxcode_core::decoder::{self, DecodeError};
+use fluxcode_core::decoder::DecodeError;
 use fluxcode_core::encoder::EncodeParams;
 use fluxcode_core::grids::{tolerance_exponent, tolerance_step, NO_FLOOR_EXP};
 use fluxcode_core::group;
@@ -56,7 +56,7 @@ type DecodedGroupPy<'py> = (
 #[pyfunction]
 fn decode_group<'py>(py: Python<'py>, payload: &[u8]) -> PyResult<DecodedGroupPy<'py>> {
     let decoded = py
-        .detach(|| decoder::decode_group(payload))
+        .detach(|| api::decode_group(payload))
         .map_err(|err| decode_err_to_py(py, err))?;
     let values = PyArray1::from_vec(py, decoded.values);
     let times = decoded.times.map(|ticks| PyArray1::from_vec(py, ticks));
@@ -476,22 +476,14 @@ fn split_tagged_group<'py>(
     effort: u8,
     keep_tag: bool,
 ) -> PyResult<Vec<(String, Bound<'py, PyBytes>)>> {
-    let policy = Effort::new(effort)
-        .map_err(|e| PyValueError::new_err(e.to_string()))?
-        .policy();
+    let effort = Effort::new(effort).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let opts = SplitOptions { effort, keep_tag };
     let split = py
         .detach(|| {
             let filter_refs: Option<Vec<&str>> = tags
                 .as_ref()
                 .map(|v| v.iter().map(String::as_str).collect());
-            group::split_tagged_group(
-                payload,
-                filter_refs.as_deref(),
-                policy.layout,
-                policy.flush,
-                policy.zstd_levels,
-                keep_tag,
-            )
+            api::split_tagged(payload, filter_refs.as_deref(), &opts)
         })
         .map_err(|err| decode_err_to_py(py, err))?;
     Ok(split
@@ -510,20 +502,9 @@ fn slice_group_blocks<'py>(
     end_block: usize,
     effort: u8,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let policy = Effort::new(effort)
-        .map_err(|e| PyValueError::new_err(e.to_string()))?
-        .policy();
+    let effort = Effort::new(effort).map_err(|e| PyValueError::new_err(e.to_string()))?;
     let out = py
-        .detach(|| {
-            group::slice_group_blocks(
-                payload,
-                start_block,
-                end_block,
-                policy.layout,
-                policy.flush,
-                policy.zstd_levels,
-            )
-        })
+        .detach(|| api::slice_blocks(payload, start_block, end_block, effort))
         .map_err(|err| decode_err_to_py(py, err))?;
     Ok(PyBytes::new(py, &out))
 }
@@ -536,12 +517,10 @@ fn concat_groups<'py>(
     payloads: Vec<Bound<'py, PyBytes>>,
     effort: u8,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let policy = Effort::new(effort)
-        .map_err(|e| PyValueError::new_err(e.to_string()))?
-        .policy();
+    let effort = Effort::new(effort).map_err(|e| PyValueError::new_err(e.to_string()))?;
     let slices: Vec<&[u8]> = payloads.iter().map(|b| b.as_bytes()).collect();
     let out = py
-        .detach(|| group::concat_groups(&slices, policy.layout, policy.flush, policy.zstd_levels))
+        .detach(|| api::concat(&slices, effort))
         .map_err(|err| decode_err_to_py(py, err))?;
     Ok(PyBytes::new(py, &out))
 }
@@ -584,12 +563,14 @@ fn upsert_group<'py>(
             "delete_ranges_flat must have an even number of elements",
         ));
     }
-    let ranges: Vec<(i64, i64)> = ranges_flat
+    let raw_ranges: Vec<(i64, i64)> = ranges_flat
         .as_chunks::<2>()
         .0
         .iter()
         .map(|&[a, b]| (a, b))
         .collect();
+    let ranges = api::normalize_delete_ranges(&raw_ranges)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
     let sizing = match fixed_block_len {
         Some(bl) => group::BlockSizing::Fixed(bl),
         None => {
@@ -667,7 +648,7 @@ fn fluxcode_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(simd_path, m)?)?;
     // Version gate checked by `fluxcode/_compress.py` before loading this extension.
     m.add("INTERFACE_VERSION", INTERFACE_VERSION)?;
-    // Compression-policy constants mirrored in `fluxcode/_compress.py` and verified by tests.
+    // Compression-policy constants re-exported by `fluxcode/_compress.py`.
     m.add("FLUSH_MIN_DENSITY", compress::FLUSH_MIN_DENSITY)?;
     m.add("FLUSH_MIN_PLANE_BYTES", compress::FLUSH_MIN_PLANE_BYTES)?;
     m.add("SERIES_FLUSH_MIN_BYTES", compress::SERIES_FLUSH_MIN_BYTES)?;

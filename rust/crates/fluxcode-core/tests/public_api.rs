@@ -310,6 +310,12 @@ fn validation_errors() {
         5_000
     );
 
+    // Extreme cadence near 2^63 must saturate max_gap rather than wrap u64.
+    let extreme = [i64::MIN + 10, 0, i64::MAX - 10];
+    let ranges = contiguous_ranges(&extreme, None, None).unwrap();
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0], (i64::MIN + 1, i64::MAX));
+
     assert!(encode_group(&[], 10, &EncodeOptions::default()).is_err());
     assert!(encode_group(&[1.0], 0, &EncodeOptions::default()).is_err());
     assert!(encode_group(&[1.0], 1, &EncodeOptions::default().with_tolerance(-1.0)).is_err());

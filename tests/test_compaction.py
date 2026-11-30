@@ -323,6 +323,13 @@ def test_sizing_and_contiguous_ranges_validation():
 
     # Empty & 1-sample inputs
     assert fluxcode.time_block_sizes(np.empty(0, dtype="datetime64[ms]")).size == 0
+    assert (
+        fluxcode.time_block_sizes(
+            np.empty(0, dtype="datetime64[s]"),
+            TimeBlockSizing(preferred_durations=[np.timedelta64(500, "ms")]),
+        ).size
+        == 0
+    )
     assert fluxcode.contiguous_ranges(np.empty(0, dtype="datetime64[ms]")).shape == (
         0,
         2,

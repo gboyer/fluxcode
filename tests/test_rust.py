@@ -60,12 +60,19 @@ def test_interface_version_matches():
 
 
 def test_policy_constants_match():
-    """The Rust copies of the encoder's policy constants match ``fluxcode/_compress.py``."""
-    assert fluxcode_rs.FLUSH_MIN_DENSITY == _compress.FLUSH_MIN_DENSITY
-    assert fluxcode_rs.FLUSH_MIN_PLANE_BYTES == _compress.FLUSH_MIN_PLANE_BYTES
-    assert fluxcode_rs.SERIES_FLUSH_MIN_BYTES == _compress.SERIES_FLUSH_MIN_BYTES
-    assert fluxcode_rs.BYTE_PLANES_BIT == _compress.BYTE_PLANES_BIT
-    assert fluxcode_rs.BYTE_PLANES_MAX_SHARE == _compress.BYTE_PLANES_MAX_SHARE
+    """The Rust compression-policy constants match the documented values and ``_compress``."""
+    expected = {
+        "FLUSH_MIN_DENSITY": 16,
+        "FLUSH_MIN_PLANE_BYTES": 1024,
+        "SERIES_FLUSH_MIN_BYTES": 16384,
+        "BYTE_PLANES_BIT": 7,
+        "BYTE_PLANES_MAX_SHARE": 0.01,
+    }
+    for name, value in expected.items():
+        assert getattr(fluxcode_rs, name) == value
+        assert getattr(_compress, name) == value
+    with pytest.raises(TypeError):
+        _compress.EFFORTS[4] = _compress.EFFORTS[1]  # type: ignore[index]  # ty: ignore[invalid-assignment]
 
 
 def test_format_constants_match_reference_decoder():
