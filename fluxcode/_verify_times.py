@@ -62,7 +62,7 @@ def ref_ticks_to_block_sizes(
             continue
         med = float(np.median(counts))
         score = abs(math.log(med / target))
-        if score < best_score - 1e-12:
+        if score < best_score:
             best_score = score
             best_counts = counts
     if best_counts is not None:
