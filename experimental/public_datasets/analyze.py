@@ -513,15 +513,20 @@ def eval_fluxcode(
     block_len: int = 1000,
     blocks_per_group: int = 60,
     run_verify: bool = False,
+    effort: int = fluxcode.DEFAULT_EFFORT,
 ) -> dict[str, float | bool | int]:
     t0 = time.perf_counter()
-    groups, mins, maxs, _means = fluxcode.encode(
-        x, params, block_len=block_len, blocks_per_group=blocks_per_group, times=times
+    encoded = fluxcode.encode(
+        x, params, block_len=block_len, blocks_per_group=blocks_per_group, times=times,
+        effort=effort,
     )
     te = time.perf_counter() - t0
+    groups = encoded.payloads
+    mins = [g.block_min for g in encoded.groups]
+    maxs = [g.block_max for g in encoded.groups]
 
     t0 = time.perf_counter()
-    decoded = fluxcode.decode(groups)
+    decoded = [fluxcode.decode_group(g) for g in groups]
     td = time.perf_counter() - t0
 
     y = np.concatenate([d.values for d in decoded])
@@ -614,9 +619,10 @@ def main() -> None:
     # Warm up numba kernels once
     warm = np.linspace(0.0, 10.0, 2000, dtype=np.float64)
     warm_t = np.datetime64("2026-01-01T00:00", "ms") + np.arange(2000) * np.timedelta64(10, "ms")
-    for p in (Params(), Params(noise_floor_sigma=0), Params(noise_floor_sigma=0, grids="binary"), Params(effort=1), Params(effort=5)):
-        fluxcode.decode(fluxcode.encode(warm, p)[0])
-    fluxcode.decode(fluxcode.encode(warm, Params(time_error=0.05), times=warm_t)[0])
+    for p in (Params(), Params(noise_floor_sigma=0), Params(noise_floor_sigma=0, grids="binary")):
+        for effort in (1, 4, 5):
+            eval_fluxcode(warm, p, effort=effort)
+    eval_fluxcode(warm, Params(time_error=0.05), times=warm_t)
 
     lines: list[str] = []
 
@@ -632,12 +638,13 @@ def main() -> None:
          "byte-shuffling separates low mantissa bytes), `fc default` (`Params()`), `fc nf=0` (`noise_floor_sigma=0`), "
          "`fc bin nf=0` (`grids='binary', noise_floor_sigma=0`), plus exactness and worst block max error (% of block range).\n")
 
+    # (params, effort): effort is an encode argument, not a Params field.
     configs = {
-        "default": Params(),
-        "nf0": Params(noise_floor_sigma=0),
-        "bin_nf0": Params(noise_floor_sigma=0, grids="binary"),
-        "eff1": Params(effort=1),
-        "eff5": Params(effort=5),
+        "default": (Params(), fluxcode.DEFAULT_EFFORT),
+        "nf0": (Params(noise_floor_sigma=0), fluxcode.DEFAULT_EFFORT),
+        "bin_nf0": (Params(noise_floor_sigma=0, grids="binary"), fluxcode.DEFAULT_EFFORT),
+        "eff1": (Params(), 1),
+        "eff5": (Params(), 5),
     }
 
     groups_order: list[str] = []
@@ -664,7 +671,10 @@ def main() -> None:
             nan_pct = 100.0 * float(np.isnan(x).sum()) / n
             rz = raw_zstd_bps(x)
             bz = bshuf_zstd_bps(x)
-            res = {k: eval_fluxcode(x, p, run_verify=(args.verify and k in ("default", "nf0"))) for k, p in configs.items()}
+            res = {
+                k: eval_fluxcode(x, p, effort=eff, run_verify=(args.verify and k in ("default", "nf0")))
+                for k, (p, eff) in configs.items()
+            }
 
             for k in ("default", "nf0"):
                 if res[k]["verify_errs"]:

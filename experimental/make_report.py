@@ -481,7 +481,7 @@ def plot_rd(results, curves):
 
 
 def write_report(results):
-    clean_outputs(OUT, ("*.png", "*.svg", "codecs.html"), keep_prefix=("rate", "time", "historian-", "prune-", "public-"))  # the other scripts' pages and charts
+    clean_outputs(OUT, ("*.png", "*.svg", "codecs.html"), keep_prefix=("rate", "time", "historian-", "prune-", "public-", "series"))  # the other scripts' pages and charts
     body = []
 
     curves = curve_stats()

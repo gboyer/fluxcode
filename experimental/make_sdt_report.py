@@ -30,7 +30,7 @@ import matplotlib.ticker
 import numpy as np
 import zstandard
 from fluxcode import Params
-from fluxcode._encoder import NOISE_MIN_LEN
+from fluxcode.verify import NOISE_FLOOR_MIN_SAMPLES as NOISE_MIN_LEN
 
 from tslab.classic.gorilla import Gorilla
 from tslab.common.historian import (
@@ -55,13 +55,17 @@ RAW_BYTES = 16  # an int64 timestamp and a float64 value per point
 
 DEFAULT = Params()  # noise floor 0.25, as much of it as the archive's share of consecutive scans allows
 OFF = Params(noise_floor_sigma=0)
-DAY_START = np.datetime64(DAY_START_NS, "ns")
 
 
 def time_blocks(minutes):
+    # Fixed epoch-aligned windows (the retired encode_time_blocks): one preferred duration, so
+    # time_block_sizes buckets by it (epoch-aligned, so midnight-aligned); empty windows get no block.
+    sizing = fluxcode.TimeBlockSizing(preferred_durations=(np.timedelta64(minutes, "m"),))
+
     def encode(values, ticks, params):
-        return fluxcode.encode_time_blocks(values, ticks.view("datetime64[ns]"), params, start_time=DAY_START,
-                                           block_duration=np.timedelta64(minutes, "m")).payload
+        times = ticks.view("datetime64[ns]")
+        sizes = fluxcode.time_block_sizes(times, sizing)
+        return fluxcode.encode_blocks(values, sizes, params, times=times).payload
     return encode
 
 

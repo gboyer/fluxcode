@@ -393,7 +393,11 @@ sides inflate it (−9999 and 1e6 in one block left the rest within 0.000977 ins
   sets the step aren't escaped. No signal of the realistic corpus changes. Encode: +0.1–0.2 µs a
   block, more only on blocks the shortcut doesn't skip (the exact shortcut, 2026-11-29: +0.04 µs a
   block on the realistic corpus over the earlier trigger, +0.09 µs on outlier-heavy blocks, the same
-  bytes on the corpus; 19% of corpus blocks pass it to the full test).
+  bytes on the corpus; 19% of corpus blocks pass it to the full test). On the public datasets
+  (2026-11-30), 17 of 470 series × configuration results grew: blocks the old trigger skipped,
+  mostly UCI AirQuality's −200 missing-value codes, now escape them, and the rest of each block
+  takes the finer step: +2.8–19% bytes (AirQuality AH +3.3% at the default params), with RMSE
+  15–40% lower and the max error unchanged. Kept: escaping is decided by the full test alone.
 - ±inf are escaped values too (the 2-bit code has no room for both signs and an escape).
 
 ### 5.2 Noise floor
