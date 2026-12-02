@@ -374,7 +374,7 @@ impl Effort {
                 zstd_levels: &[3],
             },
             _ => EffortPolicy {
-                layout: ResidualLayout::PerSeries,
+                layout: ResidualLayout::BestPerSeries,
                 flush: true,
                 zstd_levels: &[3, 9],
             },

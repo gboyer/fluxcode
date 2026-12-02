@@ -412,10 +412,11 @@ fn gen_params(rng: &mut SplitMix64) -> (EncodeParams, ResidualLayout, bool, Vec<
         tolerance_exp: tolerance_exponent(abs_tol),
         tol_step: tolerance_step(abs_tol),
     };
-    let layout = match rng.range_usize(0, 3) {
+    let layout = match rng.range_usize(0, 4) {
         0 => ResidualLayout::Heuristic,
         1 => ResidualLayout::Best,
-        _ => ResidualLayout::PerSeries,
+        2 => ResidualLayout::PerSeries,
+        _ => ResidualLayout::BestPerSeries,
     };
     let flush = rng.bool(1, 2);
     let levels: Vec<i32> = match rng.range_usize(0, 4) {

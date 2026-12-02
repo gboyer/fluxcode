@@ -104,7 +104,8 @@ With both the noise floor and the target on, each block takes the coarser step.
      per-block metadata columns and after each dense residual plane (more than 1/16 of its bytes
      non-zero). Inside each residual plane of a tagged group, also end a zstd block at a series
      boundary whenever both sides are at least `SERIES_FLUSH_MIN_BYTES` (16 KiB).
-  3. **Order-0 entropy flushes** (multi-series tagged groups at efforts 5–9): track the running
+  3. **Order-0 entropy flushes** (multi-series tagged groups at efforts 5–9, gated by the same
+     `FLUSH_MIN_PLANE_BYTES` 1 KiB threshold so small groups stay unflushed): track the running
      byte histogram across consecutive series pieces inside `residual_planes` and end a zstd block
      before a piece whenever giving it its own order-0 table saves strictly more than
      `ENTROPY_FLUSH_PENALTY_BYTES` (64 bytes).
@@ -116,8 +117,8 @@ With both the noise floor and the target on, each block takes the coarser step.
 | 1 | heuristic | per-series heuristic | density flushed | 1 |
 | 2 | heuristic | per-series heuristic | density flushed | 3 |
 | 3–4 | best (uniform) | best (uniform) | density flushed | 3 |
-| 5–8 | best (uniform) | per-series trial (level 1) | entropy flushed (64 B) | 3 |
-| 9 | best (uniform) | per-series trial (level 1) | entropy flushed (64 B) | 3 and 9 |
+| 5–8 | best (uniform) | per-series trial (level 1) | entropy flushed (≥ 1 KiB) | 3 |
+| 9 | best (uniform) | best of per-series & uniform | entropy / density flushed | 3 and 9 |
 
 - **Heuristic layout:** byte planes if fewer than `BYTE_PLANES_MAX_SHARE` (1%) of zigzagged
   residuals reach 128, else bit planes. One compression. On multi-series tagged groups at efforts
@@ -125,23 +126,26 @@ With both the noise floor and the target on, each block takes the coarser step.
 - **Best layout (uniform):** both layouts across the whole group, the smaller kept. Ties go to byte
   planes (they decode faster). The heuristic's predicted winner runs first so it establishes a tight
   early-abort bound.
-- **Per-series trial (`per_series`, efforts 5–9 on multi-series tagged groups):** for each series of
+- **Per-series trial (`per_series`, efforts 5–8 on multi-series tagged groups):** for each series of
   at least `TRIAL_MIN_PLANE_BYTES` (64 plane bytes = 512 samples) with any non-zero residual, try
   both byte planes and bit planes at zstd level 1 (heuristic winner first with early-abort, ties to
   byte planes). All-zero-residual series take byte planes directly; shorter series fall back to the
-  per-series 1% heuristic. Combined with order-0 entropy flushing, this eliminates the mixed-channel
-  size penalty on heterogeneous tagged groups and makes effort 9 both smaller and faster than a
-  whole-group 2× sweep at zstd levels 3 and 9.
-- **Effort 9** compresses at both zstd levels and keeps the smaller (zstd 9 alone is larger on
-  about a fifth of block groups).
+  per-series 1% heuristic. Combined with gated order-0 entropy flushing, this substantially reduces
+  the mixed-channel size penalty on heterogeneous tagged groups. Because efforts 5–8 do not also
+  compress the uniform density-flushed layouts, an individual small or homogeneous tagged group can
+  occasionally come out slightly larger at effort 5–8 than at effort 4.
+- **Effort 9 (`best_per_series`)** compresses at both zstd levels 3 and 9 and keeps the smaller
+  (zstd 9 alone is larger on about a fifth of block groups). On multi-series tagged groups it tries
+  both the per-series entropy-flushed layout and both uniform density-flushed layouts (with
+  early-abort seeded from the per-series winner), so effort 9 is never larger than efforts 3–8.
 - **Tagged multi-series ordering (`encode_tagged`):** each series' blocks are encoded independently
   (so every series decodes bit-for-bit as it would alone). Before packing, series are ordered by
   `order`: `"shape"` (default: O(n) 17-bin histogram of zigzagged residual bit widths, sorted by
   `(p95, mean, tag)`), `"tag"` (bytewise UTF-8), or `"input"` (caller order).
 - **Ordering of sizes:**
   - no untagged block group grows from effort 3 to 9;
-  - no tagged block group grows from effort 5 to 9 (effort 9 tries zstd 3 and 9 on the same
-    per-series layout as efforts 5–8);
+  - no tagged block group grows from effort 3–4 or 5–8 to effort 9 (efforts 5–8 can occasionally be
+    larger than effort 4 on small or homogeneous tagged groups);
   - effort 1 uses zstd level 1 and efforts 1–2 compress one layout only.
 - **Efforts sharing settings** leave room for later strategies; their output may change when
   they get one.

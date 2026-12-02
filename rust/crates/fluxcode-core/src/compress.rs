@@ -51,28 +51,36 @@ pub enum ResidualLayout {
     /// Compress both uniform byte-plane and bit-plane layouts and keep the smaller frame.
     Best,
     /// On multi-series tagged groups, choose each series' layout via a zstd level-1 trial (with
-    /// `TRIAL_MIN_PLANE_BYTES` fallback to the heuristic) and place order-0 entropy flushes.
+    /// `TRIAL_MIN_PLANE_BYTES` fallback to the heuristic) and place gated order-0 entropy flushes.
     /// On untagged and single-series groups, behaves identically to `Best`.
     PerSeries,
+    /// On multi-series tagged groups, try both the `PerSeries` layout (entropy flushed) and both
+    /// uniform layouts (density flushed), keeping the smallest frame (guarantees never larger than
+    /// `Best` or `PerSeries`). On untagged and single-series groups, behaves identically to `Best`.
+    BestPerSeries,
 }
 
 impl ResidualLayout {
-    /// Parses a layout policy name (`"heuristic"`, `"best"`, or `"per_series"`).
+    /// Parses a layout policy name (`"heuristic"`, `"best"`, `"per_series"`, or
+    /// `"best_per_series"`).
     pub fn parse(name: &str) -> Result<Self, String> {
         match name {
             "heuristic" => Ok(ResidualLayout::Heuristic),
             "best" => Ok(ResidualLayout::Best),
             "per_series" => Ok(ResidualLayout::PerSeries),
+            "best_per_series" => Ok(ResidualLayout::BestPerSeries),
             _ => Err(format!("unknown layout {name:?}")),
         }
     }
 
-    /// Returns the canonical string name (`"heuristic"`, `"best"`, or `"per_series"`).
+    /// Returns the canonical string name (`"heuristic"`, `"best"`, `"per_series"`, or
+    /// `"best_per_series"`).
     pub const fn as_str(self) -> &'static str {
         match self {
             ResidualLayout::Heuristic => "heuristic",
             ResidualLayout::Best => "best",
             ResidualLayout::PerSeries => "per_series",
+            ResidualLayout::BestPerSeries => "best_per_series",
         }
     }
 }
@@ -340,6 +348,9 @@ impl EntropyFlusher {
 }
 
 /// Computes order-0 entropy flush offsets across a mixed-plane residual section.
+///
+/// Mirrors the density flush short-plane gate: when neither layout class has a residual plane of
+/// at least `FLUSH_MIN_PLANE_BYTES`, returns an empty vector so tiny groups stay unflushed.
 fn entropy_flush_points_mixed(
     body: &[u8],
     res_start: usize,
@@ -350,6 +361,9 @@ fn entropy_flush_points_mixed(
     penalty: usize,
 ) -> Vec<usize> {
     if p_byte == 0 && p_bit == 0 {
+        return vec![];
+    }
+    if SAMPLES_PER_PLANE_BYTE * p_byte < FLUSH_MIN_PLANE_BYTES && p_bit < FLUSH_MIN_PLANE_BYTES {
         return vec![];
     }
     let mut cuts = vec![res_start];
@@ -522,23 +536,21 @@ fn compress_frame(
     })
 }
 
-/// Compresses each `(byte_planes, body)` uniform candidate across all zstd `levels` and returns
-/// the smallest resulting block group (header + zstd frame).
-///
-/// Ties are broken deterministically regardless of candidate order: byte planes beat bit planes,
-/// and among equal layouts the earlier level in `levels` wins. Returns `Err` if `levels` is empty
-/// or libzstd fails.
-fn select_smallest_group(
+/// Like `select_smallest_group`, but starts with an existing `seed` best group (e.g., from a
+/// per-series candidate) so uniform candidates abort early whenever they cannot beat `seed`.
+fn select_smallest_group_seeded(
     shape: &GroupShape,
     candidates: &[(bool, &[u8])],
     flush: bool,
     levels: &[i32],
+    seed: Option<Vec<u8>>,
 ) -> Result<Vec<u8>, String> {
     // 1. Precompute each candidate's header, optional serialized series table, and density cuts.
     // 2. Sweep levels in the outer loop and layouts in the inner loop so fast, low-level frames
     //    establish tight `max_len` early-abort bounds before slower levels run.
     // 3. Assign each `(layout, level)` pair a deterministic tie-break rank (byte planes first,
-    //    then level index) so equal-size frames choose the same winner regardless of evaluation order.
+    //    then level index; a `seed` starts at rank `usize::MAX` so any strictly smaller candidate
+    //    wins while ties keep `seed`).
     let prepared: Vec<_> = candidates
         .iter()
         .map(|&(byte_planes, body)| {
@@ -556,14 +568,16 @@ fn select_smallest_group(
         .collect();
 
     // Tracks `(best_group_bytes, best_rank)`.
-    let mut best: Option<(Vec<u8>, usize)> = None;
+    let mut best: Option<(Vec<u8>, usize)> = seed.map(|g| (g, 0));
+    let rank_offset = usize::from(best.is_some());
     for (level_idx, &level) in levels.iter().enumerate() {
         for (byte_planes, body, header, prefix, cuts) in &prepared {
-            let rank = if *byte_planes {
-                level_idx
-            } else {
-                levels.len() + level_idx
-            };
+            let rank = rank_offset
+                + if *byte_planes {
+                    level_idx
+                } else {
+                    levels.len() + level_idx
+                };
             // Allow a tie only if this candidate has a strictly better (smaller) tie-break rank.
             let max_len = best.as_ref().map(|(group, best_rank)| {
                 if rank < *best_rank {
@@ -581,6 +595,21 @@ fn select_smallest_group(
     }
     best.map(|(group, _)| group)
         .ok_or_else(|| "no zstd levels".to_string())
+}
+
+/// Compresses each `(byte_planes, body)` uniform candidate across all zstd `levels` and returns
+/// the smallest resulting block group (header + zstd frame).
+///
+/// Ties are broken deterministically regardless of candidate order: byte planes beat bit planes,
+/// and among equal layouts the earlier level in `levels` wins. Returns `Err` if `levels` is empty
+/// or libzstd fails.
+fn select_smallest_group(
+    shape: &GroupShape,
+    candidates: &[(bool, &[u8])],
+    flush: bool,
+    levels: &[i32],
+) -> Result<Vec<u8>, String> {
+    select_smallest_group_seeded(shape, candidates, flush, levels, None)
 }
 
 /// Evaluates one series' residual slice `[a, b)` under the 1% wide-residual rule (`use_trial ==
@@ -777,7 +806,18 @@ pub fn pack(
         ResidualLayout::PerSeries if multi_series => {
             pack_per_series(shape, byte_body, true, true, flush, levels)
         }
-        ResidualLayout::Best | ResidualLayout::PerSeries => {
+        ResidualLayout::BestPerSeries if multi_series => {
+            let mixed = pack_per_series(shape, byte_body, true, true, flush, levels)?;
+            let bit_body = build_bit_body();
+            let (byte_cand, bit_cand) = ((true, byte_body), (false, bit_body.as_slice()));
+            let candidates = if flush && !predict_byte_planes() {
+                [bit_cand, byte_cand]
+            } else {
+                [byte_cand, bit_cand]
+            };
+            select_smallest_group_seeded(shape, &candidates, flush, levels, Some(mixed))
+        }
+        ResidualLayout::Best | ResidualLayout::PerSeries | ResidualLayout::BestPerSeries => {
             let bit_body = build_bit_body();
             let (byte_cand, bit_cand) = ((true, byte_body), (false, bit_body.as_slice()));
             // With flushes enabled, try the heuristic's predicted winner first so it sets a tight
@@ -995,6 +1035,7 @@ mod tests {
             ResidualLayout::Heuristic,
             ResidualLayout::Best,
             ResidualLayout::PerSeries,
+            ResidualLayout::BestPerSeries,
         ] {
             assert_eq!(ResidualLayout::parse(layout.as_str()).unwrap(), layout);
         }

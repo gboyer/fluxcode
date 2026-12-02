@@ -1,6 +1,6 @@
-# Tagged multi-series block groups: production results (2026-11-28)
+# Tagged multi-series block groups: production results (2026-12-02)
 
-Branch `series-report`. Rust codec (`fluxcode_rs` release build), AC power (`pmset -g batt`
+Branch `per-series-layout`. Rust codec (`fluxcode_rs` release build), AC power (`pmset -g batt`
 confirmed `AC Power`). Sizes are deterministic; timings are time-budgeted min (≥ 5 reps,
 ≥ 50 ms per measurement) with input dicts pre-built outside the timed loop. Script:
 `bench/multiseries.py`; raw numbers: `bench/MULTISERIES_results.json`.
@@ -8,18 +8,22 @@ confirmed `AC Power`). Sizes are deterministic; timings are time-budgeted min (�
 ## Production policy
 
 - **Wire format:** header flag bit 5 (`0x20`) = tagged group; 10-byte header with `num_series`
-  (`uint16`, `1..=65,535`); body opens with byte-planed `series_block_counts` (`uint16`) and
-  NUL-terminated unique UTF-8 tags (`1..=255` bytes). `time_starts` restarts at each series'
-  first block. Untagged groups are byte-for-byte unchanged.
+  (`uint16`, `1..=65,535`, header bit 0 MUST be `0`); body opens with byte-planed
+  `series_block_counts` (`uint16`), `series_layouts` (`ceil(num_series / 8)`-byte LSB-first bitmask
+  selecting byte vs. bit planes per series), and NUL-terminated unique UTF-8 tags (`1..=255` bytes).
+  `time_starts` restarts at each series' first block. Untagged groups are byte-for-byte unchanged.
 - **Series order:** `"shape"` (default: O(n) 17-bin residual bit-width histogram `(p95, mean, tag)`),
   `"tag"`, or `"input"`.
-- **Three-part flush policy (fixed constants, enabled at every effort level 1–9):**
-  1. Always flush a zstd block after the series table in tagged groups.
-  2. `FLUSH_MIN_PLANE_BYTES = 1024`: flush after metadata and each dense residual plane when a
-     plane is at least 1 KiB.
-  3. `SERIES_FLUSH_MIN_BYTES = 16384`: flush at series boundaries inside each residual plane
-     when both sides are at least 16 KiB.
-- **Layout heuristic (efforts 1–2):** unchanged `BYTE_PLANES_MAX_SHARE = 0.01`.
+- **Flush & layout policy by effort (multi-series tagged groups):**
+  - Always flush a zstd block after the series table.
+  - **Efforts 1–2:** per-series 1% wide-residual heuristic + density flushes (`FLUSH_MIN_PLANE_BYTES
+    = 1024`, `SERIES_FLUSH_MIN_BYTES = 16384`), zstd level 1 / 3.
+  - **Efforts 3–4 (default):** uniform best of byte vs. bit planes + density flushes, zstd level 3.
+  - **Efforts 5–8:** per-series zstd level-1 trial (`TRIAL_MIN_PLANE_BYTES = 64` fallback to 1%
+    rule, all-zero shortcut) + gated order-0 entropy flushes (`ENTROPY_FLUSH_PENALTY_BYTES = 64`,
+    planes ≥ 1 KiB), zstd level 3.
+  - **Effort 9:** best of the per-series entropy-flushed layout and both uniform density-flushed
+    layouts at zstd levels 3 & 9 (never larger than efforts 3–8).
 - **Zero-copy body assembly:** `write_body_from_series` writes directly from per-series encoded
   columns into the flat body buffer without an intermediate group-sized concatenation copy.
 - **Lazy `DecodedGroup.series()`:** returns a `Mapping[str, DecodedGroup]` view that slices
@@ -41,29 +45,28 @@ group by series order.
 | real-mixed | 39 | 2.93M | 3,163,874 | +1.0% | +1.2% | **+1.0%** |
 | appliances-8 | 8 | 152k | 68,655 | −1.1% | −1.1% | **−0.9%** |
 
-*(Note: `separate` here also benefits from the new effort-4 plane flushes, which shrank separate
-`plant-mix-exc-1d` by 6.3% and separate `hydraulic-10cyc` by 3.9% compared to the earlier unflushed
-baseline.)*
+## 2. Efforts 1, 2, 4, 5, 9 (tagged `shape` vs separate at same effort)
 
-## 2. Efforts 1, 2, 4 (tagged `shape` vs separate at same effort)
+| scenario | e1 size | e2 size | e4 size | e5 size | e9 size | e4 enc (sep / tag) | e5 enc (tag) | e9 enc (tag) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| plant-mix-1h | −5.3% | −5.2% | −5.0% | −4.9% | −4.9% | 11.27 / 10.90 ms | 13.36 ms | 31.61 ms |
+| plant-mix-1h-10m | −6.4% | −6.3% | −6.0% | −6.2% | −5.9% | 11.57 / 10.88 ms | 13.55 ms | 32.31 ms |
+| plant-mix-exc-1d | −2.6% | −2.3% | −1.2% | −2.1% | −2.1% | 60.96 / 72.98 ms | 72.75 ms | 256.65 ms |
+| sparse-1d | −71.1% | −71.2% | −71.0% | −70.9% | −71.8% | 10.02 / 4.60 ms | 4.59 ms | 6.36 ms |
+| hydraulic-10cyc | +0.1% | −0.1% | +4.1% | **−0.4%** | **−0.4%** | 6.03 / 6.56 ms | 7.25 ms | 14.71 ms |
+| plant+waveforms | −0.9% | −0.9% | −0.5% | −0.9% | −0.9% | 59.63 / 62.48 ms | 68.35 ms | 160.58 ms |
+| real-mixed | +0.2% | +0.1% | +1.0% | **−0.1%** | **−0.1%** | 57.78 / 62.96 ms | 66.52 ms | 156.13 ms |
+| appliances-8 | **−2.3%** | **−1.2%** | −0.9% | −1.0% | +0.3% | 1.76 / 1.89 ms | 2.27 ms | 7.13 ms |
 
-| scenario | e1 size | e2 size | e4 size | e1 enc (sep / tag) | e4 enc (sep / tag) |
-|---|---:|---:|---:|---:|---:|
-| plant-mix-1h | −5.3% | −5.2% | −5.0% | 7.51 / 7.83 ms | 10.18 / 9.63 ms |
-| plant-mix-1h-10m | −6.4% | −6.3% | −6.0% | 7.83 / 8.27 ms | 10.62 / 10.12 ms |
-| plant-mix-exc-1d | +1.3% | +1.3% | −1.2% | 27.84 / 35.22 ms | 46.67 / 58.37 ms |
-| sparse-1d | −71.6% | −71.5% | −71.0% | 7.95 / 3.98 ms | 9.14 / 4.07 ms |
-| hydraulic-10cyc | +2.6% | +1.3% | +4.1% | 4.43 / 5.05 ms | 5.04 / 5.73 ms |
-| plant+waveforms | −0.6% | −0.6% | −0.5% | 31.01 / 34.87 ms | 41.58 / 44.78 ms |
-| real-mixed | +0.5% | +0.4% | +1.0% | 30.17 / 34.45 ms | 39.64 / 44.90 ms |
-| appliances-8 | +9.6% | +10.1% | −0.9% | 1.25 / 1.37 ms | 1.63 / 1.81 ms |
-
-- At efforts 1–2 (non-default), the 1% wide-residual heuristic can pick bit planes on a mostly
-  smooth group containing a single noise channel (`appliances-8` +9.6% / +10.1%; see Open issues in
-  `docs/design/multi-series.md`). Default effort 4 tries both layouts and hits **−0.9%**.
-- On `plant-mix-exc-1d` (244 tags, 3.43M samples), removing the group-sized intermediate column
-  copy cut the tagged-vs-separate encode gap from ~45% to ~25% (58.4 vs 46.7 ms at effort 4;
-  35.2 vs 27.8 ms at effort 1).
+- At efforts 1–2, applying the 1% wide-residual rule per series fixes the old mixed-channel penalty
+  (`appliances-8` +9.6% / +10.1% → **−2.3% / −1.2%**; `hydraulic-10cyc` +2.6% / +1.3% → **+0.1% /
+  −0.1%**; `plant-mix-exc-1d` +1.3% → **−2.6% / −2.3%**).
+- At efforts 5–8, the per-series level-1 trial + gated order-0 entropy flush shrinks heterogeneous
+  sets (`hydraulic-10cyc` +4.1% → **−0.4%**, `real-mixed` +1.0% → **−0.1%**, `plant-mix-exc-1d`
+  −1.2% → **−2.1%**) with `TRIAL_MIN_PLANE_BYTES = 64` keeping `sparse-1d` at zero added encode time
+  (4.59 vs. 4.60 ms).
+- At effort 9, trying both per-series and uniform layouts guarantees no block group is ever larger
+  than effort 4 or effort 5.
 
 ## 3. Decode speed (effort 4, Rust, ms)
 

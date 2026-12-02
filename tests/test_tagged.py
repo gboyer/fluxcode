@@ -649,15 +649,16 @@ def test_mixed_series_layouts_all_efforts_and_ops():
         body = zstandard.ZstdDecompressor().decompress(enc.payload[10:])
         layout_byte = body[2 * len(series)]
         layouts = [bool((layout_byte >> s) & 1) for s in range(len(series))]
-        if effort in (1, 2, 5, 6, 7, 8, 9):
+        if effort in (1, 2, 5, 6, 7, 8):
             assert any(layouts) and not all(layouts), (
                 f"effort={effort} expected mixed layouts, got {layouts}"
             )
-        else:
+        elif effort in (3, 4):
             # Efforts 3–4 use uniform layout across all series.
             assert all(layouts) or not any(layouts), (
                 f"effort={effort} expected uniform layout, got {layouts}"
             )
+        # Effort 9 tries both mixed and uniform and keeps the smaller frame.
 
     # Lossless split_tagged (both keep_tag=False and keep_tag=True) on a mixed-plane group.
     mixed = fluxcode.encode_tagged(inputs, params, effort=5, order="input")
@@ -689,3 +690,38 @@ def test_mixed_series_layouts_all_efforts_and_ops():
         np.testing.assert_array_equal(
             d_cat.values, np.concatenate([alone["WIDE"].values, alone["WIDE"].values])
         )
+
+
+def test_small_tagged_groups_effort9_never_larger_than_4_or_5():
+    """Small heterogeneous and near-identical tagged groups keep short planes unflushed
+    at effort 5, and effort 9 is never larger than effort 4 or effort 5."""
+    rng = np.random.default_rng(2026)
+    params = fluxcode.Params(noise_floor_sigma=0.0)
+    for seed in range(12):
+        n = int(rng.integers(16, 120))
+        t = (T0 + np.arange(n) * NS).view("datetime64[ns]")
+        if seed % 2 == 0:
+            # Near-identical smooth series (worst case if entropy flush isn't gated).
+            base = np.round(10.0 + 0.05 * np.sin(np.linspace(0.0, 3.0, n)), 2)
+            series = {f"S{i}": base + (0.01 * i if i % 2 else 0.0) for i in range(6)}
+        else:
+            # Small heterogeneous mix of smooth, noisy, and constant series.
+            series = {
+                "SMOOTH": np.round(20.0 + 0.01 * np.arange(n), 2),
+                "WALK": np.cumsum(rng.normal(0.0, 1.0, n)),
+                "NOISE": rng.normal(0.0, 50.0, n),
+                "CONST": np.full(n, 3.14),
+            }
+        inputs = {
+            tag: fluxcode.SeriesInput(vals, t, [n]) for tag, vals in series.items()
+        }
+        e4 = fluxcode.encode_tagged(inputs, params, effort=4).payload
+        e5 = fluxcode.encode_tagged(inputs, params, effort=5).payload
+        e9 = fluxcode.encode_tagged(inputs, params, effort=9).payload
+        assert len(e9) <= len(e4), f"seed={seed}: e9={len(e9)} > e4={len(e4)}"
+        assert len(e9) <= len(e5), f"seed={seed}: e9={len(e9)} > e5={len(e5)}"
+        # All three decode identically in both decoders.
+        ref = fluxcode.decode_group(e4).values
+        for blob in (e5, e9):
+            np.testing.assert_array_equal(fluxcode.decode_group(blob).values, ref)
+            np.testing.assert_array_equal(ref_decode_group(blob).values, ref)

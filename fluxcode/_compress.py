@@ -215,9 +215,11 @@ class Effort(NamedTuple):
     Attributes:
         layout: ``"heuristic"`` (choose byte vs. bit planes from residual width, per
             series on multi-series tagged groups), ``"best"`` (compress both uniform
-            layouts and keep the smaller frame), or ``"per_series"`` (per-series zstd
-            level-1 trial + order-0 entropy flushing on multi-series tagged groups;
-            same as ``"best"`` on untagged and single-series groups).
+            layouts and keep the smaller frame), ``"per_series"`` (per-series zstd
+            level-1 trial + gated order-0 entropy flushing on multi-series tagged
+            groups; same as ``"best"`` on untagged and single-series groups), or
+            ``"best_per_series"`` (tries both ``"per_series"`` and uniform ``"best"``
+            on multi-series tagged groups and keeps the smaller frame).
         flush: Whether to end a zstd block after the metadata columns and each dense
             residual plane.
         zstd_levels: Tuple of zstd compression levels to try, keeping the smallest

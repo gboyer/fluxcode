@@ -43,8 +43,10 @@ random signal families with random `max_quantize_bits` and noise floor (24 M sam
 
 Baseline (historical pre-Rust ablation, before gated plane flushes moved to all efforts): 5.174 and
 4.009 bits/sample, encode 5.4 and 4.8 ns/sample, decode 1.7. **Note on what ships today:** in the
-current Rust codec, gated plane flushes (≥ 1 KiB) are enabled at every effort 1–9, so shipping
-efforts 3–8 all match the `5–8 (flushed)` row below, and shipping efforts 1–2 also include gated
+current Rust codec, gated plane flushes (≥ 1 KiB) are enabled at every effort 1–9, so on single
+series shipping efforts 3–8 all match the `5–8 (flushed)` row below (on multi-series tagged groups,
+efforts 5–8 add per-series layout selection and gated entropy flushing, and effort 9 tries both
+per-series and uniform layouts at zstd 3 & 9), and shipping efforts 1–2 also include gated
 plane flushes (see `bench/MULTISERIES_RESULTS.md` for current Rust timings). The table below is
 retained to show the relative effect of the heuristic layout, plane flushes, and zstd level 9:
 

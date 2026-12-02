@@ -3,7 +3,7 @@
 """Tagged multi-series block groups benchmark on mixed-sensor corpora (Rust codec).
 
 Compares, per scenario: one untagged block group per series vs one tagged group across
-series orders (input, tag, shape), effort levels (1, 2, 4), and encode/decode speed
+series orders (input, tag, shape), effort levels (1, 2, 4, 5, 9), and encode/decode speed
 (including lazy ``DecodedGroup.series()`` creation, single-tag lookup, and full split).
 Every scenario mixes sensor types (temperature, pressure, flow, level, valves,
 setpoints, status, analyzers, motor current, speed, vibration RMS and raw vibration
@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
+import zstandard
 
 import fluxcode
 from fluxcode import _compress
@@ -431,9 +432,11 @@ def run(sc: Scenario, min_reps: int) -> dict:
     for order in ("input", "tag", "shape"):
         g = enc_tagged(4, order).payload
         row[f"tagged_{order}"] = len(g)
-        row[f"tagged_{order}_byte_planes"] = bool(g[1] & 1)
+        # Effort 4 uses a uniform layout across all series; read bit 0 of series_layouts.
+        body = zstandard.ZstdDecompressor().decompress(g[10:])
+        row[f"tagged_{order}_byte_planes"] = bool(body[2 * len(sc.series)] & 1)
 
-    for effort in (1, 2, 4):
+    for effort in (1, 2, 4, 5, 9):
         key = f"e{effort}"
         g = enc_tagged(effort, "shape").payload
         row[f"{key}_tagged"] = len(g)
