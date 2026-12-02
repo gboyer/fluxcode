@@ -33,7 +33,7 @@ def default_error_per_point(n: int) -> float:
     return ERROR_AT_A_TENTH / (max(int(n), 1) / 10)
 
 
-NOISE_MIN_POINTS = 64
+NOISE_MIN_POINTS = 128
 """max_error's warning that it is below the noise needs this many points for the noise estimate."""
 
 
@@ -98,9 +98,10 @@ class Ranking:
 
     @property
     def noise(self) -> float:
-        """The input's white-noise σ, estimated (value units): each point's distance from its
-        neighbours' chord, its median scaled for normal noise; 0 unless at least 90% of the intervals
-        are one scan (an archive's aren't: its points look like noise but aren't; _noise.py)."""
+        """The input's white-noise σ, estimated in value units by fluxcode's shared Rust noise
+        estimator (12th-order differences with whiteness gating on regular cadences; 2nd divided
+        differences with a 90% single-scan cadence gate on irregular times; 0 for short series
+        under 128 points or irregular archives without a cadence; see _noise.py)."""
         return self._noise * self._span
 
     @property

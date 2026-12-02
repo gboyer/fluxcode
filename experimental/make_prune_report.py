@@ -742,8 +742,8 @@ def noise_section(noise):
              "false for historian archives where swinging door or a deadband retains points specifically because of "
              "their values. Even on a smooth tag, archived points pass white-noise tests just like raw scans and yield "
              "an apparent σ near CompDev. To prevent false triggers, the noise floor only runs when a block has a "
-             "regular cadence—at least 90% of intervals equal to one scan, using fluxcode's "
-             "<code>fluxcode._noise.cadence</code> check. The table evaluates the tags' swinging-door archives over 1 h "
+             "regular cadence—at least 90% of intervals equal to one scan, using fluxcode's shared Rust "
+             "cadence check. The table evaluates the tags' swinging-door archives over 1 h "
              "blocks across all days, showing archived points/h, the share of blocks activating the floor, and default "
              "prune points/h and RMSE over range against the 1 s scans (with and without <code>noise_floor</code>) "
              "alongside the archive's own RMSE. Tank level and valve are omitted because they only archive 2–5 points "
@@ -1435,11 +1435,12 @@ caps the worst block at 2.4–3.7× the average, and holds steady across samplin
 <p>Smooth signals decay quickly as you add points (k⁻²), random walks decay slowly (k⁻½), and white noise barely drops
 until almost every scan is kept. Without a noise floor, tightening θ just buys noise—at the default θ, noisy signals
 would retain nearly every scan (2,941/h on white noise, 2,705/h on motor current, and 2,933/h on quiet pyrometer hours).
-<code>fluxprune</code> avoids this by estimating white-noise σ in a single O(n) pass from the median distance of each
-scan to the chord connecting its neighbors, then judging remaining error above that floor using √(e² − σ²). With the
-floor on, those same noisy blocks drop to 18–22 points/h while smooth signals keep refining normally. Calibrated to
-36 points/h, the amortized rule with a noise floor ties the theoretical minimum mean RMSE (3.3%) at half the median
-error (0.95% vs. 1.7%).</p>
+<code>fluxprune</code> avoids this by delegating to <code>fluxcode</code>'s shared Rust white-noise estimator
+(12th-order differences with whiteness gating and lower-subband fallback on regular cadences, or 2nd divided
+differences on irregular cadences), then judging remaining error above that floor using √(e² − σ²). With the
+floor on, noisy blocks drop from thousands of points/h down to a few dozen while smooth signals keep refining
+normally. Calibrated to 36 points/h, the amortized rule with a noise floor ties the theoretical minimum mean RMSE
+(3.3%) at roughly half the median error.</p>
 <p>Two caveats matter in practice. First, correlated noise (like flow with a 5 s time constant sampled at 1 s) partly
 looks like real signal at fast scan rates, making point counts more sensitive to sampling rate. Second, historian
 archives produced by swinging door or deadband filtering have value-dependent timestamps that fool white-noise

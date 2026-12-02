@@ -107,9 +107,12 @@ keeps a point because of its value, and on a smooth tag its points pass tests of
 as raw scans do (temperature: σ read as 3x the scans' noise, about the CompDev, and the floor then
 doubled the error). That can't be told from the values, only from the times, so irregular timestamps
 only run the noise floor when they have a regular cadence: at least 90% of intervals within one
-scan, using the exact same cadence check as `fluxcode`. Gaps, skipped scans and moderate clock
-jitter keep it; an archive, or times jittered by more than half a scan, get none (`noise` 0). For
-an archive on a regular grid (resampled), pass `noise_floor=False`.
+scan, using the exact same cadence check as `fluxcode`. Short series (< 128 regular samples, or
+fewer than 254 single-scan triplets on irregular times) return `0`. On irregular/gapped timestamps,
+plain white noise keeps the floor, while strongly curved or spiky signals may conservatively return
+`0` under the 2nd-difference lag-1 whiteness gate. An archive, or times jittered by more than half
+a scan, get none (`noise` 0). For an archive on a regular grid (resampled), pass
+`noise_floor=False`.
 
 On the report's corpus (1 h blocks, 1 s scans), at `error_per_point=0.0015` the noise-dominated
 signals keep a fraction of the points (white noise 95 → 11 per hour, motor current 67 → 12, the quiet tank level 77 → 19, vibration

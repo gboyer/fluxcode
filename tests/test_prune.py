@@ -385,6 +385,44 @@ def test_noise_matches_fluxcode_and_rejects_smooth():
     assert rank(t[:64], x[:64]).noise == 0.0
 
 
+def test_noise_long_nan_and_epoch_float_times():
+    """Regression tests for long/leading/dense NaN runs and Unix-epoch float64 timestamps."""
+    rng = np.random.default_rng(99)
+    n = 3600
+    t_int = np.arange(n, dtype=np.int64)
+    x = 50.0 + rng.normal(0, 2.0, n)
+
+    # Long interior NaN runs (100..400 and 100..700) preserve the noise estimate
+    for end in (400, 700):
+        gapped = x.copy()
+        gapped[100:end] = np.nan
+        assert rank(t_int, gapped).noise == pytest.approx(2.0, rel=0.1)
+
+    # Leading NaN / Inf run preserves the noise estimate
+    leading = x.copy()
+    leading[:200] = np.inf
+    assert rank(t_int, leading).noise == pytest.approx(2.0, rel=0.1)
+
+    # Every-second-sample NaN leaves no valid 12th/2nd diffs -> 0.0
+    dense = x.copy()
+    dense[::2] = np.nan
+    assert rank(t_int, dense).noise == 0.0
+
+    # Jittered times + long NaN run preserves the noise estimate
+    t_jit = np.cumsum(rng.uniform(0.6, 1.4, n))
+    gapped_jit = x.copy()
+    gapped_jit[100:700] = np.nan
+    assert rank(t_jit, gapped_jit).noise == pytest.approx(2.0, rel=0.12)
+
+    # Unix-epoch float64 timestamps (1.7e9 + i*0.1) still take the regular 12th-diff path
+    t_epoch = 1.7e9 + np.arange(n, dtype=np.float64) * 0.1
+    sine_noisy = 10.0 * np.sin(2 * np.pi * np.arange(n) / 20.0) + rng.normal(0, 1.0, n)
+    assert rank(t_epoch, sine_noisy).noise == pytest.approx(
+        rank(t_int, sine_noisy).noise, rel=1e-12
+    )
+    assert rank(t_epoch, sine_noisy).noise == pytest.approx(1.0, rel=0.1)
+
+
 def test_no_noise_floor_without_a_cadence():
     """Irregular times (an archive: points kept for their values) get no noise floor."""
     rng = np.random.default_rng(8)

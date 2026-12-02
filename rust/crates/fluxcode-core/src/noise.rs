@@ -24,7 +24,7 @@ use std::f64::consts::PI;
 use std::sync::LazyLock;
 
 use crate::extreme_magnitudes::{ldexp, pow2_exact, prescale, SCALE_LIMIT};
-use crate::format::CODE_ON_GRID;
+use crate::format::{CODE_NAN, CODE_ON_GRID};
 use crate::time::{detect_scan_interval, CADENCE_SHARE};
 
 /// Ratio of standard deviation to mean absolute deviation for a Gaussian distribution
@@ -1264,7 +1264,7 @@ pub fn estimate_series_noise(samples: &[f64], ticks: &[i64]) -> (f64, f64) {
             held.push(x);
             last_finite = x;
         } else {
-            codes.push(0);
+            codes.push(CODE_NAN);
             held.push(last_finite);
         }
     }
@@ -1610,16 +1610,45 @@ mod tests {
             "expected sine rejected, got rho={r_sine}"
         );
 
-        // Non-finite gap is masked safely without producing NaN.
-        let mut with_nan = noise_vals.clone();
-        for x in &mut with_nan[100..110] {
+        // Non-finite gaps (long interior, leading, inf, dense, and jittered + long gap) are masked.
+        let n_long = 3600;
+        let long_vals: Vec<f64> = (0..n_long).map(|_| 50.0 + 2.0 * rng.normal()).collect();
+        let long_ticks: Vec<i64> = (0..n_long as i64).map(|i| i * 1_000_000).collect();
+
+        let mut long_nan = long_vals.clone();
+        for x in &mut long_nan[100..700] {
             *x = f64::NAN;
         }
-        let (s_nan, r_nan) = estimate_series_noise(&with_nan, &reg_ticks);
-        assert!(r_nan > NOISE_GATE);
+        let (s_long, r_long) = estimate_series_noise(&long_nan, &long_ticks);
+        assert!(r_long > NOISE_GATE);
+        assert!((s_long - 2.0).abs() < 0.2, "long NaN gap got {s_long}");
+
+        let mut lead_nan = long_vals.clone();
+        for x in &mut lead_nan[0..200] {
+            *x = f64::INFINITY;
+        }
+        let (s_lead, r_lead) = estimate_series_noise(&lead_nan, &long_ticks);
+        assert!(r_lead > NOISE_GATE);
+        assert!((s_lead - 2.0).abs() < 0.2, "leading Inf gap got {s_lead}");
+
+        let mut dense_nan = long_vals.clone();
+        for i in (0..n_long).step_by(2) {
+            dense_nan[i] = f64::NAN;
+        }
+        let (s_dense, _) = estimate_series_noise(&dense_nan, &long_ticks);
+        assert_eq!(s_dense, 0.0, "every-second-sample NaN should return 0");
+
+        let mut jit_ticks = Vec::with_capacity(n_long);
+        let mut t_acc: i64 = 0;
+        for _ in 0..n_long {
+            jit_ticks.push(t_acc);
+            t_acc += 800_000 + (rng.uniform() * 400_000.0) as i64;
+        }
+        let (s_jit_nan, r_jit_nan) = estimate_series_noise(&long_nan, &jit_ticks);
+        assert!(r_jit_nan > NOISE_GATE);
         assert!(
-            (s_nan - s_untimed).abs() < 0.1,
-            "got {s_nan} vs {s_untimed}"
+            (s_jit_nan - 2.0).abs() < 0.25,
+            "jittered + long NaN gap got {s_jit_nan}"
         );
 
         // Short series (< 128) returns (0, 0).
