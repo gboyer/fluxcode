@@ -108,30 +108,29 @@ as raw scans do (temperature: σ read as 3x the scans' noise, about the CompDev,
 doubled the error). That can't be told from the values, only from the times, so irregular timestamps
 only run the noise floor when they have a regular cadence: at least 90% of intervals within one
 scan, using the exact same cadence check as `fluxcode`. Short series (< 128 regular samples, or
-fewer than 254 single-scan triplets on irregular times) return `0`. On irregular/gapped timestamps,
-plain white noise keeps the floor, while strongly curved or spiky signals may conservatively return
-`0` under the 2nd-difference lag-1 whiteness gate. An archive, or times jittered by more than half
-a scan, get none (`noise` 0). For an archive on a regular grid (resampled), pass
-`noise_floor=False`.
+fewer than 254 single-scan triplets on irregular times) return `0`. Dense scattered non-finite
+samples (roughly >= 20% random NaNs, or every 4th sample NaN, leaving too few unmasked windows)
+also return `0`, whereas contiguous gaps and <= 10% random NaNs preserve the estimate. On
+irregular/gapped timestamps, plain white noise keeps the floor, while strongly curved or spiky
+signals may conservatively return `0` under the 2nd-difference lag-1 whiteness gate. An archive,
+or times jittered by more than half a scan, get none (`noise` 0). For an archive on a regular grid
+(resampled), pass `noise_floor=False`.
 
 On the report's corpus (1 h blocks, 1 s scans), at `error_per_point=0.0015` the noise-dominated
-signals keep a fraction of the points (white noise 95 → 11 per hour, motor current 67 → 12, the quiet tank level 77 → 19, vibration
-47 → 18) and smooth or quantized ones the same (temperature, tank level, valve, totalizer, sine), for
+signals keep a fraction of the points (white noise 95 → 12 per hour, motor current 67 → 12, the quiet tank level 77 → 11, vibration
+47 → 15) and smooth or quantized ones the same (temperature, tank level, valve, totalizer, sine), for
 0-10% more RMSE against the scans. On pure noise (120 hours), the kept lines are closer to the signal
-under it on average (0.26σ against 0.33σ RMSE; the worst hour 0.48σ against 0.38σ, where the lines
+under it on average (0.28σ against 0.33σ RMSE; the worst hour 0.50σ against 0.38σ, where the lines
 from the required minimum and maximum lean on the few points left). Calibrated to the same total
-(36 per hour), it reaches the least mean RMSE possible for it, with half the median error of the rule
-without the floor. Its cost is the sampling rate: correlated noise (a time constant of a few scans)
-reads partly as signal at 1 s and as noise at 10 s, so such a signal keeps fewer points per hour at
-10 s (flow: 0.14x; without the floor 0.82x). With the floor, a lower `error_per_point` no longer
-buys noise, which is what makes the default's low rate usable: without the floor, at the default,
-white noise keeps 2,941 of 3,600 points per hour and motor current 2,705; with it 18 and 22.
-Noise-dominated signals level off at what their content needs (white noise 17 per hour even at 1e-8), and only
-signals with structure at finer scales keep more. Narrow spikes on the noise (a pyrometer's hot
-items, about 10 s wide) are cheap in a time-weighted RMSE with or without the floor: a lower
-`error_per_point` (the default: every peak within 7 °C, 236 points per busy hour and 22 per quiet
-one) or a
-`max_error` of a few σ keeps them. Scoring against a smoothed copy instead (Savitzky-Golay, a running
+(36 per hour), it reaches the least mean RMSE possible for it, with roughly half the median error of
+the rule without the floor. Its cost is the sampling rate: correlated noise (a time constant of a few
+scans) reads partly as signal at 1 s and as noise at 10 s, so such a signal keeps fewer points per
+hour at 10 s. With the floor, a lower `error_per_point` no longer buys noise, which is what makes
+the default's low rate usable: without the floor, at the default, white noise keeps 2,941 of 3,600
+points per hour and motor current 2,705; with it 23 and 21. Noise-dominated signals level off at
+what their content needs, and only signals with structure at finer scales keep more. Narrow spikes
+on the noise (a pyrometer's hot items, about 10 s wide) are cheap in a time-weighted RMSE with or
+without the floor: a lower `error_per_point` (the default) or a `max_error` of a few σ keeps them. Scoring against a smoothed copy instead (Savitzky-Golay, a running
 median) was measured and not adopted: it keeps as many points on noise (a line through noisy samples
 is no closer to a smooth curve), needs a window, and shaves narrow peaks.
 

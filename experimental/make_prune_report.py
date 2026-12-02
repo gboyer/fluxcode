@@ -1438,9 +1438,9 @@ would retain nearly every scan (2,941/h on white noise, 2,705/h on motor current
 <code>fluxprune</code> avoids this by delegating to <code>fluxcode</code>'s shared Rust white-noise estimator
 (12th-order differences with whiteness gating and lower-subband fallback on regular cadences, or 2nd divided
 differences on irregular cadences), then judging remaining error above that floor using √(e² − σ²). With the
-floor on, noisy blocks drop from thousands of points/h down to a few dozen while smooth signals keep refining
-normally. Calibrated to 36 points/h, the amortized rule with a noise floor ties the theoretical minimum mean RMSE
-(3.3%) at roughly half the median error.</p>
+floor on, noise-dominated blocks drop from thousands of points/h to roughly 20–40 points/h (white noise, motor
+current, quiet level, vibration) while mixed signal+noise streams keep what their underlying structure needs and
+smooth signals keep refining normally.</p>
 <p>Two caveats matter in practice. First, correlated noise (like flow with a 5 s time constant sampled at 1 s) partly
 looks like real signal at fast scan rates, making point counts more sensitive to sampling rate. Second, historian
 archives produced by swinging door or deadband filtering have value-dependent timestamps that fool white-noise

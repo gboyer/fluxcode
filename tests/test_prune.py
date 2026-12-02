@@ -414,13 +414,16 @@ def test_noise_long_nan_and_epoch_float_times():
     gapped_jit[100:700] = np.nan
     assert rank(t_jit, gapped_jit).noise == pytest.approx(2.0, rel=0.12)
 
-    # Unix-epoch float64 timestamps (1.7e9 + i*0.1) still take the regular 12th-diff path
-    t_epoch = 1.7e9 + np.arange(n, dtype=np.float64) * 0.1
+    # Unix-epoch float64 timestamps (1.7e9 + i*dt) still take the regular 12th-diff path
+    # even at 1 kHz (dt = 0.001, where float64 ULP is ~2.4e-4 of a step).
     sine_noisy = 10.0 * np.sin(2 * np.pi * np.arange(n) / 20.0) + rng.normal(0, 1.0, n)
-    assert rank(t_epoch, sine_noisy).noise == pytest.approx(
-        rank(t_int, sine_noisy).noise, rel=1e-12
-    )
-    assert rank(t_epoch, sine_noisy).noise == pytest.approx(1.0, rel=0.1)
+    expected_sigma = rank(t_int, sine_noisy).noise
+    assert expected_sigma == pytest.approx(1.0, rel=0.1)
+    for dt in (0.1, 0.001):
+        t_epoch = 1.7e9 + np.arange(n, dtype=np.float64) * dt
+        assert rank(t_epoch, sine_noisy).noise == pytest.approx(
+            expected_sigma, rel=1e-12
+        )
 
 
 def test_no_noise_floor_without_a_cadence():

@@ -29,7 +29,7 @@ def noise(tau: np.ndarray, y: np.ndarray) -> float:
     y_arr = np.ascontiguousarray(y, dtype=np.float64)
     dt = np.diff(tau)
     med_dt = float(np.median(dt))
-    if med_dt > 0.0 and bool(np.all(np.abs(dt - med_dt) <= 1e-4 * med_dt)):
+    if med_dt > 0.0 and bool(np.all(np.abs(dt - med_dt) <= 1e-3 * med_dt)):
         ticks: np.ndarray | None = None
     else:
         ticks = np.ascontiguousarray(np.round(tau * (TICKS / tau[-1])), dtype=np.int64)
