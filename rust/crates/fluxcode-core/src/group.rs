@@ -8,7 +8,7 @@
 //! - Binary splicing of replacement/appended blocks into an existing compressed block group
 //!   while copying untouched blocks verbatim at the byte level.
 
-use crate::bitpacking::{to_byte_planes, write_escaped_values, zigzag};
+use crate::bitpacking::{to_byte_planes, to_byte_planes_mixed, write_escaped_values, zigzag};
 use crate::body::{
     copy_block_ranges, pack_body, splice_body, write_body, write_body_from_series, BlockSlice,
     EncodedTimeColumns,
@@ -794,19 +794,8 @@ pub fn splice_group(
         check_spliced_order(parsed, old_tc, &sizes, &starts, &is_new, &new_last_ticks)?;
     }
 
-    let has_time = parsed.has_time();
-    let converted_old_body;
-    let old_body_slice: &[u8] = if parsed.header.byte_planes {
-        &parsed.body
-    } else {
-        converted_old_body = to_byte_planes(
-            &parsed.body,
-            num_old_blocks,
-            parsed.layout.total_plane_bytes(),
-            has_time,
-        );
-        &converted_old_body
-    };
+    let old_body_cow = normalized_byte_plane_body(parsed);
+    let old_body_slice: &[u8] = &old_body_cow;
 
     let old_starts = old_time_columns.as_ref().map(|tc| tc.starts.as_slice());
     let (mut body, layout) = splice_body(
@@ -838,10 +827,10 @@ pub fn splice_group(
     }
 
     // A tagged group keeps its (single) series' tag; its block count follows the update.
-    let series = parsed.series.as_ref().map(|t| SeriesTable {
-        tags: t.tags.clone(),
-        block_counts: vec![num_blocks],
-    });
+    let series = parsed
+        .series
+        .as_ref()
+        .map(|t| SeriesTable::new(t.tags.clone(), vec![num_blocks]));
     let payload = pack_body(
         body,
         &layout,
@@ -1110,10 +1099,10 @@ pub fn encode_tagged_group(
     let mut block_max = Vec::with_capacity(num_blocks);
     let mut block_mean = Vec::with_capacity(num_blocks);
     let mut all_start_times = timed.then(|| Vec::with_capacity(num_blocks));
-    let mut table = SeriesTable {
-        tags: Vec::with_capacity(series.len()),
-        block_counts: Vec::with_capacity(series.len()),
-    };
+    let mut table = SeriesTable::new(
+        Vec::with_capacity(series.len()),
+        Vec::with_capacity(series.len()),
+    );
     for &idx in &series_order {
         let (v, t) = &encoded[idx];
         all_block_flags.extend_from_slice(&v.block_flags);
@@ -1214,9 +1203,30 @@ fn read_parsed_time_metadata(parsed: &ParsedGroup) -> Result<TimeMetadata, Decod
     })
 }
 
-/// Normalizes a `ParsedGroup`'s body to byte-planes (zero-copy when already byte-planed).
+/// Normalizes a `ParsedGroup`'s body to canonical byte-planes (zero-copy when already byte-planed).
 fn normalized_byte_plane_body<'a>(parsed: &'a ParsedGroup) -> std::borrow::Cow<'a, [u8]> {
-    if parsed.header.byte_planes {
+    if let Some(table) = parsed.series.as_ref() {
+        if table.byte_planes.iter().all(|&b| b) {
+            std::borrow::Cow::Borrowed(&parsed.body)
+        } else if table.byte_planes.iter().all(|&b| !b) {
+            std::borrow::Cow::Owned(to_byte_planes(
+                &parsed.body,
+                parsed.block_sizes.len(),
+                parsed.layout.total_plane_bytes(),
+                parsed.has_time(),
+            ))
+        } else {
+            let bounds = table.plane_bounds(&parsed.layout.plane_byte_offsets);
+            std::borrow::Cow::Owned(to_byte_planes_mixed(
+                &parsed.body,
+                parsed.block_sizes.len(),
+                parsed.layout.total_plane_bytes(),
+                parsed.has_time(),
+                &bounds,
+                &table.byte_planes,
+            ))
+        }
+    } else if parsed.header.byte_planes {
         std::borrow::Cow::Borrowed(&parsed.body)
     } else {
         std::borrow::Cow::Owned(to_byte_planes(
@@ -1302,10 +1312,7 @@ pub fn split_tagged_group(
         };
         let (out_body, out_layout) = copy_block_ranges(&[slice], has_time);
         let tag = table.tags[idx].clone();
-        let series_table = keep_tag.then(|| SeriesTable {
-            tags: vec![tag.clone()],
-            block_counts: vec![num_blocks],
-        });
+        let series_table = keep_tag.then(|| SeriesTable::new(vec![tag.clone()], vec![num_blocks]));
         let out_payload = pack_body(
             out_body,
             &out_layout,
@@ -1371,10 +1378,10 @@ pub fn slice_group_blocks(
         .map(|&s| s as usize)
         .sum();
     let (out_body, out_layout) = copy_block_ranges(&[slice], has_time);
-    let series_table = parsed.series.as_ref().map(|t| SeriesTable {
-        tags: t.tags.clone(),
-        block_counts: vec![num_blocks],
-    });
+    let series_table = parsed
+        .series
+        .as_ref()
+        .map(|t| SeriesTable::new(t.tags.clone(), vec![num_blocks]));
     pack_body(
         out_body,
         &out_layout,
@@ -1509,10 +1516,7 @@ pub fn concat_groups(
     }
 
     let (out_body, out_layout) = copy_block_ranges(&slices, has_time);
-    let series_table = first_tag.map(|t| SeriesTable {
-        tags: vec![t.to_string()],
-        block_counts: vec![total_blocks],
-    });
+    let series_table = first_tag.map(|t| SeriesTable::new(vec![t.to_string()], vec![total_blocks]));
     pack_body(
         out_body,
         &out_layout,
@@ -1920,6 +1924,7 @@ pub fn upsert_group(
             &touched_ids,
             &mut all_vals,
             parsed.header.byte_planes,
+            parsed.series.as_ref(),
             true,
             &parsed.escaped_values,
             &parsed.escape_offsets,
@@ -2186,10 +2191,10 @@ pub fn upsert_group(
     check_group_counts(total_blocks, total_samples, None).map_err(err)?;
 
     let (out_body, out_layout) = copy_block_ranges(&slices, true);
-    let series_table = parsed.series.as_ref().map(|t| SeriesTable {
-        tags: t.tags.clone(),
-        block_counts: vec![total_blocks],
-    });
+    let series_table = parsed
+        .series
+        .as_ref()
+        .map(|t| SeriesTable::new(t.tags.clone(), vec![total_blocks]));
     let out_payload = pack_body(
         out_body,
         &out_layout,

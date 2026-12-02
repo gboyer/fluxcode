@@ -382,21 +382,25 @@ def test_corrupt_series_tables_are_rejected():
     def counts(body):
         body[0] = 2  # series A claims 2 blocks: counts add up to 3
 
+    def bad_layout_pad(body):
+        body[4] |= 0x04  # bit 2 is padding for 2 series
+
     def dup(body):
-        body[4 + 2] = ord("A")  # "A\0B\0" -> "A\0A\0"
+        body[5 + 2] = ord("A")  # "A\0B\0" -> "A\0A\0"
 
     def empty_tag(body):
-        body[4] = 0  # "\0\0B\0" -> empty first tag
+        body[5] = 0  # "\0\0B\0" -> empty first tag
 
     def bad_utf8(body):
-        body[4] = 0xFF  # invalid UTF-8 byte in first tag
+        body[5] = 0xFF  # invalid UTF-8 byte in first tag
 
     def unterminated(body):
-        del body[4:]
+        del body[5:]
         body.extend(b"A" * 300)
 
     for edit, msg in [
         (counts, "add up"),
+        (bad_layout_pad, "padding"),
         (dup, "twice|unique"),
         (empty_tag, "1 to 255|empty"),
         (bad_utf8, "UTF-8"),
@@ -406,6 +410,15 @@ def test_corrupt_series_tables_are_rejected():
         for decode in (fluxcode.decode_group, ref_decode_group):
             with pytest.raises(ValueError, match=msg):
                 decode(bad)
+
+    # Tagged group header must not set GROUP_FLAG_BYTE_PLANES (bit 0)
+    bad_flags = bytearray(enc.payload)
+    bad_flags[1] |= _format.GROUP_FLAG_BYTE_PLANES
+    with pytest.raises(ValueError, match="byte_planes"):
+        _format.unpack_header(bytes(bad_flags))
+    for decode in (fluxcode.decode_group, ref_decode_group):
+        with pytest.raises(ValueError, match="byte_planes"):
+            decode(bytes(bad_flags))
 
     # num_series == 0 with bit 5 set
     no_series = bytearray(enc.payload)
@@ -570,3 +583,109 @@ def test_upsert_end_time_guard():
     assert fluxcode.decode_group(enc.payload).values.size == 3
     with pytest.raises(ValueError, match="end_time"):
         fluxcode.upsert(enc.payload, [4.0], [end], end_time=end)
+
+
+def test_mixed_series_layouts_all_efforts_and_ops():
+    """Heterogeneous tagged groups choose mixed per-series layouts at efforts 1–2 and 5–9,
+    match the pure-Python reference decoder, and survive split_tagged and concat."""
+    rng = np.random.default_rng(77)
+    n = 4096
+    # Narrow-residual decimal ramp -> strongly prefers byte planes.
+    narrow = np.round(20.0 + 0.01 * np.sin(np.linspace(0.0, 8.0, n)), 2)
+    # Wide-residual unfloored random walk -> strongly prefers bit planes.
+    wide = np.cumsum(rng.normal(0.0, 1.0, n))
+    # Constant all-zero-residual series -> takes byte planes via all-zero shortcut.
+    const = np.full(n, 42.5)
+    # Short series (< TRIAL_MIN_PLANE_BYTES * 8 = 512 samples) -> takes heuristic fallback.
+    short_wide = np.cumsum(rng.normal(0.0, 1.0, 120))
+    # Empty series (0 blocks).
+    empty = np.empty(0, dtype=np.float64)
+
+    series = {
+        "NARROW": narrow,
+        "WIDE": wide,
+        "CONST": const,
+        "SHORT_WIDE": short_wide,
+        "EMPTY": empty,
+    }
+    sizes = {
+        "NARROW": [1024, 1024, 1024, 1024],
+        "WIDE": [1024, 1024, 1024, 1024],
+        "CONST": [1024, 1024, 1024, 1024],
+        "SHORT_WIDE": [120],
+        "EMPTY": [],
+    }
+    times = {
+        tag: (T0 + np.arange(arr.shape[0]) * NS).view("datetime64[ns]")
+        for tag, arr in series.items()
+    }
+    params = fluxcode.Params(noise_floor_sigma=0.0)
+    inputs = _inputs(series, sizes, times)
+
+    alone = {
+        tag: fluxcode.decode_group(
+            fluxcode.encode_blocks(arr, sizes[tag], params, times=times[tag]).payload
+        )
+        for tag, arr in series.items()
+    }
+
+    for effort in range(1, 10):
+        enc = fluxcode.encode_tagged(inputs, params, effort=effort, order="input")
+        # Header bit 0 must be 0 on tagged groups.
+        assert not _format.unpack_header(enc.payload).byte_planes
+        # Both Rust and pure-Python reference decoders must agree and match solo encodes.
+        dec_rs = fluxcode.decode_group(enc.payload)
+        dec_py = ref_decode_group(enc.payload)
+        np.testing.assert_array_equal(dec_rs.values, dec_py.values)
+        assert dec_rs.times is not None and dec_py.times is not None
+        np.testing.assert_array_equal(dec_rs.times, dec_py.times)
+        assert dec_rs.tags == dec_py.tags
+        for tag, part in dec_rs.series().items():
+            np.testing.assert_array_equal(part.values, alone[tag].values)
+            if part.times is not None:
+                np.testing.assert_array_equal(part.times, alone[tag].times)
+
+        # Inspect series_layouts bitmask in the decompressed series table.
+        body = zstandard.ZstdDecompressor().decompress(enc.payload[10:])
+        layout_byte = body[2 * len(series)]
+        layouts = [bool((layout_byte >> s) & 1) for s in range(len(series))]
+        if effort in (1, 2, 5, 6, 7, 8, 9):
+            assert any(layouts) and not all(layouts), (
+                f"effort={effort} expected mixed layouts, got {layouts}"
+            )
+        else:
+            # Efforts 3–4 use uniform layout across all series.
+            assert all(layouts) or not any(layouts), (
+                f"effort={effort} expected uniform layout, got {layouts}"
+            )
+
+    # Lossless split_tagged (both keep_tag=False and keep_tag=True) on a mixed-plane group.
+    mixed = fluxcode.encode_tagged(inputs, params, effort=5, order="input")
+    for keep_tag in (False, True):
+        parts = fluxcode.split_tagged(mixed.payload, keep_tag=keep_tag, effort=5)
+        assert set(parts) == set(series)
+        for tag, blob in parts.items():
+            d_rs = fluxcode.decode_group(blob)
+            d_py = ref_decode_group(blob)
+            np.testing.assert_array_equal(d_rs.values, alone[tag].values)
+            np.testing.assert_array_equal(d_py.values, alone[tag].values)
+            if keep_tag:
+                assert d_rs.tags == (tag,)
+            else:
+                assert d_rs.tags is None
+        # Concatenating consecutive non-overlapping chunks split from mixed groups works cleanly.
+        later_times = {
+            tag: (T0 + (n + np.arange(arr.shape[0])) * NS).view("datetime64[ns]")
+            for tag, arr in series.items()
+        }
+        mixed_later = fluxcode.encode_tagged(
+            _inputs(series, sizes, later_times), params, effort=5, order="input"
+        )
+        parts_later = fluxcode.split_tagged(
+            mixed_later.payload, keep_tag=keep_tag, effort=5
+        )
+        wide_twice = fluxcode.concat([parts["WIDE"], parts_later["WIDE"]], effort=5)
+        d_cat = fluxcode.decode_group(wide_twice)
+        np.testing.assert_array_equal(
+            d_cat.values, np.concatenate([alone["WIDE"].values, alone["WIDE"].values])
+        )

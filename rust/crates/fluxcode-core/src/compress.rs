@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Garry Boyer
-//! Compression policy: residual layout selection, density-based zstd block flushing, and
-//! early-aborted candidate framing.
+//! Compression policy: residual layout selection (uniform and per-series), density- and
+//! entropy-based zstd block flushing, and early-aborted candidate framing.
 
-use crate::bitpacking::{to_bit_planes, wide_residual_fraction, write_body};
-use crate::format::{BlockColumns, GroupShape, BIT_PLANES, SAMPLES_PER_PLANE_BYTE};
+use std::sync::OnceLock;
+
+use crate::bitpacking::{
+    pack_mixed_residuals, to_bit_planes, wide_residual_fraction, wide_residual_slice, write_body,
+};
+use crate::format::{
+    BlockColumns, GroupShape, BIT_PLANES, RESIDUAL_BYTES_PER_PLANE_BYTE, SAMPLES_PER_PLANE_BYTE,
+};
+use crate::planes;
 use zstd_safe::zstd_sys::ZSTD_EndDirective::{self, ZSTD_e_end, ZSTD_e_flush};
 use zstd_safe::{CCtx, CParameter, InBuffer, OutBuffer};
 
@@ -21,6 +28,14 @@ pub const SERIES_FLUSH_MIN_BYTES: usize = 16_384;
 pub const BYTE_PLANES_BIT: u32 = 7;
 /// Maximum fraction of wide residuals for which the heuristic chooses byte planes over bit planes.
 pub const BYTE_PLANES_MAX_SHARE: f64 = 0.01;
+/// Minimum plane-byte length (64 × 8 = 512 samples, 1 KiB of residuals) for a series to run the
+/// per-series zstd level-1 layout trial; shorter series fall back to the 1% wide-residual rule.
+pub const TRIAL_MIN_PLANE_BYTES: usize = 64;
+/// Zstd compression level used for per-series residual layout trials.
+pub const TRIAL_ZSTD_LEVEL: i32 = 1;
+/// Minimum order-0 entropy savings (in bytes) required for a series piece inside a residual plane to
+/// trigger an entropy-based zstd block flush.
+pub const ENTROPY_FLUSH_PENALTY_BYTES: usize = 64;
 
 /// Chunk size (in bytes) for inner non-zero-byte summation when measuring plane density.
 /// Keeping each inner sum bounded by 4096 allows auto-vectorization in `u32` lanes without overflow.
@@ -30,61 +45,78 @@ const DENSITY_CHUNK_BYTES: usize = 4096;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResidualLayout {
     /// Choose byte planes when fewer than `BYTE_PLANES_MAX_SHARE` of residuals reach
-    /// `2^BYTE_PLANES_BIT`, otherwise choose bit planes (one layout compressed).
+    /// `2^BYTE_PLANES_BIT`, otherwise choose bit planes (one layout compressed; applied per series
+    /// on multi-series tagged groups).
     Heuristic,
-    /// Compress both byte-plane and bit-plane layouts and keep the smaller frame.
+    /// Compress both uniform byte-plane and bit-plane layouts and keep the smaller frame.
     Best,
+    /// On multi-series tagged groups, choose each series' layout via a zstd level-1 trial (with
+    /// `TRIAL_MIN_PLANE_BYTES` fallback to the heuristic) and place order-0 entropy flushes.
+    /// On untagged and single-series groups, behaves identically to `Best`.
+    PerSeries,
 }
 
 impl ResidualLayout {
-    /// Parses a layout policy name (`"heuristic"` or `"best"`), returning `Err` for unknown names.
+    /// Parses a layout policy name (`"heuristic"`, `"best"`, or `"per_series"`).
     pub fn parse(name: &str) -> Result<Self, String> {
         match name {
             "heuristic" => Ok(ResidualLayout::Heuristic),
             "best" => Ok(ResidualLayout::Best),
+            "per_series" => Ok(ResidualLayout::PerSeries),
             _ => Err(format!("unknown layout {name:?}")),
         }
     }
 
-    /// Returns the canonical string name (`"heuristic"` or `"best"`).
+    /// Returns the canonical string name (`"heuristic"`, `"best"`, or `"per_series"`).
     pub const fn as_str(self) -> &'static str {
         match self {
             ResidualLayout::Heuristic => "heuristic",
             ResidualLayout::Best => "best",
+            ResidualLayout::PerSeries => "per_series",
         }
     }
 }
 
-/// Computes byte offsets in `body` where zstd blocks should be flushed.
+// ======================================================================================
+// Plane density & order-0 entropy flush placement
+// ======================================================================================
+
+/// Returns `true` when strictly more than `1 / FLUSH_MIN_DENSITY` of `plane`'s bytes are non-zero.
+fn is_dense_plane(plane: &[u8]) -> bool {
+    // Sum non-zero bytes in 4096-byte chunks so LLVM auto-vectorizes the inner loop in u32 lanes
+    // without widening every byte to usize.
+    let nonzero_bytes: usize = plane
+        .chunks(DENSITY_CHUNK_BYTES)
+        .map(|chunk| chunk.iter().map(|&byte| (byte != 0) as u32).sum::<u32>() as usize)
+        .sum();
+    nonzero_bytes * FLUSH_MIN_DENSITY > plane.len()
+}
+
+/// Computes byte offsets in a uniform `body` where zstd blocks should be flushed.
 ///
 /// Returns an empty vector when `shape.num_plane_bytes == 0` or when a single residual plane is
 /// shorter than `FLUSH_MIN_PLANE_BYTES`. Otherwise places a flush right after the metadata/time
 /// prefix, flushes at series boundaries inside each residual plane when both sides are at least
-/// `SERIES_FLUSH_MIN_BYTES`, and flushes after every residual plane whose non-zero byte density
-/// exceeds `1 / FLUSH_MIN_DENSITY`.
+/// `SERIES_FLUSH_MIN_BYTES`, and flushes after every dense residual plane.
 fn flush_points(body: &[u8], shape: &GroupShape, byte_planes: bool) -> Vec<usize> {
-    // Flushing after metadata and after each dense residual plane lets zstd build separate
-    // Huffman/FSE tables for planes with distinct symbol distributions while coalescing sparse
-    // high-order planes into a single block.
     let num_plane_bytes = shape.num_plane_bytes;
     if num_plane_bytes == 0 {
         return vec![];
     }
     let start = shape.residual_start();
-    let (plane_bytes, num_planes) = if byte_planes {
-        (SAMPLES_PER_PLANE_BYTE * num_plane_bytes, 2)
+    let (plane_bytes, num_planes, unit) = if byte_planes {
+        (
+            SAMPLES_PER_PLANE_BYTE * num_plane_bytes,
+            2,
+            SAMPLES_PER_PLANE_BYTE,
+        )
     } else {
-        (num_plane_bytes, BIT_PLANES)
+        (num_plane_bytes, BIT_PLANES, 1)
     };
     if plane_bytes < FLUSH_MIN_PLANE_BYTES {
         return vec![];
     }
     let mut points = vec![start];
-    let unit = if byte_planes {
-        SAMPLES_PER_PLANE_BYTE
-    } else {
-        1
-    };
     for plane_idx in 0..num_planes {
         let plane_start = start + plane_idx * plane_bytes;
         let plane_end = plane_start + plane_bytes;
@@ -99,17 +131,256 @@ fn flush_points(body: &[u8], shape: &GroupShape, byte_planes: bool) -> Vec<usize
                 }
             }
         }
-        // Sum non-zero bytes in 4096-byte chunks so LLVM auto-vectorizes the inner loop in u32
-        // lanes without widening every byte to usize.
-        let nonzero_bytes = body[plane_start..plane_end]
-            .chunks(DENSITY_CHUNK_BYTES)
-            .map(|chunk| chunk.iter().map(|&byte| (byte != 0) as u32).sum::<u32>() as usize)
-            .sum::<usize>();
-        if nonzero_bytes * FLUSH_MIN_DENSITY > plane_bytes {
+        if is_dense_plane(&body[plane_start..plane_end]) {
             points.push(plane_end);
         }
     }
     points
+}
+
+/// Computes density-based flush offsets for a mixed-plane residual section (`p_byte` byte-plane
+/// groups followed by `p_bit` bit-plane groups).
+fn density_flush_points_mixed(
+    body: &[u8],
+    res_start: usize,
+    series_bounds: &[(usize, usize)],
+    series_byte_planes: &[bool],
+    p_byte: usize,
+    p_bit: usize,
+) -> Vec<usize> {
+    if p_byte == 0 && p_bit == 0 {
+        return vec![];
+    }
+    let byte_plane_len = SAMPLES_PER_PLANE_BYTE * p_byte;
+    if byte_plane_len < FLUSH_MIN_PLANE_BYTES && p_bit < FLUSH_MIN_PLANE_BYTES {
+        return vec![];
+    }
+    let mut points = vec![res_start];
+    let mut pos = res_start;
+    for (want_byte, section_p) in [(true, p_byte), (false, p_bit)] {
+        if section_p == 0 {
+            continue;
+        }
+        let (num_planes, unit) = if want_byte {
+            (2, SAMPLES_PER_PLANE_BYTE)
+        } else {
+            (BIT_PLANES, 1)
+        };
+        let plane_len = unit * section_p;
+        if plane_len < FLUSH_MIN_PLANE_BYTES {
+            pos += num_planes * plane_len;
+            continue;
+        }
+        // Collect interior series-boundary byte offsets within this layout class.
+        let mut class_cuts = Vec::new();
+        if plane_len >= 2 * SERIES_FLUSH_MIN_BYTES {
+            let mut acc = 0usize;
+            for (&(a, b), &is_byte) in series_bounds.iter().zip(series_byte_planes) {
+                if is_byte == want_byte {
+                    if acc > 0 {
+                        class_cuts.push(acc);
+                    }
+                    acc += unit * (b - a);
+                }
+            }
+        }
+        for _ in 0..num_planes {
+            let plane_end = pos + plane_len;
+            if !class_cuts.is_empty() {
+                let mut last = pos;
+                for &rel in &class_cuts {
+                    let cut = pos + rel;
+                    if cut - last >= SERIES_FLUSH_MIN_BYTES
+                        && plane_end - cut >= SERIES_FLUSH_MIN_BYTES
+                    {
+                        points.push(cut);
+                        last = cut;
+                    }
+                }
+            }
+            if is_dense_plane(&body[pos..plane_end]) {
+                points.push(plane_end);
+            }
+            pos = plane_end;
+        }
+    }
+    points
+}
+
+/// Precomputed `c * log2(c)` lookup table for counts `0..=4096`, shared across threads.
+fn nlog2n_table() -> &'static [f64; 4097] {
+    static TABLE: OnceLock<[f64; 4097]> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut t = [0.0f64; 4097];
+        for (c, slot) in t.iter_mut().enumerate().skip(1) {
+            let cf = c as f64;
+            *slot = cf * cf.log2();
+        }
+        t
+    })
+}
+
+/// Evaluates `c * log2(c)` using the static lookup table for small counts.
+#[inline(always)]
+fn nlog2n(c: u64, table: &[f64; 4097]) -> f64 {
+    if (c as usize) < table.len() {
+        table[c as usize]
+    } else {
+        let cf = c as f64;
+        cf * cf.log2()
+    }
+}
+
+/// Incremental order-0 entropy tracker that decides whether a new piece of bytes should start a
+/// fresh zstd block (paying `penalty` bytes for a new Huffman table).
+struct EntropyFlusher {
+    table: &'static [f64; 4097],
+    count: [u32; 256],
+    total: u64,
+    sum_nlog2n: f64,
+}
+
+impl EntropyFlusher {
+    fn new() -> Self {
+        Self {
+            table: nlog2n_table(),
+            count: [0; 256],
+            total: 0,
+            sum_nlog2n: 0.0,
+        }
+    }
+
+    /// Feeds `piece` into the current run. Returns `true` if splitting before `piece` saves
+    /// strictly more than `penalty` bytes of order-0 entropy, resetting the run to `piece`.
+    fn push(&mut self, piece: &[u8], penalty: usize) -> bool {
+        if piece.is_empty() {
+            return false;
+        }
+        let mut hist = [0u32; 256];
+        let mut seen = [0u8; 256];
+        let mut distinct = 0usize;
+
+        if piece.len() >= 1024 {
+            // 4-way interleaved tables avoid store-forwarding stalls on repeated bytes, and
+            // all-zero 8-byte words skip the histogram completely.
+            let mut four = [[0u32; 256]; 4];
+            let mut zeros = 0u32;
+            let (words, rest) = piece.as_chunks::<8>();
+            for &word in words {
+                let v = u64::from_le_bytes(word);
+                if v == 0 {
+                    zeros += 8;
+                    continue;
+                }
+                four[0][v as u8 as usize] += 1;
+                four[1][(v >> 8) as u8 as usize] += 1;
+                four[2][(v >> 16) as u8 as usize] += 1;
+                four[3][(v >> 24) as u8 as usize] += 1;
+                four[0][(v >> 32) as u8 as usize] += 1;
+                four[1][(v >> 40) as u8 as usize] += 1;
+                four[2][(v >> 48) as u8 as usize] += 1;
+                four[3][(v >> 56) as u8 as usize] += 1;
+            }
+            for &b in rest {
+                four[0][b as usize] += 1;
+            }
+            for x in 0..256 {
+                hist[x] = four[0][x] + four[1][x] + four[2][x] + four[3][x];
+            }
+            hist[0] += zeros;
+            for (x, &c) in hist.iter().enumerate() {
+                if c != 0 {
+                    seen[distinct] = x as u8;
+                    distinct += 1;
+                }
+            }
+        } else {
+            for &b in piece {
+                let slot = &mut hist[b as usize];
+                if *slot == 0 {
+                    seen[distinct] = b;
+                    distinct += 1;
+                }
+                *slot += 1;
+            }
+        }
+
+        let symbols = &seen[..distinct];
+        let mut own = 0.0f64;
+        let mut merged = self.sum_nlog2n;
+        for &sym in symbols {
+            let h = u64::from(hist[sym as usize]);
+            let r = u64::from(self.count[sym as usize]);
+            own += nlog2n(h, self.table);
+            merged += nlog2n(r + h, self.table) - nlog2n(r, self.table);
+        }
+
+        let n = piece.len() as u64;
+        let total = self.total;
+        let cut = total > 0 && piece.len() >= penalty && {
+            let bits_merged = nlog2n(total + n, self.table) - merged;
+            let bits_apart =
+                (nlog2n(total, self.table) - self.sum_nlog2n) + (nlog2n(n, self.table) - own);
+            bits_merged - bits_apart > 8.0 * penalty as f64
+        };
+
+        if cut {
+            self.count = hist;
+            self.total = n;
+            self.sum_nlog2n = own;
+        } else {
+            for &sym in symbols {
+                self.count[sym as usize] += hist[sym as usize];
+            }
+            self.total += n;
+            self.sum_nlog2n = merged;
+        }
+        cut
+    }
+}
+
+/// Computes order-0 entropy flush offsets across a mixed-plane residual section.
+fn entropy_flush_points_mixed(
+    body: &[u8],
+    res_start: usize,
+    series_bounds: &[(usize, usize)],
+    series_byte_planes: &[bool],
+    p_byte: usize,
+    p_bit: usize,
+    penalty: usize,
+) -> Vec<usize> {
+    if p_byte == 0 && p_bit == 0 {
+        return vec![];
+    }
+    let mut cuts = vec![res_start];
+    let mut flusher = EntropyFlusher::new();
+    let mut pos = res_start;
+    for (want_byte, section_p) in [(true, p_byte), (false, p_bit)] {
+        if section_p == 0 {
+            continue;
+        }
+        let (num_planes, unit) = if want_byte {
+            (2, SAMPLES_PER_PLANE_BYTE)
+        } else {
+            (BIT_PLANES, 1)
+        };
+        let mut piece_lens = Vec::new();
+        for (&(a, b), &is_byte) in series_bounds.iter().zip(series_byte_planes) {
+            if is_byte == want_byte && b > a {
+                piece_lens.push(unit * (b - a));
+            }
+        }
+        for _ in 0..num_planes {
+            for &len in &piece_lens {
+                if flusher.push(&body[pos..pos + len], penalty) {
+                    cuts.push(pos);
+                }
+                pos += len;
+            }
+        }
+    }
+    cuts.push(pos);
+    cuts
 }
 
 thread_local! {
@@ -251,8 +522,8 @@ fn compress_frame(
     })
 }
 
-/// Compresses each `(byte_planes, body)` candidate across all zstd `levels` and returns the
-/// smallest resulting block group (header + zstd frame).
+/// Compresses each `(byte_planes, body)` uniform candidate across all zstd `levels` and returns
+/// the smallest resulting block group (header + zstd frame).
 ///
 /// Ties are broken deterministically regardless of candidate order: byte planes beat bit planes,
 /// and among equal layouts the earlier level in `levels` wins. Returns `Err` if `levels` is empty
@@ -263,7 +534,7 @@ fn select_smallest_group(
     flush: bool,
     levels: &[i32],
 ) -> Result<Vec<u8>, String> {
-    // 1. Precompute each candidate's 8-byte header and optional density-based flush cuts.
+    // 1. Precompute each candidate's header, optional serialized series table, and density cuts.
     // 2. Sweep levels in the outer loop and layouts in the inner loop so fast, low-level frames
     //    establish tight `max_len` early-abort bounds before slower levels run.
     // 3. Assign each `(layout, level)` pair a deterministic tie-break rank (byte planes first,
@@ -276,14 +547,18 @@ fn select_smallest_group(
             } else {
                 vec![]
             };
-            (byte_planes, body, shape.header(byte_planes), cuts)
+            let prefix = shape.series.as_ref().map_or_else(Vec::new, |table| {
+                let uniform = vec![byte_planes; table.tags.len()];
+                table.to_bytes_with_layouts(&uniform)
+            });
+            (byte_planes, body, shape.header(byte_planes), prefix, cuts)
         })
         .collect();
 
     // Tracks `(best_group_bytes, best_rank)`.
     let mut best: Option<(Vec<u8>, usize)> = None;
     for (level_idx, &level) in levels.iter().enumerate() {
-        for (byte_planes, body, header, cuts) in &prepared {
+        for (byte_planes, body, header, prefix, cuts) in &prepared {
             let rank = if *byte_planes {
                 level_idx
             } else {
@@ -297,9 +572,7 @@ fn select_smallest_group(
                     group.len() - 1
                 }
             });
-            if let Some(group) =
-                compress_frame(header, &shape.series_table, body, cuts, level, max_len)?
-            {
+            if let Some(group) = compress_frame(header, prefix, body, cuts, level, max_len)? {
                 if max_len.is_none_or(|limit| group.len() <= limit) {
                     best = Some((group, rank));
                 }
@@ -310,11 +583,163 @@ fn select_smallest_group(
         .ok_or_else(|| "no zstd levels".to_string())
 }
 
+/// Evaluates one series' residual slice `[a, b)` under the 1% wide-residual rule (`use_trial ==
+/// false`) or a zstd level-1 trial with `TRIAL_MIN_PLANE_BYTES` fallback (`use_trial == true`).
+///
+/// Returns `true` for 2 byte planes, `false` for 16 bit planes.
+fn choose_series_layout(
+    low_plane: &[u8],
+    high_plane: &[u8],
+    a: usize,
+    b: usize,
+    use_trial: bool,
+    trial_buf: &mut Vec<u8>,
+) -> Result<bool, String> {
+    let n = b - a;
+    if n == 0 {
+        return Ok(true);
+    }
+    let lo = &low_plane[SAMPLES_PER_PLANE_BYTE * a..SAMPLES_PER_PLANE_BYTE * b];
+    let hi = &high_plane[SAMPLES_PER_PLANE_BYTE * a..SAMPLES_PER_PLANE_BYTE * b];
+    let (wide, all_zero) = wide_residual_slice(lo, hi, BYTE_PLANES_BIT);
+    if all_zero {
+        return Ok(true);
+    }
+    let rule_prefers_byte =
+        (wide as f64) < BYTE_PLANES_MAX_SHARE * (SAMPLES_PER_PLANE_BYTE * n) as f64;
+    if !use_trial || n < TRIAL_MIN_PLANE_BYTES {
+        return Ok(rule_prefers_byte);
+    }
+
+    // Run the rule's predicted winner first so it sets a tight `max_len` early-abort bound for the
+    // runner-up. Ties favor byte planes.
+    let order = if rule_prefers_byte {
+        [true, false]
+    } else {
+        [false, true]
+    };
+    let mut best_len: Option<usize> = None;
+    let mut best_is_byte = true;
+    let mut cuts = Vec::with_capacity(BIT_PLANES);
+    for is_byte in order {
+        trial_buf.clear();
+        let (num_planes, plane_len) = if is_byte {
+            trial_buf.extend_from_slice(lo);
+            trial_buf.extend_from_slice(hi);
+            (2, SAMPLES_PER_PLANE_BYTE * n)
+        } else {
+            trial_buf.resize(RESIDUAL_BYTES_PER_PLANE_BYTE * n, 0);
+            planes::pack_bit_planes(lo, hi, trial_buf, n, true);
+            (BIT_PLANES, n)
+        };
+        cuts.clear();
+        if plane_len >= FLUSH_MIN_PLANE_BYTES {
+            for plane_idx in 0..num_planes {
+                let p_start = plane_idx * plane_len;
+                let p_end = p_start + plane_len;
+                if is_dense_plane(&trial_buf[p_start..p_end]) {
+                    cuts.push(p_end);
+                }
+            }
+        }
+        let max_len = best_len.map(|limit| if is_byte { limit } else { limit - 1 });
+        if let Some(frame) = compress_frame(&[], &[], trial_buf, &cuts, TRIAL_ZSTD_LEVEL, max_len)?
+        {
+            if max_len.is_none_or(|limit| frame.len() <= limit) {
+                best_len = Some(frame.len());
+                best_is_byte = is_byte;
+            }
+        }
+    }
+    Ok(best_is_byte)
+}
+
+/// Packs a multi-series tagged group with per-series residual layouts and either density or
+/// order-0 entropy zstd block flushing, keeping the smallest frame across `levels`.
+fn pack_per_series(
+    shape: &GroupShape,
+    byte_body: &[u8],
+    use_trial: bool,
+    use_entropy_flush: bool,
+    flush: bool,
+    levels: &[i32],
+) -> Result<Vec<u8>, String> {
+    let table = shape
+        .series
+        .as_ref()
+        .ok_or_else(|| "per-series packing requires a tagged group".to_string())?;
+    let total_p = shape.num_plane_bytes;
+    let res_start = shape.residual_start();
+    let res_end = res_start + RESIDUAL_BYTES_PER_PLANE_BYTE * total_p;
+    let (low_plane, high_plane) =
+        byte_body[res_start..res_end].split_at(SAMPLES_PER_PLANE_BYTE * total_p);
+
+    let series_bounds = shape.series_plane_bounds();
+    let mut trial_buf = Vec::new();
+    let mut series_byte_planes = Vec::with_capacity(series_bounds.len());
+    for &(a, b) in &series_bounds {
+        series_byte_planes.push(choose_series_layout(
+            low_plane,
+            high_plane,
+            a,
+            b,
+            use_trial,
+            &mut trial_buf,
+        )?);
+    }
+
+    let (arranged_body, p_byte, p_bit) = pack_mixed_residuals(
+        byte_body,
+        res_start,
+        total_p,
+        &series_bounds,
+        &series_byte_planes,
+    );
+    let cuts = if !flush {
+        vec![]
+    } else if use_entropy_flush {
+        entropy_flush_points_mixed(
+            &arranged_body,
+            res_start,
+            &series_bounds,
+            &series_byte_planes,
+            p_byte,
+            p_bit,
+            ENTROPY_FLUSH_PENALTY_BYTES,
+        )
+    } else {
+        density_flush_points_mixed(
+            &arranged_body,
+            res_start,
+            &series_bounds,
+            &series_byte_planes,
+            p_byte,
+            p_bit,
+        )
+    };
+
+    let header = shape.header(false);
+    let prefix = table.to_bytes_with_layouts(&series_byte_planes);
+    let mut best: Option<Vec<u8>> = None;
+    for &level in levels {
+        let max_len = best.as_ref().map(|g| g.len() - 1);
+        if let Some(group) =
+            compress_frame(&header, &prefix, &arranged_body, &cuts, level, max_len)?
+        {
+            if max_len.is_none_or(|limit| group.len() <= limit) {
+                best = Some(group);
+            }
+        }
+    }
+    best.ok_or_else(|| "no zstd levels".to_string())
+}
+
 /// Packs and compresses an uncompressed byte-plane body into a complete block group (header +
 /// zstd frame) according to `layout`, `flush`, and `levels`.
 ///
-/// Derives the bit-plane body on demand when needed. Returns `Err` if `byte_body` is shorter than
-/// the residual section implied by `shape`, if `levels` is empty, or if libzstd fails.
+/// Derives the bit-plane or mixed-plane body on demand when needed. Returns `Err` if `byte_body`
+/// is shorter than the residual section implied by `shape`, if `levels` is empty, or if libzstd
+/// fails.
 pub fn pack(
     shape: &GroupShape,
     byte_body: &[u8],
@@ -322,14 +747,12 @@ pub fn pack(
     flush: bool,
     levels: &[i32],
 ) -> Result<Vec<u8>, String> {
-    // Validate that `byte_body` covers the residual planes, then dispatch to either the heuristic
-    // (compress one layout) or exhaustive `Best` mode (compress both, ordering the heuristic's
-    // favorite first when flushing so the runner-up can abort early).
     let (num_blocks, num_plane_bytes, has_time) =
         (shape.num_blocks, shape.num_plane_bytes, shape.has_time());
     if byte_body.len() < shape.residual_start() + BIT_PLANES * num_plane_bytes {
         return Err("body too short for its residual planes".to_string());
     }
+    let multi_series = shape.num_series >= 2;
     let predict_byte_planes = || {
         wide_residual_fraction(
             byte_body,
@@ -342,13 +765,19 @@ pub fn pack(
     let build_bit_body = || to_bit_planes(byte_body, num_blocks, num_plane_bytes, has_time);
 
     match layout {
+        ResidualLayout::Heuristic if multi_series => {
+            pack_per_series(shape, byte_body, false, false, flush, levels)
+        }
         ResidualLayout::Heuristic if predict_byte_planes() => {
             select_smallest_group(shape, &[(true, byte_body)], flush, levels)
         }
         ResidualLayout::Heuristic => {
             select_smallest_group(shape, &[(false, &build_bit_body())], flush, levels)
         }
-        ResidualLayout::Best => {
+        ResidualLayout::PerSeries if multi_series => {
+            pack_per_series(shape, byte_body, true, true, flush, levels)
+        }
+        ResidualLayout::Best | ResidualLayout::PerSeries => {
             let bit_body = build_bit_body();
             let (byte_cand, bit_cand) = ((true, byte_body), (false, bit_body.as_slice()));
             // With flushes enabled, try the heuristic's predicted winner first so it sets a tight
@@ -542,5 +971,33 @@ mod tests {
         .unwrap();
         let hdr = parse_header(&group).unwrap();
         assert!(hdr.byte_planes, "byte planes must beat bit planes on ties");
+    }
+
+    #[test]
+    fn entropy_flusher_splits_on_distribution_shift() {
+        let mut flusher = EntropyFlusher::new();
+        // Two identical all-zero runs should never split.
+        let zeros = vec![0u8; 2048];
+        assert!(!flusher.push(&zeros, ENTROPY_FLUSH_PENALTY_BYTES));
+        assert!(!flusher.push(&zeros, ENTROPY_FLUSH_PENALTY_BYTES));
+
+        // A uniform 256-symbol run following zeros has completely different order-0 statistics
+        // and easily clears the 64-byte penalty.
+        let uniform: Vec<u8> = (0..2048).map(|i| (i & 0xFF) as u8).collect();
+        assert!(flusher.push(&uniform, ENTROPY_FLUSH_PENALTY_BYTES));
+        // Another identical uniform run merges into the restarted run.
+        assert!(!flusher.push(&uniform, ENTROPY_FLUSH_PENALTY_BYTES));
+    }
+
+    #[test]
+    fn residual_layout_parse_roundtrip() {
+        for layout in [
+            ResidualLayout::Heuristic,
+            ResidualLayout::Best,
+            ResidualLayout::PerSeries,
+        ] {
+            assert_eq!(ResidualLayout::parse(layout.as_str()).unwrap(), layout);
+        }
+        assert!(ResidualLayout::parse("unknown").is_err());
     }
 }

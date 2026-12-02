@@ -348,7 +348,7 @@ pub fn pack_body(
         time_unit,
         group_time_step: has_group_time_step,
         num_series: series.map_or(0, |t| t.tags.len()),
-        series_table: series.map_or_else(Vec::new, SeriesTable::to_bytes),
+        series: series.cloned(),
         series_plane_starts: series.map_or_else(Vec::new, |t| {
             let mut block = 0;
             t.block_counts[..t.block_counts.len().saturating_sub(1)]

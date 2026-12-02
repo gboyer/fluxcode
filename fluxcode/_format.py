@@ -269,6 +269,11 @@ def unpack_header(group: bytes) -> GroupHeader:
         raise ValueError("block group header sets group_time_step without a time axis")
     num_series = 0
     if flags & GROUP_FLAG_SERIES:
+        if flags & GROUP_FLAG_BYTE_PLANES:
+            raise ValueError(
+                "tagged block group header must not set byte_planes "
+                "(layouts live in series table)"
+            )
         if len(group) < HEADER_BYTES + 2:
             raise ValueError("tagged block group is shorter than its 10-byte header")
         num_series = int.from_bytes(group[HEADER_BYTES : HEADER_BYTES + 2], "little")

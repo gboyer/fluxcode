@@ -562,6 +562,23 @@ pub fn to_bit_planes(
     bit_body
 }
 
+/// Counts padded residual slots in `(low, high)` whose zigzagged residual is at least `2^bit`,
+/// and reports whether every residual in the slice is zero.
+///
+/// Precondition: `low.len() == high.len()` and `bit <= 8`.
+pub fn wide_residual_slice(low: &[u8], high: &[u8], bit: u32) -> (usize, bool) {
+    debug_assert_eq!(low.len(), high.len());
+    debug_assert!(bit <= 8);
+    let low_mask = ((0xFFu32 << bit) & 0xFF) as u8;
+    let mut wide = 0usize;
+    let mut any_nonzero = 0u8;
+    for (&lo, &hi) in low.iter().zip(high.iter()) {
+        any_nonzero |= lo | hi;
+        wide += usize::from(((lo & low_mask) | hi) != 0);
+    }
+    (wide, any_nonzero == 0)
+}
+
 /// Returns the fraction of padded residual slots in a byte-plane body whose zigzagged residual is
 /// at least `2^bit` (returns `0.0` when `num_plane_bytes == 0`).
 ///
@@ -573,22 +590,151 @@ pub fn wide_residual_fraction(
     has_time: bool,
     bit: u32,
 ) -> f64 {
-    // Build a mask for bits `bit..8` of the low byte; a residual reaches `2^bit` iff either those
-    // low-byte bits or any bit in the high byte is non-zero.
-    debug_assert!(bit <= 8);
     if num_plane_bytes == 0 {
         return 0.0;
     }
     let start = residual_start(num_blocks, has_time);
     let planes = &body[start..start + BIT_PLANES * num_plane_bytes];
     let (low_plane, high_plane) = planes.split_at(SAMPLES_PER_PLANE_BYTE * num_plane_bytes);
-    let low_mask = ((0xFFu32 << bit) & 0xFF) as u8;
-    let wide_slots = low_plane
-        .iter()
-        .zip(high_plane)
-        .filter(|&(&low, &high)| (low & low_mask) | high != 0)
-        .count();
+    let (wide_slots, _) = wide_residual_slice(low_plane, high_plane, bit);
     wide_slots as f64 / (SAMPLES_PER_PLANE_BYTE * num_plane_bytes) as f64
+}
+
+/// Packs a byte-plane body into a mixed residual layout where each series in `series_bounds` uses
+/// either 2 byte planes (`series_byte_planes[s] == true`) or 16 bit planes (`false`).
+///
+/// The residual section (still `16 * total_plane_bytes` bytes) stores:
+/// 1. `byte_low` (`8 * p_byte` bytes) then `byte_high` (`8 * p_byte` bytes) for byte-plane series;
+/// 2. 16 bit planes (`16 * p_bit` bytes) for bit-plane series.
+///
+/// Returns `(packed_body, p_byte, p_bit)`.
+pub fn pack_mixed_residuals(
+    byte_body: &[u8],
+    res_start: usize,
+    total_plane_bytes: usize,
+    series_bounds: &[(usize, usize)],
+    series_byte_planes: &[bool],
+) -> (Vec<u8>, usize, usize) {
+    debug_assert_eq!(series_bounds.len(), series_byte_planes.len());
+    let mut p_byte = 0usize;
+    let mut p_bit = 0usize;
+    for (&(a, b), &is_byte) in series_bounds.iter().zip(series_byte_planes) {
+        if is_byte {
+            p_byte += b - a;
+        } else {
+            p_bit += b - a;
+        }
+    }
+    debug_assert_eq!(p_byte + p_bit, total_plane_bytes);
+
+    let res_end = res_start + RESIDUAL_BYTES_PER_PLANE_BYTE * total_plane_bytes;
+    if p_bit == 0 {
+        return (byte_body.to_vec(), p_byte, 0);
+    }
+
+    let mut out = vec![0u8; byte_body.len()];
+    out[..res_start].copy_from_slice(&byte_body[..res_start]);
+    out[res_end..].copy_from_slice(&byte_body[res_end..]);
+
+    let (src_low, src_high) =
+        byte_body[res_start..res_end].split_at(SAMPLES_PER_PLANE_BYTE * total_plane_bytes);
+
+    if p_byte == 0 {
+        planes::pack_bit_planes(src_low, src_high, &mut out[res_start..res_end], p_bit, true);
+        return (out, 0, p_bit);
+    }
+
+    let mut bit_low = vec![0u8; SAMPLES_PER_PLANE_BYTE * p_bit];
+    let mut bit_high = vec![0u8; SAMPLES_PER_PLANE_BYTE * p_bit];
+    let (byte_section, bit_section) =
+        out[res_start..res_end].split_at_mut(RESIDUAL_BYTES_PER_PLANE_BYTE * p_byte);
+    let (dst_low, dst_high) = byte_section.split_at_mut(SAMPLES_PER_PLANE_BYTE * p_byte);
+
+    let mut at_byte = 0usize;
+    let mut at_bit = 0usize;
+    for (&(a, b), &is_byte) in series_bounds.iter().zip(series_byte_planes) {
+        let len = SAMPLES_PER_PLANE_BYTE * (b - a);
+        if len == 0 {
+            continue;
+        }
+        let src_off = SAMPLES_PER_PLANE_BYTE * a;
+        if is_byte {
+            dst_low[at_byte..at_byte + len].copy_from_slice(&src_low[src_off..src_off + len]);
+            dst_high[at_byte..at_byte + len].copy_from_slice(&src_high[src_off..src_off + len]);
+            at_byte += len;
+        } else {
+            bit_low[at_bit..at_bit + len].copy_from_slice(&src_low[src_off..src_off + len]);
+            bit_high[at_bit..at_bit + len].copy_from_slice(&src_high[src_off..src_off + len]);
+            at_bit += len;
+        }
+    }
+    planes::pack_bit_planes(&bit_low, &bit_high, bit_section, p_bit, true);
+    (out, p_byte, p_bit)
+}
+
+/// Converts a mixed-plane tagged body back into canonical byte-plane order (all series in stored
+/// order across `[low_plane, high_plane]`).
+pub fn to_byte_planes_mixed(
+    body: &[u8],
+    num_blocks: usize,
+    total_plane_bytes: usize,
+    has_time: bool,
+    series_bounds: &[(usize, usize)],
+    series_byte_planes: &[bool],
+) -> Vec<u8> {
+    debug_assert_eq!(series_bounds.len(), series_byte_planes.len());
+    let mut p_byte = 0usize;
+    let mut p_bit = 0usize;
+    for (&(a, b), &is_byte) in series_bounds.iter().zip(series_byte_planes) {
+        if is_byte {
+            p_byte += b - a;
+        } else {
+            p_bit += b - a;
+        }
+    }
+    debug_assert_eq!(p_byte + p_bit, total_plane_bytes);
+    if p_bit == 0 {
+        return body.to_vec();
+    }
+    if p_byte == 0 {
+        return to_byte_planes(body, num_blocks, total_plane_bytes, has_time);
+    }
+
+    let res_start = residual_start(num_blocks, has_time);
+    let res_end = res_start + RESIDUAL_BYTES_PER_PLANE_BYTE * total_plane_bytes;
+    let mut out = vec![0u8; body.len()];
+    out[..res_start].copy_from_slice(&body[..res_start]);
+    out[res_end..].copy_from_slice(&body[res_end..]);
+
+    let (byte_section, bit_section) =
+        body[res_start..res_end].split_at(RESIDUAL_BYTES_PER_PLANE_BYTE * p_byte);
+    let (src_byte_low, src_byte_high) = byte_section.split_at(SAMPLES_PER_PLANE_BYTE * p_byte);
+    let mut bit_low = vec![0u8; SAMPLES_PER_PLANE_BYTE * p_bit];
+    let mut bit_high = vec![0u8; SAMPLES_PER_PLANE_BYTE * p_bit];
+    planes::unpack_bit_planes(bit_section, &mut bit_low, &mut bit_high, p_bit, true);
+
+    let (dst_low, dst_high) =
+        out[res_start..res_end].split_at_mut(SAMPLES_PER_PLANE_BYTE * total_plane_bytes);
+    let mut at_byte = 0usize;
+    let mut at_bit = 0usize;
+    for (&(a, b), &is_byte) in series_bounds.iter().zip(series_byte_planes) {
+        let len = SAMPLES_PER_PLANE_BYTE * (b - a);
+        if len == 0 {
+            continue;
+        }
+        let dst_off = SAMPLES_PER_PLANE_BYTE * a;
+        if is_byte {
+            dst_low[dst_off..dst_off + len].copy_from_slice(&src_byte_low[at_byte..at_byte + len]);
+            dst_high[dst_off..dst_off + len]
+                .copy_from_slice(&src_byte_high[at_byte..at_byte + len]);
+            at_byte += len;
+        } else {
+            dst_low[dst_off..dst_off + len].copy_from_slice(&bit_low[at_bit..at_bit + len]);
+            dst_high[dst_off..dst_off + len].copy_from_slice(&bit_high[at_bit..at_bit + len]);
+            at_bit += len;
+        }
+    }
+    out
 }
 
 #[cfg(test)]

@@ -27,7 +27,7 @@ BLOCK GROUP CONTAINER
 UNCOMPRESSED BODY (columnar, across all blocks, §2)
 ┌───────────────────────────────────────────────────────────────────────────┐
 │ [Series table]        (if header flags bit 5 set, §2)                     │
-│   series_block_counts | series_tags (NUL-terminated UTF-8)                │
+│   series_block_counts | series_layouts | series_tags (NUL-terminated)     │
 ├───────────────────────────────────────────────────────────────────────────┤
 │ Per-block metadata (byte-planed, 17 or 41 bytes/block, §3)                │
 │   block_flags | block_sizes | grid_exponents | grid_scales | block_anchors│
@@ -94,7 +94,7 @@ A block group consists of an **uncompressed header** (8 bytes for an untagged gr
 
 | Bits | Mask | Constant | Meaning |
 |---|---|---|---|
-| `0` | `0x01` | `_HDR_BYTE_PLANES` | `0` = `residual_planes` uses 16 bit planes; `1` = `residual_planes` uses 2 byte planes |
+| `0` | `0x01` | `_HDR_BYTE_PLANES` | On untagged groups (bit 5 clear): `0` = `residual_planes` uses 16 bit planes; `1` = 2 byte planes. On tagged groups (bit 5 set): MUST be `0` (per-series layouts live in `series_layouts`, §2) |
 | `1–3` | `0x0E` | `_HDR_TIME_UNIT_MASK` | `time_unit` (§6): `0` = none, `1` = `s`, `2` = `ms`, `3` = `µs`, `4` = `ns` (`5–7` invalid) |
 | `4` | `0x10` | `_HDR_GROUP_TIME_STEP` | `1` = 8-byte `group_time_step` trailer present (valid only when `time_unit != 0`) |
 | `5` | `0x20` | `_HDR_SERIES` | `1` = tagged group: 2-byte `num_series` follows the 8-byte header and the body opens with the series table (§2) |
@@ -107,11 +107,12 @@ The Zstandard frame immediately follows the header (starting at byte 8 untagged,
 Before decompressing, a decoder MUST check that the frame's recorded `content_size` lies within `[min_size, max_size]` derived from the header (`num_series = 0` for an untagged group):
 
 ```text
-has_time = (time_unit != 0)
-cols     = num_blocks × (17 + 24 × has_time)
-min_size = num_series × 4 + cols + 16 × ceil(num_samples / 8)
-max_p    = min(num_samples, floor((num_samples + 7 × num_blocks) / 8))
-max_size = num_series × 258 + cols + max_p × (18 + 64 × has_time) + 8 × num_samples + 8 × has_time
+has_time     = (time_unit != 0)
+cols         = num_blocks × (17 + 24 × has_time)
+layout_bytes = ceil(num_series / 8)
+min_size     = num_series × 4 + layout_bytes + cols + 16 × ceil(num_samples / 8)
+max_p        = min(num_samples, floor((num_samples + 7 × num_blocks) / 8))
+max_size     = num_series × 258 + layout_bytes + cols + max_p × (18 + 64 × has_time) + 8 × num_samples + 8 × has_time
 ```
 
 ---
@@ -151,6 +152,7 @@ When header `flags` bit 5 (`_HDR_SERIES`) is set, the uncompressed body begins w
 | Field | Size (bytes) | Type / Layout | Contents |
 |---|---|---|---|
 | `series_block_counts` | `2 × num_series` | `uint16`, byte-planed | Number of blocks owned by each series; sum MUST equal `num_blocks` |
+| `series_layouts` | `ceil(num_series / 8)` | bitmask, LSB-first | Per-series residual layout: bit `s mod 8` of byte `floor(s / 8)` is `1` for 2 byte planes or `0` for 16 bit planes (§5). Unused trailing bits `(num_series mod 8)..7` of the final byte MUST be `0` |
 | `series_tags` | variable | NUL-terminated UTF-8 | For each series `0..num_series - 1`: its tag's UTF-8 bytes followed by `0x00` |
 
 - Series `s` owns the next `series_block_counts[s]` blocks in stored order; a series may own `0` blocks.
@@ -264,7 +266,7 @@ sample_code_planes (for blocks with bit 3 set, 2 bit planes)
 
 ### Unpacking `residual_planes`
 
-Header flags bit 0 (`_HDR_BYTE_PLANES`) selects between two `16 × P`-byte layouts for `u[0..n_b - 1]`:
+For an **untagged** group, header flags bit 0 (`_HDR_BYTE_PLANES`) selects between two `16 × P`-byte layouts for `u[0..n_b - 1]`:
 
 ```text
 BIT PLANES (header bit 0 = 0) — 16 planes × P bytes
@@ -282,6 +284,19 @@ BYTE PLANES (header bit 0 = 1) — 2 planes × 8*P bytes
   plane 0 (lo byte of u): [ blk 0 (8*p_0 B) | blk 1 (8*p_1 B) | ... ]
   plane 1 (hi byte of u): [ blk 0 (8*p_0 B) | blk 1 (8*p_1 B) | ... ]
 ```
+
+For a **tagged** group (header flags bit 5 set), each series `s` selects its own layout via bit `s` of `series_layouts` (§2). Let `P_byte = Σ p_b` over blocks belonging to byte-plane series (`bit = 1`) and `P_bit = Σ p_b` over blocks belonging to bit-plane series (`bit = 0`), with `P_byte + P_bit = P`. `residual_planes` (still `16 × P` bytes total) stores the two classes consecutively:
+
+```text
+TAGGED GROUP MIXED LAYOUT — 16 × P_byte + 16 × P_bit = 16 × P bytes
+  byte plane 0 (lo): [ byte-plane series' blocks in stored order (8*P_byte B) ]
+  byte plane 1 (hi): [ byte-plane series' blocks in stored order (8*P_byte B) ]
+  bit plane  0:      [ bit-plane series' blocks in stored order  (P_bit B)    ]
+  ...
+  bit plane 15:      [ bit-plane series' blocks in stored order  (P_bit B)    ]
+```
+
+When all series select byte planes (`P_bit = 0`) or all select bit planes (`P_byte = 0`), this reduces identically to the untagged byte-plane or bit-plane layout above.
 
 ### Modular `2^16` differencing and integration
 
@@ -415,9 +430,9 @@ A conforming decoder MUST reject a block group if any condition below holds:
 
 | Category | Reference decoder | Rejection condition |
 |---|---|---|
-| **Header** | `_parse_header_and_decompress` | Payload shorter than 8 bytes (or 10 bytes if bit 5 is set); `version != 1`; header `flags` bits `6–7` non-zero; `time_unit > 4`; header `flags` bit 4 set when `time_unit == 0`; header `flags` bit 5 set with `num_series == 0`; `num_samples > 2^26`; or `num_samples > 65,535 × num_blocks`. |
+| **Header** | `_parse_header_and_decompress` | Payload shorter than 8 bytes (or 10 bytes if bit 5 is set); `version != 1`; header `flags` bits `6–7` non-zero; `time_unit > 4`; header `flags` bit 4 set when `time_unit == 0`; header `flags` bit 5 set with `num_series == 0` or with bit 0 (`_HDR_BYTE_PLANES`) set; `num_samples > 2^26`; or `num_samples > 65,535 × num_blocks`. |
 | **Pre-decompression frame size** | `_parse_header_and_decompress` | Zstandard frame omits uncompressed content size, or `content_size` is outside `[min_size, max_size]` (§1). |
-| **Series table** *(header bit 5)* | `_parse_series_table` | Body shorter than `2 × num_series`; `sum(series_block_counts) != num_blocks`; any tag empty, unterminated, longer than 255 bytes, invalid UTF-8, or duplicated within the group. |
+| **Series table** *(header bit 5)* | `_parse_series_table` | Body shorter than `2 × num_series + ceil(num_series / 8)`; `sum(series_block_counts) != num_blocks`; any unused padding bit in `series_layouts` is non-zero; any tag empty, unterminated, longer than 255 bytes, invalid UTF-8, or duplicated within the group. |
 | **Body sizes** | `decode_detailed` | `sum(block_sizes) != num_samples`, or decompressed body length does not equal the exact `body_size` (§2) once `block_flags`, `block_sizes`, and `E` are known. |
 | **Empty blocks** | `_validate_metadata`, `_decode_times` | Any metadata column (`block_flags`, `grid_exponents`, `grid_scales`, `block_anchors`, or timed columns) is non-zero when `n_b == 0`. |
 | **Per-block flags** | `_validate_metadata` | `block_flags` bit 7 is non-zero; bit 4 is set when `time_unit == 0`; or bit 5 is set without bit 4. |

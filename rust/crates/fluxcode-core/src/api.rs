@@ -363,13 +363,18 @@ impl Effort {
                 flush: true,
                 zstd_levels: &[3],
             },
-            3..=8 => EffortPolicy {
+            3..=4 => EffortPolicy {
                 layout: ResidualLayout::Best,
                 flush: true,
                 zstd_levels: &[3],
             },
+            5..=8 => EffortPolicy {
+                layout: ResidualLayout::PerSeries,
+                flush: true,
+                zstd_levels: &[3],
+            },
             _ => EffortPolicy {
-                layout: ResidualLayout::Best,
+                layout: ResidualLayout::PerSeries,
                 flush: true,
                 zstd_levels: &[3, 9],
             },

@@ -102,17 +102,28 @@ def _unpack_planes(
 
 def _parse_series_table(
     body: np.ndarray, num_series: int, num_blocks: int
-) -> tuple[tuple[str, ...], np.ndarray, int]:
-    """Parses the series table (§2): uint16 block counts (byte-planed), then each
-    tag's UTF-8 bytes and a NUL. Returns (tags, block_counts, table_bytes)."""
+) -> tuple[tuple[str, ...], np.ndarray, tuple[bool, ...], int]:
+    """Parses the series table (§2): uint16 block counts (byte-planed),
+    per-series layout bitmask (ceil(num_series / 8) bytes, LSB first, 1 = byte
+    planes, 0 = bit planes), then each tag's UTF-8 bytes and a NUL.
+    Returns (tags, block_counts, series_byte_planes, table_bytes)."""
     counts_len = 2 * num_series
-    if body.shape[0] < counts_len:
+    layouts_len = (num_series + 7) // 8
+    fixed_len = counts_len + layouts_len
+    if body.shape[0] < fixed_len:
         raise ValueError("body shorter than its series table")
     counts = _read_col(body, 0, num_series, 2).astype(np.int64)
     if int(counts.sum()) != num_blocks:
         raise ValueError("series block counts don't add up to num_blocks")
-    raw = body[: counts_len + num_series * (_MAX_TAG_BYTES + 1)].tobytes()
-    pos, tags = counts_len, []
+    layouts = body[counts_len:fixed_len]
+    rem = num_series % 8
+    if rem and (int(layouts[-1]) >> rem) != 0:
+        raise ValueError("series table layout bitmask has non-zero padding bits")
+    series_byte_planes = tuple(
+        bool((int(layouts[s // 8]) >> (s % 8)) & 1) for s in range(num_series)
+    )
+    raw = body[: fixed_len + num_series * (_MAX_TAG_BYTES + 1)].tobytes()
+    pos, tags = fixed_len, []
     for _ in range(num_series):
         end = raw.find(b"\0", pos, pos + _MAX_TAG_BYTES + 1)
         if end <= pos:
@@ -124,7 +135,7 @@ def _parse_series_table(
         pos = end + 1
     if len(set(tags)) != num_series:
         raise ValueError("series tags are not unique")
-    return tuple(tags), counts, pos
+    return tuple(tags), counts, series_byte_planes, pos
 
 
 def _parse_header_and_decompress(
@@ -144,6 +155,8 @@ def _parse_header_and_decompress(
         raise ValueError("header sample count exceeds format limit")
     num_series, header_len = 0, _HEADER.size
     if flags & _HDR_SERIES:
+        if flags & _HDR_BYTE_PLANES:
+            raise ValueError("tagged block group header must not set byte_planes flag")
         if len(payload) < header_len + 2:
             raise ValueError("tagged block group shorter than its 10-byte header")
         num_series = int.from_bytes(payload[header_len : header_len + 2], "little")
@@ -157,10 +170,12 @@ def _parse_header_and_decompress(
     if content_size < 0:
         raise ValueError("zstd frame missing uncompressed content size")
     cols = num_blocks * (17 + (24 if has_time else 0))
-    min_size = num_series * 4 + cols + 16 * ((num_samples + 7) // 8)
+    layout_bytes = (num_series + 7) // 8
+    min_size = num_series * 4 + layout_bytes + cols + 16 * ((num_samples + 7) // 8)
     max_p = min(num_samples, (num_samples + 7 * num_blocks) // 8)
     max_size = (
         num_series * (2 + _MAX_TAG_BYTES + 1)
+        + layout_bytes
         + cols
         + max_p * (18 + (64 if has_time else 0))
         + 8 * num_samples
@@ -394,9 +409,10 @@ def decode_detailed(payload: bytes) -> DecodedWithMetadata:
     has_time = time_unit != 0
     tags: tuple[str, ...] | None = None
     series_counts: np.ndarray | None = None
+    series_byte_planes: tuple[bool, ...] | None = None
     chain_restarts: set[int] = set()
     if num_series:
-        tags, series_counts, table_len = _parse_series_table(
+        tags, series_counts, series_byte_planes, table_len = _parse_series_table(
             body, num_series, num_blocks
         )
         body = body[table_len:]
@@ -479,7 +495,44 @@ def decode_detailed(payload: bytes) -> DecodedWithMetadata:
         escaped = np.empty(0, dtype=np.float64)
 
     # 4. Unpack residuals and decode values block by block (§4, §5).
-    if byte_planes:
+    if series_byte_planes is not None and series_counts is not None:
+        # Tagged group: byte-plane series first (2 byte planes of 8*P_byte), then
+        # bit-plane series (16 bit planes of P_bit), each in stored series order.
+        series_p_bounds: list[tuple[int, int]] = []
+        b_cur = p_cur = p_byte = p_bit = 0
+        for count_i, is_byte in zip(
+            series_counts.tolist(), series_byte_planes, strict=True
+        ):
+            p_s = sum(plane_counts[b_cur : b_cur + count_i])
+            series_p_bounds.append((p_cur, p_cur + p_s))
+            if is_byte:
+                p_byte += p_s
+            else:
+                p_bit += p_s
+            b_cur += count_i
+            p_cur += p_s
+        if p_byte:
+            lo_b = body[res_start : res_start + 8 * p_byte].astype(np.uint16)
+            hi_b = body[res_start + 8 * p_byte : res_start + 16 * p_byte].astype(
+                np.uint16
+            )
+            u_byte = lo_b | (hi_b << np.uint16(8))
+        else:
+            u_byte = np.empty(0, dtype=np.uint16)
+        u_bit = _unpack_planes(body, res_start + 16 * p_byte, p_bit, 16, np.uint16)
+        u_all = np.empty(8 * total_p, dtype=np.uint16)
+        at_byte = at_bit = 0
+        for (a, b_end), is_byte in zip(
+            series_p_bounds, series_byte_planes, strict=True
+        ):
+            n_u = 8 * (b_end - a)
+            if is_byte:
+                u_all[8 * a : 8 * b_end] = u_byte[at_byte : at_byte + n_u]
+                at_byte += n_u
+            else:
+                u_all[8 * a : 8 * b_end] = u_bit[at_bit : at_bit + n_u]
+                at_bit += n_u
+    elif byte_planes:
         lo_all = body[res_start : res_start + 8 * total_p].astype(np.uint16)
         hi_all = body[res_start + 8 * total_p : res_start + 16 * total_p].astype(
             np.uint16

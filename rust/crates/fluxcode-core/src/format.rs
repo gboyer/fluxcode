@@ -6,8 +6,8 @@
 //! A block group consists of an 8-byte little-endian header (or 10-byte header when
 //! `GROUP_FLAG_SERIES` is set, adding a uint16 `num_series`) followed by a zstd-compressed body.
 //! The uncompressed body is laid out in contiguous sections:
-//! 0. Optional `SeriesTable` prefix (`series_block_counts` + NUL-terminated UTF-8 tags) when
-//!    `GROUP_FLAG_SERIES` is set.
+//! 0. Optional `SeriesTable` prefix (`series_block_counts` + `series_layouts` bitmask +
+//!    NUL-terminated UTF-8 tags) when `GROUP_FLAG_SERIES` is set.
 //! 1. Per-block metadata columns (flags, block sizes, grid exponents, grid scales, block anchors),
 //!    each multi-byte column stored byte-planed (all byte 0s, then all byte 1s, ...).
 //! 2. Optional per-block time columns (3 × 8 bytes per block: `time_starts`, `time_steps`,
@@ -44,7 +44,8 @@ pub const BLOCK_FLAG_RESERVED: u8 = 0x80;
 // Group header flag bits (stored in byte 1 of the group header)
 // ======================================================================================
 
-/// Group header flag bit 0: residual section uses 2 byte planes instead of 16 bit planes.
+/// Group header flag bit 0: on untagged groups, residual section uses 2 byte planes instead of
+/// 16 bit planes. Must be 0 on tagged groups (which carry per-series layouts in the series table).
 pub const GROUP_FLAG_BYTE_PLANES: u8 = 0x01;
 /// Bit shift of the 3-bit time-unit field inside the group header flags byte (bits 1–3).
 pub const GROUP_FLAG_TIME_UNIT_SHIFT: u8 = 1;
@@ -476,10 +477,17 @@ pub fn parse_header(group: &[u8]) -> Result<GroupHeader, String> {
     if group_time_step && time_unit == 0 {
         return Err("block group header sets group_time_step without a time axis".to_string());
     }
+    let byte_planes = (flags & GROUP_FLAG_BYTE_PLANES) != 0;
+    if num_series > 0 && byte_planes {
+        return Err(
+            "tagged block group header must not set byte_planes (layouts live in series table)"
+                .to_string(),
+        );
+    }
     Ok(GroupHeader {
         num_blocks,
         num_samples,
-        byte_planes: (flags & GROUP_FLAG_BYTE_PLANES) != 0,
+        byte_planes,
         time_unit,
         group_time_step,
         num_series,
@@ -510,10 +518,11 @@ pub struct GroupShape {
     pub group_time_step: bool,
     /// Number of tagged series (`0` = untagged group).
     pub num_series: usize,
-    /// Serialized series table prepended to the body inside the zstd frame (empty if untagged).
-    pub series_table: Vec<u8>,
-    /// Plane-byte offset where each series after the first begins (encoder-only: candidate
-    /// zstd flush points inside residual planes; empty if untagged).
+    /// Series table metadata (tags and block counts) for a tagged group (`None` if untagged).
+    /// Serialized during compression once per-series residual layouts are chosen.
+    pub series: Option<SeriesTable>,
+    /// Plane-byte offset where each series after the first begins (length `num_series - 1` when
+    /// tagged; empty when untagged or single-series).
     pub series_plane_starts: Vec<usize>,
 }
 
@@ -530,7 +539,22 @@ impl GroupShape {
             && self.time_unit <= MAX_TIME_UNIT
             && (!self.group_time_step || self.has_time())
             && self.num_series <= MAX_SERIES
-            && (self.num_series == 0) == self.series_table.is_empty()
+            && self.series.as_ref().map_or(0, |t| t.tags.len()) == self.num_series
+    }
+
+    /// Returns the `[start, end)` plane-byte bounds for every series in a tagged group.
+    pub fn series_plane_bounds(&self) -> Vec<(usize, usize)> {
+        if self.num_series == 0 {
+            return Vec::new();
+        }
+        let mut bounds = Vec::with_capacity(self.num_series);
+        let mut start = 0usize;
+        for &next in &self.series_plane_starts {
+            bounds.push((start, next));
+            start = next;
+        }
+        bounds.push((start, self.num_plane_bytes));
+        bounds
     }
 
     /// Returns the byte offset of the residual planes within the uncompressed body.
@@ -538,14 +562,16 @@ impl GroupShape {
         residual_start(self.num_blocks, self.has_time())
     }
 
-    /// Encodes the little-endian block-group header (8 bytes untagged, 10 bytes tagged) for the
-    /// chosen residual layout.
+    /// Encodes the little-endian block-group header (8 bytes untagged, 10 bytes tagged).
+    ///
+    /// For tagged groups (`self.num_series > 0`), `byte_planes` is ignored and header bit 0 is
+    /// always `0` because per-series layouts are stored in the series table.
     ///
     /// Precondition: `self.fits_header()` must be `true`.
     pub fn header(&self, byte_planes: bool) -> Vec<u8> {
         let mut header = vec![0u8; header_len(self.num_series)];
         header[0] = FORMAT_VERSION;
-        header[1] = if byte_planes {
+        header[1] = if byte_planes && self.num_series == 0 {
             GROUP_FLAG_BYTE_PLANES
         } else {
             0
@@ -933,7 +959,7 @@ impl<'a> BlockColumns<'a> {
             time_unit: 0,
             group_time_step: false,
             num_series: 0,
-            series_table: Vec::new(),
+            series: None,
             series_plane_starts: Vec::new(),
         };
         Ok(BlockColumns {
@@ -957,21 +983,31 @@ impl<'a> BlockColumns<'a> {
 // Series table (tagged groups)
 // ======================================================================================
 
-/// Tags and block counts of a tagged block group's series, in stored order.
+/// Tags, block counts, and per-series residual layouts of a tagged block group, in stored order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeriesTable {
     /// Each series' tag (unique, 1..=`MAX_TAG_BYTES` UTF-8 bytes, no NUL).
     pub tags: Vec<String>,
     /// Each series' block count; series `s` owns the next `block_counts[s]` blocks.
     pub block_counts: Vec<usize>,
+    /// Each series' residual layout (`true` = 2 byte planes, `false` = 16 bit planes).
+    /// Empty before compression chooses layouts; length `tags.len()` on decoded groups.
+    pub byte_planes: Vec<bool>,
+}
+
+/// Returns the byte length of the packed `series_layouts` bitmask for `num_series` series.
+#[inline(always)]
+pub fn series_layout_bytes(num_series: usize) -> usize {
+    num_series.div_ceil(SAMPLES_PER_PLANE_BYTE)
 }
 
 /// Returns `(min, max)` uncompressed byte sizes of a series table with `num_series` series.
 pub fn series_table_bounds(num_series: usize) -> (usize, usize) {
-    // block counts (uint16) + each tag's bytes and its NUL terminator
+    // block counts (uint16) + layout bitmask (ceil(n/8)) + each tag's bytes and NUL terminator
+    let layouts = series_layout_bytes(num_series);
     (
-        num_series * (BYTES_PER_SIZE + 2),
-        num_series * (BYTES_PER_SIZE + MAX_TAG_BYTES + 1),
+        num_series * (BYTES_PER_SIZE + 2) + layouts,
+        num_series * (BYTES_PER_SIZE + MAX_TAG_BYTES + 1) + layouts,
     )
 }
 
@@ -990,20 +1026,58 @@ pub fn check_tag(tag: &str) -> Result<(), String> {
 }
 
 impl SeriesTable {
-    /// Serializes the table: block counts (uint16, byte-planed), then each tag's UTF-8 bytes
-    /// followed by `0x00`.
-    pub fn to_bytes(&self) -> Vec<u8> {
+    /// Constructs a `SeriesTable` with tags and block counts (before per-series layouts are
+    /// chosen by compression).
+    pub fn new(tags: Vec<String>, block_counts: Vec<usize>) -> Self {
+        Self {
+            tags,
+            block_counts,
+            byte_planes: Vec::new(),
+        }
+    }
+
+    /// Serializes the table with explicit per-series `byte_planes` layouts:
+    /// `series_block_counts` (uint16, byte-planed), `series_layouts` (LSB-first bitmask,
+    /// `ceil(n / 8)` bytes, zero-padded), then each tag's UTF-8 bytes followed by `0x00`.
+    pub fn to_bytes_with_layouts(&self, byte_planes: &[bool]) -> Vec<u8> {
         let n = self.block_counts.len();
-        let mut out = vec![0u8; BYTES_PER_SIZE * n];
+        debug_assert_eq!(byte_planes.len(), n);
+        let layouts_len = series_layout_bytes(n);
+        let mut out = vec![0u8; BYTES_PER_SIZE * n + layouts_len];
         for (s, &count) in self.block_counts.iter().enumerate() {
             out[s] = count as u8;
             out[n + s] = (count >> 8) as u8;
+        }
+        let layouts_start = BYTES_PER_SIZE * n;
+        for (s, &is_byte) in byte_planes.iter().enumerate() {
+            if is_byte {
+                out[layouts_start + (s / SAMPLES_PER_PLANE_BYTE)] |=
+                    1u8 << (s % SAMPLES_PER_PLANE_BYTE);
+            }
         }
         for tag in &self.tags {
             out.extend_from_slice(tag.as_bytes());
             out.push(0);
         }
         out
+    }
+
+    /// Serializes the table using `self.byte_planes`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.to_bytes_with_layouts(&self.byte_planes)
+    }
+
+    /// Computes `[start, end)` plane-byte bounds for each series given `layout.plane_byte_offsets`.
+    pub fn plane_bounds(&self, plane_byte_offsets: &[usize]) -> Vec<(usize, usize)> {
+        let mut bounds = Vec::with_capacity(self.block_counts.len());
+        let mut block = 0usize;
+        for &count in &self.block_counts {
+            let start = plane_byte_offsets[block];
+            block += count;
+            let end = plane_byte_offsets[block];
+            bounds.push((start, end));
+        }
+        bounds
     }
 
     /// Parses and validates a series table at the start of `body`; returns the table and its
@@ -1014,7 +1088,9 @@ impl SeriesTable {
         num_blocks: usize,
     ) -> Result<(Self, usize), String> {
         let counts_len = BYTES_PER_SIZE * num_series;
-        if body.len() < counts_len {
+        let layouts_len = series_layout_bytes(num_series);
+        let fixed_len = counts_len + layouts_len;
+        if body.len() < fixed_len {
             return Err("block group body is shorter than its series table".to_string());
         }
         let block_counts: Vec<usize> = (0..num_series)
@@ -1026,9 +1102,19 @@ impl SeriesTable {
                 block_counts.iter().sum::<usize>()
             ));
         }
+        let layouts = &body[counts_len..fixed_len];
+        let rem = num_series % SAMPLES_PER_PLANE_BYTE;
+        if rem != 0 && (layouts[layouts_len - 1] >> rem) != 0 {
+            return Err("series table layout bitmask has non-zero padding bits".to_string());
+        }
+        let byte_planes: Vec<bool> = (0..num_series)
+            .map(|s| {
+                ((layouts[s / SAMPLES_PER_PLANE_BYTE] >> (s % SAMPLES_PER_PLANE_BYTE)) & 1) != 0
+            })
+            .collect();
         let mut tags = Vec::with_capacity(num_series);
         let mut seen = std::collections::HashSet::with_capacity(num_series);
-        let mut pos = counts_len;
+        let mut pos = fixed_len;
         for _ in 0..num_series {
             let rest = &body[pos..body.len().min(pos + MAX_TAG_BYTES + 1)];
             let len = rest
@@ -1044,6 +1130,13 @@ impl SeriesTable {
             tags.push(tag.to_string());
             pos += len + 1;
         }
-        Ok((SeriesTable { tags, block_counts }, pos))
+        Ok((
+            SeriesTable {
+                tags,
+                block_counts,
+                byte_planes,
+            },
+            pos,
+        ))
     }
 }

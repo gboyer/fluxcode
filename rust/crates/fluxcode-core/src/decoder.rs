@@ -280,7 +280,12 @@ pub fn validate_body_columns(
     Ok(())
 }
 
-/// Decodes all blocks of a validated uncompressed body into `out_samples`.
+/// Decodes all blocks in `block_ids` of a validated uncompressed body into `out_samples`.
+///
+/// For untagged groups (`series == None`), `byte_planes` selects the layout of the entire residual
+/// region. For tagged groups (`series == Some(table)`), each series' layout is read from
+/// `table.byte_planes`, with byte-plane series packed first (`16 * p_byte` bytes) followed by
+/// bit-plane series (`16 * p_bit` bytes).
 #[allow(clippy::too_many_arguments)]
 pub fn decode_blocks(
     body: &[u8],
@@ -288,6 +293,7 @@ pub fn decode_blocks(
     block_ids: &[usize],
     out_samples: &mut [f64],
     byte_planes: bool,
+    series: Option<&SeriesTable>,
     has_time: bool,
     escaped_values: &[f64],
     escape_offsets: &[usize],
@@ -309,8 +315,39 @@ pub fn decode_blocks(
     let res_start = residual_start(num_blocks, has_time);
     let res_end = res_start + RESIDUAL_BYTES_PER_PLANE_BYTE * total_plane_bytes;
     let residual_region = &body[res_start..res_end];
-    let (byte_low_plane, byte_high_plane) =
-        residual_region.split_at(SAMPLES_PER_PLANE_BYTE * total_plane_bytes);
+
+    // Map each block to `(is_byte_plane, local_plane_offset)` when tagged; untagged groups use
+    // `byte_planes` and `layout.plane_byte_offsets` directly with zero extra allocation.
+    let (p_byte, p_bit, block_locs): (usize, usize, Vec<(bool, usize)>) =
+        if let Some(table) = series {
+            let mut locs = Vec::with_capacity(num_blocks);
+            let mut byte_off = 0usize;
+            let mut bit_off = 0usize;
+            let mut block_idx = 0usize;
+            for (&count, &is_byte) in table.block_counts.iter().zip(table.byte_planes.iter()) {
+                for _ in 0..count {
+                    let p_b = layout.plane_byte_offsets[block_idx + 1]
+                        - layout.plane_byte_offsets[block_idx];
+                    if is_byte {
+                        locs.push((true, byte_off));
+                        byte_off += p_b;
+                    } else {
+                        locs.push((false, bit_off));
+                        bit_off += p_b;
+                    }
+                    block_idx += 1;
+                }
+            }
+            (byte_off, bit_off, locs)
+        } else if byte_planes {
+            (total_plane_bytes, 0, Vec::new())
+        } else {
+            (0, total_plane_bytes, Vec::new())
+        };
+
+    let (byte_section, bit_section) =
+        residual_region.split_at(RESIDUAL_BYTES_PER_PLANE_BYTE * p_byte);
+    let (byte_low_plane, byte_high_plane) = byte_section.split_at(SAMPLES_PER_PLANE_BYTE * p_byte);
 
     let code_start = sample_code_planes_start(num_blocks, total_plane_bytes, has_time);
     let code_plane0 = &body[code_start..code_start + total_code_plane_bytes];
@@ -334,8 +371,14 @@ pub fn decode_blocks(
         let block_residuals = &mut scratch_residuals[..block_len];
         let block_out = &mut out_samples[first_sample..first_sample + block_len];
 
-        if byte_planes {
-            let sample_start = SAMPLES_PER_PLANE_BYTE * layout.plane_byte_offsets[block_idx];
+        let (block_is_byte, plane_off) = if block_locs.is_empty() {
+            (byte_planes, layout.plane_byte_offsets[block_idx])
+        } else {
+            block_locs[block_idx]
+        };
+
+        if block_is_byte {
+            let sample_start = SAMPLES_PER_PLANE_BYTE * plane_off;
             unzigzag_bytes(
                 &byte_low_plane[sample_start..sample_start + block_len],
                 &byte_high_plane[sample_start..sample_start + block_len],
@@ -345,9 +388,9 @@ pub fn decode_blocks(
             let block_plane_bytes =
                 layout.plane_byte_offsets[block_idx + 1] - layout.plane_byte_offsets[block_idx];
             unshuffle_residual_block(
-                residual_region,
-                total_plane_bytes,
-                layout.plane_byte_offsets[block_idx],
+                bit_section,
+                p_bit,
+                plane_off,
                 block_plane_bytes,
                 &mut scratch_low,
                 &mut scratch_high,
@@ -583,6 +626,7 @@ pub fn decode_group(payload: &[u8]) -> Result<DecodedGroup, DecodeError> {
         &block_ids,
         &mut values,
         parsed.header.byte_planes,
+        parsed.series.as_ref(),
         has_time,
         &parsed.escaped_values,
         &parsed.escape_offsets,

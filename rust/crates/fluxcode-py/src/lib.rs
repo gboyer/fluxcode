@@ -26,7 +26,7 @@ use pyo3::types::PyBytes;
 ///
 /// `fluxcode` and `fluxcode_rs` are always developed and deployed in lockstep—no cross-version
 /// ABI compatibility is intended. Bump this freely whenever the Python↔Rust boundary changes.
-const INTERFACE_VERSION: u32 = 19;
+const INTERFACE_VERSION: u32 = 20;
 
 /// Converts a `DecodeError` into a Python `ValueError` or `zstandard.ZstdError`.
 fn decode_err_to_py(py: Python<'_>, err: DecodeError) -> PyErr {
@@ -680,6 +680,11 @@ fn fluxcode_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SERIES_FLUSH_MIN_BYTES", compress::SERIES_FLUSH_MIN_BYTES)?;
     m.add("BYTE_PLANES_BIT", compress::BYTE_PLANES_BIT)?;
     m.add("BYTE_PLANES_MAX_SHARE", compress::BYTE_PLANES_MAX_SHARE)?;
+    m.add("TRIAL_MIN_PLANE_BYTES", compress::TRIAL_MIN_PLANE_BYTES)?;
+    m.add(
+        "ENTROPY_FLUSH_PENALTY_BYTES",
+        compress::ENTROPY_FLUSH_PENALTY_BYTES,
+    )?;
     m.add("NOISE_GATE", noise::NOISE_GATE)?;
     Ok(())
 }

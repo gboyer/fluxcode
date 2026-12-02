@@ -9,7 +9,7 @@ from typing import Literal, NamedTuple, Protocol, cast
 
 import numpy as np
 
-RUST_INTERFACE_VERSION: int = 19
+RUST_INTERFACE_VERSION: int = 20
 """Lockstep version guard matching ``fluxcode_rs.INTERFACE_VERSION``.
 
 ``fluxcode`` and ``fluxcode_rs`` are always developed and deployed in lockstep (no
@@ -27,6 +27,8 @@ class _RustAccelerator(Protocol):
     SERIES_FLUSH_MIN_BYTES: int
     BYTE_PLANES_BIT: int
     BYTE_PLANES_MAX_SHARE: float
+    TRIAL_MIN_PLANE_BYTES: int
+    ENTROPY_FLUSH_PENALTY_BYTES: int
     NOISE_GATE: float
 
     def decode_group(
@@ -211,9 +213,11 @@ class Effort(NamedTuple):
     """Compression policy for a single ``effort`` level, sourced from ``fluxcode-core``.
 
     Attributes:
-        layout: ``"heuristic"`` (choose byte vs. bit planes from residual width and
-            compress once) or ``"best"`` (compress both layouts and keep the smaller
-            frame).
+        layout: ``"heuristic"`` (choose byte vs. bit planes from residual width, per
+            series on multi-series tagged groups), ``"best"`` (compress both uniform
+            layouts and keep the smaller frame), or ``"per_series"`` (per-series zstd
+            level-1 trial + order-0 entropy flushing on multi-series tagged groups;
+            same as ``"best"`` on untagged and single-series groups).
         flush: Whether to end a zstd block after the metadata columns and each dense
             residual plane.
         zstd_levels: Tuple of zstd compression levels to try, keeping the smallest
@@ -253,4 +257,14 @@ FLUSH_MIN_PLANE_BYTES: int = _rust.FLUSH_MIN_PLANE_BYTES
 SERIES_FLUSH_MIN_BYTES: int = _rust.SERIES_FLUSH_MIN_BYTES
 """Minimum byte length on both sides of a series boundary inside a residual plane to
 earn a series-boundary zstd flush.
+"""
+
+TRIAL_MIN_PLANE_BYTES: int = _rust.TRIAL_MIN_PLANE_BYTES
+"""Minimum plane-byte length (512 samples) for a series to run the per-series zstd
+level-1 layout trial; shorter series fall back to the 1% wide-residual rule.
+"""
+
+ENTROPY_FLUSH_PENALTY_BYTES: int = _rust.ENTROPY_FLUSH_PENALTY_BYTES
+"""Minimum order-0 entropy savings (in bytes) required for a series piece inside a
+residual plane to trigger an entropy-based zstd block flush.
 """
