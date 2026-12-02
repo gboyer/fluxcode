@@ -14,6 +14,7 @@ use fluxcode_core::decoder::DecodeError;
 use fluxcode_core::encoder::EncodeParams;
 use fluxcode_core::grids::{tolerance_exponent, tolerance_step, NO_FLOOR_EXP};
 use fluxcode_core::group;
+use fluxcode_core::noise;
 use fluxcode_core::planes;
 use fluxcode_core::time_rounding;
 use numpy::{PyArray1, PyReadonlyArray1};
@@ -25,7 +26,7 @@ use pyo3::types::PyBytes;
 ///
 /// `fluxcode` and `fluxcode_rs` are always developed and deployed in lockstep—no cross-version
 /// ABI compatibility is intended. Bump this freely whenever the Python↔Rust boundary changes.
-const INTERFACE_VERSION: u32 = 18;
+const INTERFACE_VERSION: u32 = 19;
 
 /// Converts a `DecodeError` into a Python `ValueError` or `zstandard.ZstdError`.
 fn decode_err_to_py(py: Python<'_>, err: DecodeError) -> PyErr {
@@ -629,6 +630,30 @@ fn upsert_group<'py>(
     Ok(updated_group_to_py(py, updated))
 }
 
+/// Estimates a series' white-noise standard deviation and whiteness gate share `(sigma, rho_share)`.
+#[pyfunction]
+#[pyo3(signature = (samples, ticks=None))]
+fn estimate_noise(
+    py: Python<'_>,
+    samples: PyReadonlyArray1<'_, f64>,
+    ticks: Option<PyReadonlyArray1<'_, i64>>,
+) -> PyResult<(f64, f64)> {
+    let samples = samples.as_slice()?;
+    let ticks_slice: &[i64] = match ticks.as_ref() {
+        Some(t) => {
+            let s = t.as_slice()?;
+            if s.len() != samples.len() {
+                return Err(PyValueError::new_err(
+                    "ticks and samples must have the same length",
+                ));
+            }
+            s
+        }
+        None => &[],
+    };
+    Ok(py.detach(|| noise::estimate_series_noise(samples, ticks_slice)))
+}
+
 /// Registers the `fluxcode_rs` Python extension functions and policy constants.
 #[pymodule]
 fn fluxcode_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -644,6 +669,7 @@ fn fluxcode_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(time_block_sizes, m)?)?;
     m.add_function(wrap_pyfunction!(contiguous_ranges, m)?)?;
     m.add_function(wrap_pyfunction!(effort_policy, m)?)?;
+    m.add_function(wrap_pyfunction!(estimate_noise, m)?)?;
     m.add_function(wrap_pyfunction!(zstd_version, m)?)?;
     m.add_function(wrap_pyfunction!(simd_path, m)?)?;
     // Version gate checked by `fluxcode/_compress.py` before loading this extension.
@@ -654,5 +680,6 @@ fn fluxcode_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SERIES_FLUSH_MIN_BYTES", compress::SERIES_FLUSH_MIN_BYTES)?;
     m.add("BYTE_PLANES_BIT", compress::BYTE_PLANES_BIT)?;
     m.add("BYTE_PLANES_MAX_SHARE", compress::BYTE_PLANES_MAX_SHARE)?;
+    m.add("NOISE_GATE", noise::NOISE_GATE)?;
     Ok(())
 }

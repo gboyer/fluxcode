@@ -1194,6 +1194,91 @@ pub fn estimate_block_noise(
     )
 }
 
+/// Estimates a series' white-noise standard deviation and whiteness gate share.
+///
+/// Standalone entry point for callers outside the block encoder (such as `fluxprune`).
+/// Automatically detects regular vs. irregular timestamps from `ticks` (pass `&[]` for
+/// regular/untimed data), masks non-finite values with forward-held finite values, and
+/// delegates to [`estimate_block_noise`] with `min_sigma = 0.0`.
+///
+/// Returns `(sigma, rho_share)` in signal units. Callers should gate on
+/// `rho_share > NOISE_GATE` to treat the estimate as active white noise.
+pub fn estimate_series_noise(samples: &[f64], ticks: &[i64]) -> (f64, f64) {
+    const MIN_LEN: usize = 128;
+    let n = samples.len();
+    if n < MIN_LEN || (!ticks.is_empty() && ticks.len() != n) {
+        return (0.0, 0.0);
+    }
+
+    let mut finite_min = f64::INFINITY;
+    let mut finite_max = f64::NEG_INFINITY;
+    let mut has_nonfinite = false;
+    for &x in samples {
+        if x.is_finite() {
+            if x < finite_min {
+                finite_min = x;
+            }
+            if x > finite_max {
+                finite_max = x;
+            }
+        } else {
+            has_nonfinite = true;
+        }
+    }
+    if !finite_min.is_finite() || finite_max <= finite_min {
+        return (0.0, 0.0);
+    }
+
+    // Match the block encoder's regular-vs-irregular dispatch: exact constant positive step
+    // takes the regular 12th-difference path; irregular ticks go through the 90% cadence gate.
+    let regular_ticks = if ticks.is_empty() {
+        true
+    } else {
+        let step = ticks[1].saturating_sub(ticks[0]);
+        step > 0 && ticks.windows(2).all(|w| w[1].saturating_sub(w[0]) == step)
+    };
+    let effective_ticks: &[i64] = if regular_ticks { &[] } else { ticks };
+
+    let mut diffs = vec![0.0; n];
+    let mut weights = vec![0.0; n];
+    let scale_exp = crate::grids::span_binary_exponent(finite_min, finite_max);
+
+    if !has_nonfinite {
+        return estimate_block_noise(
+            samples,
+            &[],
+            effective_ticks,
+            scale_exp,
+            &mut diffs,
+            &mut weights,
+            0.0,
+        );
+    }
+
+    let mut codes = Vec::with_capacity(n);
+    let mut held = Vec::with_capacity(n);
+    let mut last_finite = 0.0;
+    for &x in samples {
+        if x.is_finite() {
+            codes.push(CODE_ON_GRID);
+            held.push(x);
+            last_finite = x;
+        } else {
+            codes.push(0);
+            held.push(last_finite);
+        }
+    }
+    estimate_block_noise(
+        &held,
+        &codes,
+        effective_ticks,
+        scale_exp,
+        &mut diffs,
+        &mut weights,
+        0.0,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1498,5 +1583,46 @@ mod tests {
         assert_eq!(cadence(&drop8).1, 0);
         let drop16: Vec<i64> = scans.iter().copied().filter(|&t| t % 16000 != 0).collect();
         assert!(cadence(&drop16).1 > 0);
+    }
+
+    #[test]
+    fn estimate_series_noise_handles_regular_irregular_nans_and_short() {
+        let mut rng = Rng(12345);
+        let n = 1000;
+        let noise_vals: Vec<f64> = (0..n)
+            .map(|i| 50.0 + 0.01 * i as f64 + 2.0 * rng.normal())
+            .collect();
+
+        // Regular untimed and regular timed take the same 12th-diff path.
+        let reg_ticks: Vec<i64> = (0..n as i64).map(|i| i * 1_000_000).collect();
+        let (s_untimed, r_untimed) = estimate_series_noise(&noise_vals, &[]);
+        let (s_timed, r_timed) = estimate_series_noise(&noise_vals, &reg_ticks);
+        assert_eq!(s_untimed, s_timed);
+        assert_eq!(r_untimed, r_timed);
+        assert!(r_untimed > NOISE_GATE);
+        assert!((s_untimed - 2.0).abs() < 0.15, "got {s_untimed}");
+
+        // Smooth sine is rejected by the whiteness gate.
+        let sine: Vec<f64> = (0..n).map(|i| (2.0 * PI * 0.05 * i as f64).sin()).collect();
+        let (_, r_sine) = estimate_series_noise(&sine, &reg_ticks);
+        assert!(
+            r_sine <= NOISE_GATE,
+            "expected sine rejected, got rho={r_sine}"
+        );
+
+        // Non-finite gap is masked safely without producing NaN.
+        let mut with_nan = noise_vals.clone();
+        for x in &mut with_nan[100..110] {
+            *x = f64::NAN;
+        }
+        let (s_nan, r_nan) = estimate_series_noise(&with_nan, &reg_ticks);
+        assert!(r_nan > NOISE_GATE);
+        assert!(
+            (s_nan - s_untimed).abs() < 0.1,
+            "got {s_nan} vs {s_untimed}"
+        );
+
+        // Short series (< 128) returns (0, 0).
+        assert_eq!(estimate_series_noise(&noise_vals[..64], &[]), (0.0, 0.0));
     }
 }

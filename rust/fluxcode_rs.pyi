@@ -13,6 +13,7 @@ FLUSH_MIN_PLANE_BYTES: int
 SERIES_FLUSH_MIN_BYTES: int
 BYTE_PLANES_BIT: int
 BYTE_PLANES_MAX_SHARE: float
+NOISE_GATE: float
 
 def decode_group(
     payload: bytes,
@@ -156,5 +157,9 @@ def contiguous_ranges(
     deadband: int | None = None,
 ) -> npt.NDArray[np.int64]: ...
 def effort_policy(effort: int) -> tuple[str, bool, list[int]]: ...
+def estimate_noise(
+    samples: npt.NDArray[np.float64],
+    ticks: npt.NDArray[np.int64] | None = None,
+) -> tuple[float, float]: ...
 def simd_path() -> Literal["neon", "sse2", "scalar"]: ...
 def zstd_version() -> tuple[int, int, int]: ...

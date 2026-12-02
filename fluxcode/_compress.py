@@ -9,7 +9,7 @@ from typing import Literal, NamedTuple, Protocol, cast
 
 import numpy as np
 
-RUST_INTERFACE_VERSION: int = 18
+RUST_INTERFACE_VERSION: int = 19
 """Lockstep version guard matching ``fluxcode_rs.INTERFACE_VERSION``.
 
 ``fluxcode`` and ``fluxcode_rs`` are always developed and deployed in lockstep (no
@@ -27,6 +27,7 @@ class _RustAccelerator(Protocol):
     SERIES_FLUSH_MIN_BYTES: int
     BYTE_PLANES_BIT: int
     BYTE_PLANES_MAX_SHARE: float
+    NOISE_GATE: float
 
     def decode_group(
         self, payload: bytes
@@ -169,6 +170,12 @@ class _RustAccelerator(Protocol):
     ) -> np.ndarray: ...
 
     def effort_policy(self, effort: int) -> tuple[str, bool, list[int]]: ...
+
+    def estimate_noise(
+        self,
+        samples: np.ndarray,
+        ticks: np.ndarray | None = None,
+    ) -> tuple[float, float]: ...
 
     def simd_path(self) -> Literal["neon", "sse2", "scalar"]: ...
 

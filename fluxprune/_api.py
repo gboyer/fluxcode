@@ -457,7 +457,7 @@ def prune(
         the length, it keeps about the same density in long blocks as in short ones, but fewer points
         per hour at a slower sampling rate.
     noise_floor: the rmse pass reads its RMSE above the input's white noise, √(rmse² - σ²) with σ
-        estimated from each point's distance to its neighbours' chord (`noise` of the result), so it
+        estimated by fluxcode's shared noise-floor estimator (`noise` of the result), so it
         doesn't keep points that only trace the noise: a quiet block of noise keeps about a tenth as
         many. Smooth and quantized signals hardly change (σ is about 0). Only on raw scans: σ is 0
         (no floor) unless at least 90% of the intervals are one scan, so a swinging-door or deadband

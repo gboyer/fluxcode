@@ -93,24 +93,23 @@ about the block, on purpose: exact read-back is what the intervals are for.
 noise's σ against them however many points are kept, until nearly all are, so the rmse pass on a
 quiet, noisy block keeps buying points that trace the noise: the range is a few σ, and the noise
 looks like signal relative to it. With the floor it stops on √(e² - σ²) instead of e, an estimate of
-the error against the signal under the noise. σ comes from one O(n) pass: each interior point's
-distance from the chord of its two neighbours (normal with σ·√(1 + w² + (1 - w)²) for white noise, w
-its position between them in time), median, times 1.4826 (`fluxprune/_noise.py`; `p.noise` reports
-it). Irregular times are fine and the median ignores spikes and steps; quantized signals read 0
-(more than half the chords are exact) and don't change. Nothing is smoothed: the kept points are
-still samples, and the ranking is the same; only where it stops moves.
+the error against the signal under the noise. σ is computed by `fluxcode`'s shared Rust noise
+estimator (`fluxcode_rs.estimate_noise`, wrapped in `fluxprune/_noise.py`; `p.noise` reports it):
+regular-cadence series use 12th-order differences with whiteness gating, lower-subband anti-alias
+fallback, and a first-difference step cap, while irregular-cadence series use normalized second
+divided differences with lag-1 whiteness gating. Smooth and quantized signals read 0 and don't
+change. Nothing is smoothed: the kept points are still samples, and the ranking is the same; only
+where it stops moves.
 
-It is the difference-based estimator of Gasser, Sroka and Jennen-Steinmetz (1986), and like every
-noise estimate (a variogram's nugget, the Allan variance, a spectrum's floor) it assumes the times
-were chosen independently of the values. An archive's weren't: swinging door or a deadband keeps a
-point because of its value, and on a smooth tag its points pass tests of white noise as well as raw
-scans do (temperature: σ read as 3x the scans' noise, about the CompDev, and the floor then
-doubled the error). That can't be told from the values, only from the times, so the floor runs
-only on a cadence: at least 90% of the intervals one scan, σ from the triplets whose two intervals
-are one scan, the same test as fluxcode's noise floor (`fluxcode._noise.cadence`, imported: one
-definition). Gaps, skipped scans and moderate clock jitter keep it; an archive, or times jittered by
-more than half a scan, get none (`noise` 0). For an archive on a regular grid (resampled), pass
-`noise_floor=False`.
+Like every noise estimate (a variogram's nugget, the Allan variance, a spectrum's floor), it assumes
+the times were chosen independently of the values. An archive's weren't: swinging door or a deadband
+keeps a point because of its value, and on a smooth tag its points pass tests of white noise as well
+as raw scans do (temperature: σ read as 3x the scans' noise, about the CompDev, and the floor then
+doubled the error). That can't be told from the values, only from the times, so irregular timestamps
+only run the noise floor when they have a regular cadence: at least 90% of intervals within one
+scan, using the exact same cadence check as `fluxcode`. Gaps, skipped scans and moderate clock
+jitter keep it; an archive, or times jittered by more than half a scan, get none (`noise` 0). For
+an archive on a regular grid (resampled), pass `noise_floor=False`.
 
 On the report's corpus (1 h blocks, 1 s scans), at `error_per_point=0.0015` the noise-dominated
 signals keep a fraction of the points (white noise 95 → 11 per hour, motor current 67 → 12, the quiet tank level 77 → 19, vibration

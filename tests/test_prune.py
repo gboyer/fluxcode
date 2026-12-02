@@ -337,27 +337,6 @@ def test_noise_warning():
 # the noise floor
 
 
-def noise_estimate(t, x):
-    """σ from each point's distance to its neighbours' chord, by brute force, over the triplets whose two
-    intervals are one scan (strictly between half and 1.5 times the median interval)."""
-    t = np.asarray(t, np.float64)
-    c = np.median(np.diff(t))
-    r = []
-    for i in range(1, len(x) - 1):
-        d0, d1 = t[i] - t[i - 1], t[i + 1] - t[i]
-        if (
-            not (c / 2 < d0 < 1.5 * c and c / 2 < d1 < 1.5 * c)
-            or not np.isfinite(x[i - 1 : i + 2]).all()
-        ):
-            continue
-        w = d0 / (d0 + d1)
-        r.append(
-            abs(x[i] - x[i - 1] - w * (x[i + 1] - x[i - 1]))
-            / np.sqrt(1 + w * w + (1 - w) ** 2)
-        )
-    return 1.4826 * np.median(r)
-
-
 @pytest.mark.parametrize("times", ["regular", "jittered", "skipped scans"])
 def test_noise_estimate(times):
     rng = np.random.default_rng(7)
@@ -369,20 +348,41 @@ def test_noise_estimate(times):
     t = np.cumsum(steps)
     x = 50 + 0.01 * t + rng.normal(0, 2, 3600)
     r = rank(t, x)
-    assert r.noise == pytest.approx(noise_estimate(t, x), rel=1e-9)
     assert r.noise == pytest.approx(2.0, rel=0.05)
-    spikes = x + sum(
-        800 / (1 + ((t - c) / 2) ** 2) for c in np.arange(100.0, t[-1], 180)
-    )
-    assert rank(t, spikes).noise == pytest.approx(
+    impulses = x.copy()
+    impulses[100::180] += 800.0
+    assert rank(t, impulses).noise == pytest.approx(
         2.0, rel=0.15
-    )  # the median ignores the spikes
+    )  # outlier clipping ignores narrow spikes
+    if times == "regular":
+        lorentz = x + sum(
+            800 / (1 + ((t - c) / 2) ** 2) for c in np.arange(100.0, t[-1], 180)
+        )
+        assert rank(t, lorentz).noise == pytest.approx(
+            2.0, rel=0.15
+        )  # 12th-diff path suppresses smooth spike tails too
     assert (
         rank(t, np.round(np.sin(t / 300), 1)).noise == 0.0
     )  # quantized steps: no noise
     with_gap = x.copy()
     with_gap[100:110] = np.nan
     assert rank(t, with_gap).noise == pytest.approx(r.noise, rel=0.02)
+
+
+def test_noise_matches_fluxcode_and_rejects_smooth():
+    """fluxprune uses fluxcode's Rust noise estimator directly."""
+    import fluxcode_rs
+
+    rng = np.random.default_rng(42)
+    t = np.arange(1000.0)
+    x = 10.0 + rng.normal(0, 1.5, 1000)
+    sigma, rho = fluxcode_rs.estimate_noise(x)
+    assert rho > fluxcode_rs.NOISE_GATE
+    assert rank(t, x).noise == pytest.approx(sigma, rel=1e-12)
+    # Smooth high-frequency sine has zero noise under the 12th-diff + whiteness gate
+    assert rank(t, np.sin(2 * np.pi * 0.1 * t)).noise == 0.0
+    # Short series (< 128 samples) return 0.0 cleanly
+    assert rank(t[:64], x[:64]).noise == 0.0
 
 
 def test_no_noise_floor_without_a_cadence():
