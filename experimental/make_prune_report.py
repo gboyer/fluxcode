@@ -985,40 +985,57 @@ def plot_curves(items):
     return save_fig(fig, OUT, f"{PREFIX}curves", "Error against percentage of points kept with default and coarse theta stopping lines")
 
 
-def plot_sublinear(res):
-    """k of each rule against k of the tolerance rule at the same budget (every block): how far a rule follows the
-    complexity the tolerance sees. The slope of a log-log fit: 0 is a fixed count, 1 is the tolerance."""
-    c = res["tolerance"]["k"].astype(float)
-    shown = ["count", "balance", "balance+noise", "marginal (RMSE)", "amortized", "amortized, no floor"]
-    slopes = {rule: np.polyfit(np.log(c), np.log(res[rule]["k"].astype(float)), 1)[0] for rule in RULES if rule != "knee"}
-    fig, axes = plt.subplots(2, 3, figsize=(12, 7.2), layout="constrained", sharex=True, sharey=True)
-    for i, (ax, rule) in enumerate(zip(axes.ravel(), shown)):
-        ax.loglog(c, res[rule]["k"], "o", ms=2.5, color=C[0], alpha=0.35, mec="none",
-                  label="one 1 h block" if i == 0 else None)
-        lim = [2, 4000]
-        ax.plot(lim, lim, color="0.5", lw=0.9, ls=":", label="fixed-tolerance line (slope = 1)" if i == 0 else None)
-        ax.axhline(BUDGET, color=C[1], lw=0.8, ls="--", alpha=0.7,
-                   label=f"corpus average ({BUDGET} pts/h)" if i == 0 else None)
-        ax.set_title(f"{rule} (slope {slopes[rule]:.2f})", loc="left", fontsize=10)
+def plot_sublinear(res, by):
+    """Horizontal bar small multiples: mean points/h each stopping rule spends on each of the 12 signals
+    (ordered from simplest to noisiest under fixed tolerance), all calibrated to the same 36 pts/h average."""
+    # Order signals from simplest to noisiest according to the fixed-tolerance rule
+    sig_order = sorted(SIGNALS, key=lambda n: float(res["tolerance"]["k"][by == n].mean()))
+    y = np.arange(len(sig_order))
+    bar_colors = [C[1] if n == "white-noise" else C[0] for n in sig_order]
+
+    # 2x3 layout: consistent naming & top=no-floor / bottom=with-floor alignment
+    panels = [
+        ("count", "count (fixed 36/h)"),
+        ("balance", "balance (no floor)"),
+        ("amortized, no floor", "amortized (no floor)"),
+        ("tolerance", "tolerance (fixed RMSE)"),
+        ("balance+noise", "balance (with floor)"),
+        ("amortized", "amortized (with floor, default)"),
+    ]
+
+    max_k = max(float(res[rule]["k"][by == n].mean()) for rule, _ in panels for n in sig_order)
+    fig, axes = plt.subplots(2, 3, figsize=(12.2, 7.4), layout="constrained", sharey=True, sharex=True)
+    for i, (ax, (rule, title)) in enumerate(zip(axes.ravel(), panels)):
+        vals = [float(res[rule]["k"][by == n].mean()) for n in sig_order]
+        ax.barh(y, vals, height=0.68, color=bar_colors)
+        ax.axvline(BUDGET, color="0.4", lw=0.9, ls="--", label=f"corpus average ({BUDGET} pts/h)" if i == 0 else None)
+        for yi, v in zip(y, vals):
+            ax.text(v + 2.5, yi, f"{v:.0f}", va="center", ha="left", fontsize=7.5, color="0.25")
+        ax.set_title(title, loc="left", fontsize=9.8, fontweight="bold" if rule == "amortized" else "normal")
+        ax.set_xlim(0, max_k + 26)
         ax.tick_params(labelsize=8)
-        ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
-        ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
-        tidy(ax, "both")
+        tidy(ax, "x")
+    axes[0, 0].set_yticks(y)
+    axes[0, 0].set_yticklabels(sig_order, fontsize=8.5)
+    axes[0, 0].invert_yaxis()
     for ax in axes[-1]:
-        ax.set_xlabel("block complexity (points kept by fixed-tolerance rule)", fontsize=8.5)
-    for ax in axes[:, 0]:
-        ax.set_ylabel("points kept by this rule (per 1 h block)", fontsize=8.5)
+        ax.set_xlabel("mean points kept per hour", fontsize=8.5)
+
+    from matplotlib.patches import Patch
+    legend_handles = [
+        Patch(facecolor=C[0], label="real / structured signal"),
+        Patch(facecolor=C[1], label="pure white noise"),
+        matplotlib.lines.Line2D([], [], color="0.4", lw=0.9, ls="--", label=f"corpus average ({BUDGET} pts/h)"),
+    ]
     fig.suptitle(
-        "How each stopping rule allocates points across easy vs. complex 1 h blocks (each dot = 1 block)",
+        "Where each stopping rule spends its 36 pts/h budget across the 12 signals",
         x=0.01,
         ha="left",
-        fontsize=10.5,
+        fontsize=10.8,
         fontweight="bold",
     )
-    handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="outside upper right", ncols=3, frameon=False, fontsize=8.5)
-    img = save_fig(fig, OUT, f"{PREFIX}sublinear", "Points kept per 1 h block by each rule vs fixed-tolerance block complexity")
-    return img, slopes
+    fig.legend(handles=legend_handles, loc="outside upper right", ncols=3, frameon=False, fontsize=8.5)
+    return save_fig(fig, OUT, f"{PREFIX}sublinear", "Mean points kept per hour on each of the 12 signals by stopping rule")
 
 
 # ---------------------------------------------------------------------------
@@ -1169,23 +1186,22 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
         cells += [f"{d['k'].sum() / n_blocks:.1f}", pct(np.mean(d["rmse"])), pct(np.median(d["rmse"])),
                   f"{d['k'].max():,}"]
         rows.append(cells)
-    img, slopes = plot_sublinear(res)
+    img = plot_sublinear(res, by)
     body = (f"<p>Each rule's single parameter is calibrated so that all {n_blocks:,} blocks average {BUDGET} points per "
             "hour (1% of the 1 s scans), except knee detection, which cannot be calibrated and keeps whatever its α "
             "produces. Each signal cell shows mean points per hour above the geometric-mean block RMSE. The summary "
             "columns on the right report overall mean points per block, mean and median block RMSE, and the largest "
             "single block.</p>"
             + table(["rule", "what it does", "parameter", *names, "points/h", "mean", "median", "max k"], rows)
-            + "<h3>How point counts adapt to harder vs. easier blocks</h3>"
-            "<p>When every rule is calibrated to the same average budget (36 points/hour), how aggressively does each "
-            "rule shift points from simple blocks to complex ones? Each dot below is one 1-hour block. The x-axis uses "
-            "the fixed-tolerance rule's point count as a measure of block complexity (how many points are needed to "
-            "reach a fixed RMSE), and the y-axis shows how many points the rule named in the panel title actually kept "
-            "for that same block. A flat horizontal line (slope 0, like <code>count</code>) ignores complexity; the "
-            "dotted diagonal (slope 1) matches fixed tolerance and lets noisy blocks eat the budget. An ideal adaptive "
-            "rule sits in between (sublinear, slope ~0.3–0.6)—spending more points on genuinely busy blocks without "
-            "blowing up on noise. Fitted log-log slopes across all rules: "
-            + ", ".join(f"{rule} {s:.2f}" for rule, s in slopes.items()) + ".</p>" + img)
+            + "<h3>Where each rule spends its budget</h3>"
+            "<p>Calibrated to the same 36 points/hour average, the chart below shows how many points/hour each rule "
+            "allocates to each of the 12 signals (ordered from simplest at the top to noisiest at the bottom). "
+            "<b>count</b> spends 36 points/hour on everything, wasting points on flat signals like <code>valve</code>. "
+            "<b>tolerance</b> swings to the opposite extreme, pouring nearly 200 points/hour into pure "
+            "<code>white-noise</code> (orange) and starving real signals. Without a noise floor, <b>balance</b> and "
+            "<b>amortized</b> moderate that spread but still spend heavily on white noise; adding the noise floor "
+            "(bottom row) stops wasting budget on white noise and redirects points to genuinely busy signals.</p>"
+            + img)
     sw_rows = [[rule] + [f"{pct(sw[b, rule]['mean'])} / {pct(sw[b, rule]['median'])}<br><span class='muted'>"
                          f"max k {sw[b, rule]['maxk']:,}</span>" for b in SWEEP_BUDGETS] for rule in RULES if rule != "knee"]
     body += ("<h3>Other budgets</h3><p>Repeating the same calibration across four target averages, showing mean / "
