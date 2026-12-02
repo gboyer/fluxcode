@@ -375,7 +375,8 @@ either one on its own, or chain them together—pruning a high-volume series fir
 <figure class='figure-card'>
   <a href='prune.html#curves'><img src='prune-curves.svg' alt='Fluxprune error vs percentage of points kept'></a>
   <figcaption>Reconstruction RMSE vs. percentage of points kept across 12 industrial and synthetic signals (1 h of 1 s
-  scans). Default settings retain ~2–4% of points while staying within 4–6% of the global DP optimum.
+  scans), with diagonal <code>error_per_point</code> (θ) stopping lines for default and coarse settings. Default
+  settings retain ~2–4% of points while staying within 4–6% of the global DP optimum.
   <a href='prune.html'>View fluxprune results &rarr;</a></figcaption>
 </figure>
 <h2 id='docs'>Source &amp; documentation</h2>

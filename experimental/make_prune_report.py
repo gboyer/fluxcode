@@ -952,16 +952,23 @@ def tidy(ax, grid="y"):
 
 
 def plot_curves(items):
-    """Relative RMSE against percentage of points kept for the 09:00 block of day 0 of each signal, log-log."""
+    """Relative RMSE against percentage of points kept for the 09:00 block of day 0 of each signal, log-log,
+    with diagonal θ (error_per_point) lines showing where the amortized rule stops."""
     picks = [it for it in items if it["day"] == 0 and it["block"] == 9]
-    fig, axes = plt.subplots(3, 4, figsize=(12, 7), layout="constrained", sharex=True)
+    fig, axes = plt.subplots(3, 4, figsize=(12, 7.2), layout="constrained", sharex=True)
+    x_line = np.logspace(np.log10(0.05), np.log10(100.0), 100)
     for ax, it in zip(axes.ravel(), picks):
         e = it["r"].relative_rmse()
         n = len(it["x"])
         pct_kept = 100.0 * np.arange(len(e)) / n
         ok = np.isfinite(e) & (e > 0) & (pct_kept > 0)
-        ax.loglog(pct_kept[ok], e[ok], color=C[0], lw=1.5)
-        ax.axhline(REF_EPS, color=C[1], lw=0.8, ls="--")
+        ax.loglog(pct_kept[ok], e[ok], color=C[0], lw=1.6, label="error curve (RMSE / range)")
+        # Amortized stopping line: RMSE/range = θ * k, where k = n * pct_kept / 100
+        theta_def = 0.001 / (n / 10.0)
+        ax.loglog(x_line, theta_def * (n * x_line / 100.0), color=C[2], lw=1.0, ls="--",
+                  label="θ = 2.8e-6 (default)")
+        ax.loglog(x_line, COARSE * (n * x_line / 100.0), color=C[1], lw=1.0, ls=":",
+                  label=f"θ = {COARSE:g} (coarse)")
         ax.set_ylim(1e-6, 1)
         ax.set_xlim(0.05, 110)
         ax.set_title(it["name"], loc="left", fontsize=9)
@@ -973,30 +980,44 @@ def plot_curves(items):
         ax.set_ylabel("RMSE / range", fontsize=8)
     for ax in axes.ravel():
         ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}%"))
-    return save_fig(fig, OUT, f"{PREFIX}curves", "Error against percentage of points kept for one hour of each signal")
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="outside upper right", ncols=3, frameon=False, fontsize=9)
+    return save_fig(fig, OUT, f"{PREFIX}curves", "Error against percentage of points kept with default and coarse theta stopping lines")
 
 
 def plot_sublinear(res):
     """k of each rule against k of the tolerance rule at the same budget (every block): how far a rule follows the
     complexity the tolerance sees. The slope of a log-log fit: 0 is a fixed count, 1 is the tolerance."""
     c = res["tolerance"]["k"].astype(float)
-    shown = ["count", "balance", "balance+noise", "marginal (RMSE)", "amortized", "amortized, no floor", "tolerance+noise"]
+    shown = ["count", "balance", "balance+noise", "marginal (RMSE)", "amortized", "amortized, no floor"]
     slopes = {rule: np.polyfit(np.log(c), np.log(res[rule]["k"].astype(float)), 1)[0] for rule in RULES if rule != "knee"}
-    fig, axes = plt.subplots(2, 3, figsize=(12, 7), layout="constrained", sharex=True, sharey=True)
-    for ax, rule in zip(axes.ravel(), shown):
-        ax.loglog(c, res[rule]["k"], "o", ms=2.5, color=C[0], alpha=0.35, mec="none")
+    fig, axes = plt.subplots(2, 3, figsize=(12, 7.2), layout="constrained", sharex=True, sharey=True)
+    for i, (ax, rule) in enumerate(zip(axes.ravel(), shown)):
+        ax.loglog(c, res[rule]["k"], "o", ms=2.5, color=C[0], alpha=0.35, mec="none",
+                  label="one 1 h block" if i == 0 else None)
         lim = [2, 4000]
-        ax.plot(lim, lim, color="0.6", lw=0.8, ls=":")
-        ax.set_title(f"{rule}: slope {slopes[rule]:.2f}", loc="left", fontsize=10)
+        ax.plot(lim, lim, color="0.5", lw=0.9, ls=":", label="fixed-tolerance line (slope = 1)" if i == 0 else None)
+        ax.axhline(BUDGET, color=C[1], lw=0.8, ls="--", alpha=0.7,
+                   label=f"corpus average ({BUDGET} pts/h)" if i == 0 else None)
+        ax.set_title(f"{rule} (slope {slopes[rule]:.2f})", loc="left", fontsize=10)
         ax.tick_params(labelsize=8)
         ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
         ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
         tidy(ax, "both")
     for ax in axes[-1]:
-        ax.set_xlabel("points the tolerance rule keeps (same budget)", fontsize=8)
+        ax.set_xlabel("block complexity (points kept by fixed-tolerance rule)", fontsize=8.5)
     for ax in axes[:, 0]:
-        ax.set_ylabel("points kept", fontsize=8)
-    img = save_fig(fig, OUT, f"{PREFIX}sublinear", "Points kept per block against what the tolerance rule keeps, per rule")
+        ax.set_ylabel("points kept by this rule (per 1 h block)", fontsize=8.5)
+    fig.suptitle(
+        "How each stopping rule allocates points across easy vs. complex 1 h blocks (each dot = 1 block)",
+        x=0.01,
+        ha="left",
+        fontsize=10.5,
+        fontweight="bold",
+    )
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="outside upper right", ncols=3, frameon=False, fontsize=8.5)
+    img = save_fig(fig, OUT, f"{PREFIX}sublinear", "Points kept per 1 h block by each rule vs fixed-tolerance block complexity")
     return img, slopes
 
 
@@ -1126,11 +1147,15 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
     section("quality", "Ranking quality at a fixed count", body)
 
     # curves
-    section("curves", "Error curves", "<p>These curves show what a stopping rule sees: relative RMSE versus points "
-            "kept (from the initial ranking, before refinement) for one hour of each signal. Smooth signals decay as "
-            "k⁻² (sine), random walks decay as k⁻½ (temperature, pH), and white noise barely drops until most points "
-            "are kept; step and ramp signals drop sharply and then flatten onto their noise floor. The dashed line "
-            f"marks {pct(REF_EPS)} for reference.</p>" + plot_curves(items))
+    section("curves", "Error curves", "<p>These curves show what a stopping rule sees: relative RMSE versus percentage "
+            "of points kept (from the initial ranking, before refinement) for one hour of each signal. Smooth signals "
+            "decay steeply as k⁻² (sine), random walks decay as k⁻½ (temperature, pH), and white noise stays nearly "
+            "flat until most points are kept; step and ramp signals drop sharply and then flatten onto their noise "
+            "floor. The diagonal lines plot <code>RMSE / range = θ · k</code> for the default "
+            "(<code>θ = 2.8e-6</code>, green dashed) and coarse (<code>θ = 1.4e-3</code>, orange dotted) settings: "
+            "without a noise floor, the amortized rule stops right where the blue curve crosses the chosen θ line "
+            "(and with the noise floor enabled, noisy blocks stop earlier once the remaining error reaches σ).</p>"
+            + plot_curves(items))
 
     # rules
     rows = []
@@ -1151,10 +1176,15 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
             "columns on the right report overall mean points per block, mean and median block RMSE, and the largest "
             "single block.</p>"
             + table(["rule", "what it does", "parameter", *names, "points/h", "mean", "median", "max k"], rows)
-            + "<h3>Sublinear?</h3><p>Here each rule's per-block point count is plotted against the tolerance rule at "
-            "the same total budget (the tolerance rule tracks complexity linearly by definition). A log-log fit gives "
-            "the scaling slope: 0 corresponds to a fixed count, 1 to fixed tolerance, and 0.5 to their plain "
-            "geometric mean. Fitted slopes: "
+            + "<h3>How point counts adapt to harder vs. easier blocks</h3>"
+            "<p>When every rule is calibrated to the same average budget (36 points/hour), how aggressively does each "
+            "rule shift points from simple blocks to complex ones? Each dot below is one 1-hour block. The x-axis uses "
+            "the fixed-tolerance rule's point count as a measure of block complexity (how many points are needed to "
+            "reach a fixed RMSE), and the y-axis shows how many points the rule named in the panel title actually kept "
+            "for that same block. A flat horizontal line (slope 0, like <code>count</code>) ignores complexity; the "
+            "dotted diagonal (slope 1) matches fixed tolerance and lets noisy blocks eat the budget. An ideal adaptive "
+            "rule sits in between (sublinear, slope ~0.3–0.6)—spending more points on genuinely busy blocks without "
+            "blowing up on noise. Fitted log-log slopes across all rules: "
             + ", ".join(f"{rule} {s:.2f}" for rule, s in slopes.items()) + ".</p>" + img)
     sw_rows = [[rule] + [f"{pct(sw[b, rule]['mean'])} / {pct(sw[b, rule]['median'])}<br><span class='muted'>"
                          f"max k {sw[b, rule]['maxk']:,}</span>" for b in SWEEP_BUDGETS] for rule in RULES if rule != "knee"]
