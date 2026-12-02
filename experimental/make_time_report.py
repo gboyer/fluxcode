@@ -12,6 +12,8 @@ power with nothing else busy. The last section rounds the timestamps first (Para
 """
 
 import argparse
+import html
+import json
 import os
 import sys
 import time
@@ -38,10 +40,14 @@ from time_axis import patterns  # noqa: E402
 from tslab.report.page import clean_outputs, collapsible_table, save_fig, shell  # noqa: E402
 
 OUT = Path(__file__).parent / "report"
+PUBLIC_RESULTS = Path(__file__).parent / "public_datasets" / "results.json"
 BLOCK, BLOCKS = 1000, 60
 SERIES = "#2a78d6"  # one series per panel: the reference palette's first slot
 IRREGULAR = "#f3c9b5"  # tint behind irregular blocks
 PALETTE = ["#2a78d6", "#eb6834", "#1a9e77", "#8f5bd6", "#c43c7a"]  # one per series on the sweep
+C_T0 = "#2a78d6"
+C_T05 = "#eb6834"
+C_T15 = "#1a9e77"
 SEEDS = 64  # block groups per clock shape for the distributions
 MS = 1_000_000
 TIME_ERRORS = (0.0, 0.02, 0.05, 0.1)  # the table's columns
@@ -192,6 +198,65 @@ def plot_rounding(sweep):
     return save_fig(fig, OUT, "time-rounding", "Bits per sample added by timestamps against time error (%)")
 
 
+def plot_real_clocks(ts_rows):
+    """Grouped horizontal bar chart of timestamp cost (bits/sample added) across real-world clocks."""
+    labels = [f"{r['group']} / {r['series']} ({r['clock_type']})" for r in ts_rows]
+    exact = [float(r["exact_times"]) - float(r["values_only"]) for r in ts_rows]
+    t05 = [float(r["time_error_005"]) - float(r["values_only"]) for r in ts_rows]
+    t15 = [float(r["time_error_015"]) - float(r["values_only"]) for r in ts_rows]
+
+    y = np.arange(len(labels))
+    bar_h = 0.25
+    fig, ax = plt.subplots(figsize=(11, 4.6), layout="constrained")
+    ax.barh(y - bar_h, exact, height=bar_h, color=C_T0, label="exact timestamps (default)")
+    ax.barh(y, t05, height=bar_h, color=C_T05, label="time_error=0.05 (5%, recommended)")
+    ax.barh(y + bar_h, t15, height=bar_h, color=C_T15, label="time_error=0.15 (15%)")
+
+    for yi, ex, r05, r15 in zip(y, exact, t05, t15):
+        if ex < 0.1:
+            ax.text(ex + 0.12, yi, f"+{ex:.3f} bps", va="center", ha="left", fontsize=8, color="0.35")
+        elif abs(ex - r15) > 0.1:
+            ax.text(ex + 0.12, yi - bar_h, f"+{ex:.2f}", va="center", ha="left", fontsize=8)
+            ax.text(r15 + 0.12, yi + bar_h, f"+{r15:.2f} (−{ex - r15:.2f})", va="center", ha="left", fontsize=8, color=C_T15)
+        else:
+            ax.text(ex + 0.12, yi, f"+{ex:.2f} bps", va="center", ha="left", fontsize=8)
+
+    ax.set_yticks(y)
+    ax.set_yticklabels(labels, fontsize=8.8)
+    ax.invert_yaxis()
+    ax.set_xlim(0, max(exact) + 2.4)
+    ax.set_xlabel("timestamp cost added over values-only (bits / sample)")
+    ax.set_title("Real-world clock cost: regular, gapped, jittered IMU, and irregular exchange ticks", loc="left", fontsize=11)
+    ax.grid(axis="x", color="0.9", lw=0.6)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    ax.legend(frameon=False, loc="lower right", fontsize=9)
+    return save_fig(fig, OUT, "time-real-clocks", "Timestamp bits/sample added across real-world clocks")
+
+
+def render_real_clocks_table(ts_rows):
+    h = [
+        "<table><tr><th class='l'>dataset (channel)</th><th>N</th><th class='l'>clock type</th>"
+        "<th>values only</th><th>+ exact times</th><th>exact cost</th>"
+        "<th>+ time_error=0.05</th><th>5% cost</th><th>+ time_error=0.15</th></tr>"
+    ]
+    for r in ts_rows:
+        vo = float(r["values_only"])
+        ex = float(r["exact_times"])
+        t05 = float(r["time_error_005"])
+        t15 = float(r["time_error_015"])
+        cls = " class='best'" if ex - t15 > 0.1 else ""
+        h.append(
+            f"<tr><td>{html.escape(r['group'])} / <code>{html.escape(r['series'])}</code></td>"
+            f"<td>{int(r['n']):,}</td><td class='l'>{html.escape(r['clock_type'])}</td>"
+            f"<td>{vo:.2f}</td><td>{ex:.2f}</td><td>+{ex - vo:.3f}</td>"
+            f"<td>{t05:.2f}</td><td>+{t05 - vo:.3f}</td><td{cls}>{t15:.2f}</td></tr>"
+        )
+    h.append("</table>")
+    return "".join(h)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--reps", type=int, default=30)
@@ -210,13 +275,16 @@ def main():
         ticks = clock_minute(shape, seed)
         example = measure(values, ticks, plain_group, args.reps, plain_times)
         example["sizes"] = sizes
+        example["e05"] = measure_rounded(values, ticks, plain_group, 0.05, args.reps, plain_times)
         examples.append((shape, ticks, example))
-        print(f"{shape}: example seed {seed}, {example['bytes']} bytes", flush=True)
+        print(f"{shape}: example seed {seed}, {example['bytes']} bytes (e=0.05: {example['e05']['bytes']} B)", flush=True)
 
     others = []
     for name, ticks in patterns(np.random.default_rng(0))[3:]:
-        others.append((name, measure(values, ticks, plain_group, args.reps, plain_times)))
-        print(f"{name}: {others[-1][1]['bytes']} bytes", flush=True)
+        ex_row = measure(values, ticks, plain_group, args.reps, plain_times)
+        e05_row = measure_rounded(values, ticks, plain_group, 0.05, args.reps, plain_times)
+        others.append((name, ex_row, e05_row))
+        print(f"{name}: {ex_row['bytes']} bytes (e=0.05: {e05_row['bytes']} B)", flush=True)
     sweep = gaps_sweep(values, plain_group)
 
     cases = rounding_cases(examples)
@@ -227,39 +295,134 @@ def main():
         print(f"{label}: " + ", ".join(f"{row['bytes']} B" for row in rounded[-1][1]), flush=True)
     rounding_sweep = [(label, [measure_rounded(values, ticks, plain_group, e, 0, None)["bytes"] for e in SWEEP_ERRORS])
                       for label, ticks in cases if label in SWEPT]
-    write_report(examples, others, sweep, rounded, rounding_sweep, len(plain_group), plain_times, args.reps)
+    ts_rows = json.loads(PUBLIC_RESULTS.read_text(encoding="utf-8")).get("timestamps", []) if PUBLIC_RESULTS.exists() else []
+    write_report(examples, others, sweep, rounded, rounding_sweep, ts_rows, len(plain_group), plain_times, args.reps)
 
 
-def write_report(examples, others, sweep, rounded, rounding_sweep, plain_bytes, plain_times, reps):
+def write_report(examples, others, sweep, rounded, rounding_sweep, ts_rows, plain_bytes, plain_times, reps):
     clean_outputs(OUT, ("time.html", "time-*.svg"))
     chart = plot_shapes(examples)
+    real_chart = plot_real_clocks(ts_rows) if ts_rows else ""
     rounding_chart = plot_rounding(rounding_sweep)
     noisy_rounded = next(rows for label, rows in rounded if label == SHAPE_LABELS["noisy"])
     grid_bytes = examples[0][2]["bytes"]
-    intro = f"""<p>By default, fluxcode stores each sample's timestamp <b>exactly</b> alongside its values (the
-<a href="#rounding">last section</a> covers optional rounding by a fraction of an interval). This report isolates the time
-axis (<a href="spec.html#3-time-axis">SPEC §3</a>) and measures what timestamps add to a one-minute block group
-(60 blocks of 1,000 samples at a nominal 1 kHz, stored as int64 nanosecond ticks). Every figure below is the difference
-between encoding the block group with timestamps and encoding it without them. For reference, the values alone (a 4.12 Hz
-sine wave at default settings) take {plain_bytes:,} bytes, {plain_times[0]:.0f} µs to encode, and
-{plain_times[1]:.0f} µs to decode.</p>
+    intro = f"""<p>Storing 64-bit timestamps alongside sensor values (64 bits/sample raw) can easily cost more than
+the values themselves—especially on jittered host clocks. <code>fluxcode</code>'s time axis
+(<a href="spec.html#3-time-axis">SPEC §3</a>) compresses regular and gapped clocks to <b>&lt;0.03 bits/sample</b>
+({grid_bytes} bytes for 60,000 samples). When minor clock jitter is just acquisition noise rather than signal, we
+recommend setting <b><code>Params(time_error=0.05)</code></b> (5% of the sample interval): it snaps typical jittered
+clocks onto clean grids while leaving clean grids and irregular event streams untouched. Exact timestamps
+(<code>time_error=0</code>) remain the API default when bit-exact clocks are required.</p>
+<p>Every synthetic measurement below isolates the time axis by taking the difference between encoding a 60,000-sample
+block group (60 blocks of 1,000 samples at a nominal 1 kHz, int64 nanosecond ticks) with timestamps and encoding the
+same values without them (4.12 Hz sine wave: {plain_bytes:,} bytes, {plain_times[0]:.0f} µs encode,
+{plain_times[1]:.0f} µs decode). We show <code>time_error=0.05</code> alongside exact timestamps throughout, and
+cover the full mechanics of <code>time_error</code> in the <a href="#rounding">deep dive</a> at the end.</p>
 <p class='muted'><b>Regenerate:</b> <code>cd experimental &amp;&amp; uv run python make_time_report.py</code>.</p>"""
-    shapes_tbl = [f"<table><tr><th class='l'>shape</th><th class='l'>what it is</th><th>bytes (example)</th><th>bits/sample</th>"
-                  f"<th>irregular blocks</th><th>vs values</th><th>bytes over {SEEDS} groups: median</th><th>max</th>"
-                  "<th>encode time added</th><th>decode time added</th></tr>"]
+    shapes_tbl = [f"<table><tr><th class='l'>shape</th><th class='l'>what it is</th>"
+                  "<th>exact: bytes (bps)</th><th>exact: vs values</th>"
+                  "<th>time_error=0.05: bytes (bps)</th><th>5%: vs values</th>"
+                  "<th>irregular blocks</th><th>encode added (exact)</th><th>decode added (exact)</th></tr>"]
     for shape, _, row in examples:
-        sizes = row["sizes"]
-        shapes_tbl.append(f"<tr><td>{SHAPE_LABELS[shape]}</td><td class='l'>{SHAPE_NOTES[shape]}</td>"
-                          f"<td>{row['bytes']:,}</td><td>{8 * row['bytes'] / MINUTE:.3f}</td>"
-                          f"<td>{int(row['irregular'].sum())}/60</td><td>{100 * row['bytes'] / plain_bytes:.1f}%</td>"
-                          f"<td>{int(np.median(sizes)):,}</td><td>{int(sizes.max()):,}</td>"
-                          f"<td>{added(row['encode_us'], plain_times[0])}</td><td>{added(row['decode_us'], plain_times[1])}</td></tr>")
+        e05 = row["e05"]
+        shapes_tbl.append(
+            f"<tr><td>{SHAPE_LABELS[shape]}</td><td class='l'>{SHAPE_NOTES[shape]}</td>"
+            f"<td>{row['bytes']:,} ({8 * row['bytes'] / MINUTE:.3f})</td>"
+            f"<td>+{100 * row['bytes'] / plain_bytes:.1f}%</td>"
+            f"<td>{e05['bytes']:,} ({8 * e05['bytes'] / MINUTE:.3f})</td>"
+            f"<td>+{100 * e05['bytes'] / plain_bytes:.1f}%</td>"
+            f"<td>{int(row['irregular'].sum())}/60</td>"
+            f"<td>{added(row['encode_us'], plain_times[0])}</td>"
+            f"<td>{added(row['decode_us'], plain_times[1])}</td></tr>"
+        )
     shapes_tbl.append(f"</table><p class='muted'>Each example is the median-size block group across {SEEDS} seeds for that shape. "
-                      f"Timings are single-threaded, best of {reps} runs on an Apple M3 on AC power; added-time percentages "
+                      f"Timings are single-threaded, best of {reps} runs on an Apple M3; added-time percentages "
                       f"are relative to the values-only encode ({plain_times[0]:.0f} µs) and decode ({plain_times[1]:.0f} µs). "
-                      f"<i>vs values</i> shows timestamp bytes as a percentage of the {plain_bytes:,} value bytes.</p>")
+                      f"<i>vs values</i> shows timestamp bytes as a percentage added over the {plain_bytes:,} value bytes.</p>")
 
-    h = [f"""<h2 id="how">How timestamps are stored</h2>
+    h = [f"""<h2 id="shapes">The common shapes</h2>
+<p>In practice, most time series fall on either a perfect grid or a grid with occasional gaps. A noisy clock—such as
+host arrival timestamps—is the third common case, and the only one where exact timestamps take more space than the
+values themselves (about 2.5× as much here). Setting <code>time_error=0.05</code> cuts typical 1% jittered clocks by
+two orders of magnitude, while the heavy 2% (σ = 20 µs) noisy clock below drops from {examples[2][2]['bytes']:,} B to
+{examples[2][2]['e05']['bytes']:,} B at 5% and {noisy_rounded[3]['bytes']:,} B at 10%.</p>
+{chart}
+{"".join(shapes_tbl)}
+<ul>
+<li><b>Perfect grid</b> takes {grid_bytes} bytes for 60,000 timestamps regardless of the start time, step size, or tick
+unit. Most of the decode time is simply writing out the 60,000 int64 ticks.</li>
+<li><b>A few gaps</b> turn only the affected blocks irregular. Because all but one interval in each affected block equals
+1, its bit planes are almost entirely zero, adding roughly 20 to 60 bytes per gap (see <a href="#gaps">Cost per gap</a>).</li>
+<li><b>Noisy clock</b> jitter is genuine entropy that no lossless coder can eliminate. At µs resolution, σ = 20 µs (2% of
+the 1 ms interval) carries about 6.4 bits of entropy per sample, and the exact block group uses 7.1 bits. When that
+jitter is measurement noise rather than signal, <code>Params(time_error=0.05)</code> trims most of it and
+<code>0.1</code> snaps it cleanly onto the grid (<a href="#rounding">deep dive below</a>).</li>
+</ul>"""]
+
+    if ts_rows:
+        h.append(f"""<h2 id="real-clocks">Real-world clocks</h2>
+<p>Across real public datasets (regular 1-min/1-h/10-min grids, gapped buoys and PLCs, jittered ~50 Hz smartphone IMUs,
+and irregular millisecond exchange trades), this chart compares the extra bits/sample added by exact timestamps,
+<code>time_error=0.05</code> (recommended), and <code>time_error=0.15</code>.</p>
+{real_chart}
+{render_real_clocks_table(ts_rows)}
+<ul>
+<li><b>Regular and gapped clocks add minimal overhead:</b> UCI Power (2.08M rows, 1-min), UCI AirQuality (1-h),
+UCI Appliances (10-min), ERA5 (1-h), and NOAA Buoy (10-min with gaps) add only <b>+0.006 to +0.028 bps</b>.
+SKAB's 1 Hz industrial PLC clock has occasional drops and drift, adding <b>+0.863 bps</b>.</li>
+<li><b>Jittered smartphone IMU clocks benefit from <code>time_error</code>:</b> Real ~50 Hz phone clocks
+(<code>dt</code> 16–177 ms—far more jitter than 1%) cost <b>+7.92 to +8.98 bps</b> when stored exactly. Setting
+<code>Params(time_error=0.15)</code> smooths out the hardware jitter and saves <b>~1.65–1.68 bps</b> while
+preserving sample order and keeping every timestamp within tolerance.</li>
+<li><b>Irregular event clocks are left exact (Binance trades):</b> Without timestamps, Binance trades average
+<b>4.14 bps</b> across price and quantity, with <code>BTCUSDT_price</code> at <b>3.02 bps bit-exact</b> on
+the $0.01 grid. Adding 1.11M exact irregular millisecond arrival timestamps adds <b>+5.94 bps</b>
+(<b>8.96 bps</b> total for exact cent prices and millisecond timestamps). Because trade arrivals have no
+periodic cadence, <code>time_error=0.05</code> and <code>0.15</code> leave them unmodified instead of
+distorting event timing.</li>
+</ul>""")
+
+    gaps_tbl = ["<table><tr><th>gaps (in 60,000 samples)</th><th>avg samples / gap</th><th>irregular blocks</th>"
+                "<th>bytes</th><th>bits/sample</th><th>bytes per gap</th></tr>"]
+    base = sweep[0][2]
+    for num_gaps, irregular, size in sweep:
+        per_gap = f"{(size - base) / num_gaps:.0f}" if num_gaps else "—"
+        spg = f"{MINUTE // num_gaps:,}" if num_gaps else "—"
+        gaps_tbl.append(f"<tr><td>{num_gaps}</td><td>{spg}</td><td>{irregular:.0f}/60</td><td>{size:,.0f}</td>"
+                        f"<td>{8 * size / MINUTE:.3f}</td><td>{per_gap}</td></tr>")
+    gaps_tbl.append("</table>")
+    h.append(f"<h2 id='gaps'>Cost per gap</h2><p>A 1 ms grid of <b>60,000 samples</b> (60 blocks of 1,000) with "
+             "<i>k</i> gaps inserted (each lasting 5 ms to 3 s), showing the median across 16 block groups per row. "
+             "Every row has the same 60,000 samples so bits/sample and bytes per gap stay directly comparable as gap "
+             "density increases.</p>"
+             + "".join(gaps_tbl))
+
+    harder_tbl = ["<table><tr><th class='l'>timestamps</th><th>exact: bytes (bps)</th><th>exact: vs values</th>"
+                  "<th>time_error=0.05: bytes (bps)</th><th>5%: vs values</th>"
+                  "<th>irregular blocks</th><th>encode added (exact)</th><th>decode added (exact)</th></tr>"]
+    for name, row, e05 in others:
+        harder_tbl.append(
+            f"<tr><td>{name}</td>"
+            f"<td>{row['bytes']:,} ({8 * row['bytes'] / MINUTE:.3f})</td>"
+            f"<td>+{100 * row['bytes'] / plain_bytes:.1f}%</td>"
+            f"<td>{e05['bytes']:,} ({8 * e05['bytes'] / MINUTE:.3f})</td>"
+            f"<td>+{100 * e05['bytes'] / plain_bytes:.1f}%</td>"
+            f"<td>{int(row['irregular'].sum())}/60</td>"
+            f"<td>{added(row['encode_us'], plain_times[0])}</td>"
+            f"<td>{added(row['decode_us'], plain_times[1])}</td></tr>"
+        )
+    harder_tbl.append("</table>")
+    h.append("""<h2 id="harder">Harder shapes</h2>
+<p>For comparison, here are patterns from <code>bench/time_axis.py</code> that produce many more irregular blocks. Only
+patterns with random intervals end up larger than the values—and with <code>time_error=0.05</code>, the 1% jittered
+clock collapses from 120 KB down to a regular grid. Percentages under <i>vs values</i> are relative to the values-only
+size; timing percentages are relative to values-only encode and decode times.</p>"""
+             + "".join(harder_tbl)
+             + """<p class='muted'>A 1% drop rate and a drifting clock stay compact because their intervals only take
+two or three distinct values. Jitter, Poisson events, and deadband logging have random intervals, and nanosecond
+resolution costs more than microsecond resolution whenever the jitter actually extends down to nanoseconds.</p>""")
+
+    h.append("""<h2 id="how">How timestamps are stored</h2>
 <ul>
 <li>Each block records a start timestamp, a step, and a reference. The step is the GCD of the block's intervals, and
 dividing each interval by that step produces a quotient written as the reference plus a residual. When all 999 intervals
@@ -276,50 +439,7 @@ once, costing roughly a bit per sample.</li>
 stored in nanoseconds, microseconds, or milliseconds.</li>
 <li>Block starts are delta-encoded from the previous block's start, so the 60 starts of a regular block group compress
 to just a few bytes.</li>
-</ul>
-<h2 id="shapes">The common shapes</h2>
-<p>In practice, most time series fall on either a perfect grid or a grid with occasional gaps. A noisy clock—such as
-host arrival timestamps—is the third common case, and the only one where timestamps take more space than the values
-themselves (about two and a half times as much here).</p>
-{chart}
-{"".join(shapes_tbl)}
-<ul>
-<li><b>Perfect grid</b> takes {grid_bytes} bytes for 60,000 timestamps regardless of the start time, step size, or tick
-unit. Most of the decode time is simply writing out the 60,000 int64 ticks.</li>
-<li><b>A few gaps</b> turn only the affected blocks irregular. Because all but one interval in each affected block equals
-1, its bit planes are almost entirely zero, adding roughly 20 to 60 bytes per gap (see the next section).</li>
-<li><b>Noisy clock</b> jitter is genuine entropy that no lossless coder can eliminate. At µs resolution, σ = 20 µs
-carries about 6.4 bits of entropy per sample, and the block group uses 7.1 bits; the extra overhead comes from encoding
-intervals (each the difference of two jittered times) with independent bit planes. When that jitter is measurement noise
-rather than signal, <code>Params(time_error=0.1)</code> lets fluxcode round it away, bringing the same clock down to
-{noisy_rounded[3]['bytes']:,} bytes (<a href="#rounding">last section</a>).</li>
-</ul>"""]
-
-    gaps_tbl = ["<table><tr><th>gaps per minute</th><th>irregular blocks</th><th>bytes</th><th>bits/sample</th><th>bytes per gap</th></tr>"]
-    base = sweep[0][2]
-    for num_gaps, irregular, size in sweep:
-        per_gap = f"{(size - base) / num_gaps:.0f}" if num_gaps else "—"
-        gaps_tbl.append(f"<tr><td>{num_gaps}</td><td>{irregular:.0f}/60</td><td>{size:,.0f}</td>"
-                        f"<td>{8 * size / MINUTE:.3f}</td><td>{per_gap}</td></tr>")
-    gaps_tbl.append("</table>")
-    h.append(f"<h2 id='gaps'>Cost per gap</h2><p>A 1 ms grid with <i>k</i> gaps per minute (each lasting 5 ms to 3 s), showing the median across 16 block groups per row.</p>"
-             + "".join(gaps_tbl))
-
-    harder_tbl = ["<table><tr><th class='l'>timestamps</th><th>bytes</th><th>bits/sample</th><th>irregular blocks</th>"
-                  "<th>encode time added</th><th>decode time added</th></tr>"]
-    for name, row in others:
-        harder_tbl.append(f"<tr><td>{name}</td><td>{row['bytes']:,}</td><td>{8 * row['bytes'] / MINUTE:.3f}</td>"
-                          f"<td>{int(row['irregular'].sum())}/60</td><td>{added(row['encode_us'], plain_times[0])}</td>"
-                          f"<td>{added(row['decode_us'], plain_times[1])}</td></tr>")
-    harder_tbl.append("</table>")
-    h.append("""<h2 id="harder">Harder shapes</h2>
-<p>For comparison, here are patterns from <code>bench/time_axis.py</code> that produce many more irregular blocks. Only
-patterns with random intervals end up larger than the values. As above, percentages are relative to the values-only
-encode and decode times.</p>"""
-             + "".join(harder_tbl)
-             + """<p class='muted'>A 1% drop rate and a drifting clock stay compact because their intervals only take
-two or three distinct values. Jitter, Poisson events, and deadband logging have random intervals, and nanosecond
-resolution costs more than microsecond resolution whenever the jitter actually extends down to nanoseconds.</p>""")
+</ul>""")
 
     round_tbl = ["<table><tr><th class='l'>timestamps</th>" + "".join(
         f"<th>{'exact' if e == 0 else f'e = {e:g}'}</th>" for e in TIME_ERRORS) + "</tr>"]
@@ -333,7 +453,7 @@ resolution costs more than microsecond resolution whenever the jitter actually e
     round_tbl.append(f"</table><p class='muted'>Each cell shows the bytes added by timestamps and the number of irregular "
                      f"blocks out of 60, followed by the added encode time (as a percentage of the {plain_times[0]:.0f} µs "
                      f"values-only encode) and the largest timestamp shift in mean intervals. Timings are single-threaded, "
-                     f"best of {reps} runs on an Apple M3 on AC power. The chart samples <i>e</i> every 0.0025.</p>")
+                     f"best of {reps} runs on an Apple M3. The chart samples <i>e</i> every 0.0025.</p>")
     by_label = dict(rounded)
     col = {e: idx for idx, e in enumerate(TIME_ERRORS)}
 
@@ -351,7 +471,7 @@ resolution costs more than microsecond resolution whenever the jitter actually e
     lattice_text = "; ".join(
         f"{label.split(',')[0]}: {cell(label, 0.0):,} → {cell(label, 0.05):,} bytes at 0.05 and {cell(label, 0.1):,} at 0.1"
         for label in lattice_labels)
-    h.append(f"""<h2 id="rounding">Rounding timestamps: Params.time_error</h2>
+    h.append(f"""<h2 id="rounding">Deep dive: Params.time_error</h2>
 <p>When timestamp jitter is just measurement noise, <code>Params(time_error=e)</code> allows fluxcode to round
 timestamps (<i>e</i> ranges from 0 to 0.5, with 0 keeping them exact). Each block gets a coarse, consistent step where
 at least 95% of timestamps stay within <i>e</i> of their own adjacent interval and no timestamp moves more than <i>e</i>
@@ -405,9 +525,12 @@ per block group at 0.05 to check.</li>
 <p class='muted'>For the measurements behind these design choices (1-2-5 steps over powers of two, no value
 interpolation or resampling, and per-block phases), see
 <a href="https://github.com/gboyer/fluxcode/blob/main/docs/TUNING.md#time-error">docs/TUNING.md (Time error)</a>.</p>""")
-    toc = [("how", "How timestamps are stored", []), ("shapes", "The common shapes", []),
-           ("gaps", "Cost per gap", []), ("harder", "Harder shapes", []),
-           ("rounding", "Rounding timestamps: Params.time_error", [])]
+    toc = ([("shapes", "The common shapes", [])]
+           + ([("real-clocks", "Real-world clocks", [])] if ts_rows else [])
+           + [("gaps", "Cost per gap", []),
+              ("harder", "Harder shapes", []),
+              ("how", "How timestamps are stored", []),
+              ("rounding", "Deep dive: Params.time_error", [])])
     (OUT / "time.html").write_text(shell("fluxcode timestamps: the time axis", intro, toc, "\n".join(h), active="time"))
     print(f"wrote {OUT / 'time.html'}")
 

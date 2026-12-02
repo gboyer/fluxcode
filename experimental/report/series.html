@@ -56,33 +56,35 @@ hr{border:0;border-top:1px solid var(--line);margin:24px 0}
 </style></head><body>
 <header class='site-header'><a class='brand' href='index.html'>fluxcode</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html'>Overview</a><a href='public.html'>Benchmarks</a><a href='time.html'>Timestamps</a><a href='series.html' class='active'>Multi-Series</a><a href='prune.html'>Fluxprune</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
 <h1>Multi-Series Tagged Block Groups</h1>
-<p>A single <code>fluxcode</code> block group can pack tens to thousands of tagged series
-(e.g. <code>PLANT1.U3.TI-101A.PV</code>, <code>PIC-204B.SP</code>, vibration waveforms, and sparse status tags)
-into one self-describing blob via <code>fluxcode.encode_tagged(...)</code>, or tag a single series with
-<code>tag=...</code> on <code>encode_group</code>, <code>encode_blocks</code>, and <code>encode_time_blocks</code>.</p>
-<pre><code>enc = fluxcode.encode_tagged(
-    {"PLANT1.U3.TI-101A.PV": temp, "PLANT1.U3.PIC-204B.SP": press},
-    block_sizes={"PLANT1.U3.TI-101A.PV": [3600], "PLANT1.U3.PIC-204B.SP": [3600]},
-    times={"PLANT1.U3.TI-101A.PV": t_temp, "PLANT1.U3.PIC-204B.SP": t_press},
-)
+<p>Storing hundreds or thousands of sensors as separate compressed blobs adds per-series headers,
+zstd frame overhead, and decode setup cost—especially for sparse status, alarm, and setpoint tags.
+<code>fluxcode.encode_tagged(...)</code> packs tens to thousands of tagged series into a single self-describing block
+group, cutting storage by <b>5–6%</b> on 300 dense plant tags and <b>71%</b> on 1,000 sparse tags while decoding
+<b>1.67–6.59× faster</b> with lazy per-tag lookup via <code>.series()</code>.</p>
+<pre><code>enc = fluxcode.encode_tagged({
+    "PLANT1.U3.TI-101A.PV": fluxcode.SeriesInput(temp, times=t_temp),
+    "PLANT1.U3.PIC-204B.SP": fluxcode.SeriesInput(press, times=t_press),
+})
 temp_view = fluxcode.decode_group(enc.payload).series()["PLANT1.U3.TI-101A.PV"]</code></pre>
-<p class='muted'>Measured with the Rust codec (<code>fluxcode-rs</code> release build) on Apple M3 (AC power) from
+<p class='muted'>You can also tag a single series with <code>tag=...</code> on <code>encode_group</code>,
+<code>encode_blocks</code>, and <code>encode_time_blocks</code>. Measured with the Rust codec
+(<code>fluxcode-rs</code> release build) on Apple M3 (AC power) from
 <a href='https://github.com/gboyer/fluxcode/blob/main/bench/MULTISERIES_RESULTS.md'><code>bench/MULTISERIES_RESULTS.md</code></a>.
 Design rationale in <a href='https://github.com/gboyer/fluxcode/blob/main/docs/design/multi-series.md'><code>docs/design/multi-series.md</code></a>.</p>
-<nav class='toc'><h2 id='contents'>Contents</h2><ul><li><a href='#compression'>Compression vs. separate groups</a></li><li><a href='#speed'>Encode &amp; decode speed</a></li><li><a href='#design'>How multi-series groups work</a></li><li><a href='#efforts'>Effort levels &amp; open issues</a></li></ul></nav>
+<nav class='toc'><h2 id='contents'>Contents</h2><ul><li><a href='#compression'>Compressing together vs. separately</a></li><li><a href='#speed'>Encode &amp; decode speed</a></li><li><a href='#design'>How multi-series groups work</a></li><li><a href='#efforts'>Ordering, effort levels &amp; open issues</a></li></ul></nav>
 
-<h2 id='compression'>Compression vs. separate groups</h2>
-<p>Compared against storing each series in its own flushed block group (plus raw tag bytes), packing mixed plant
-sensors into one tagged group saves <b>5–6%</b> on 300 dense 1&nbsp;s tags, <b>1.2%</b> on a full day of 244
+<h2 id='compression'>Compressing together vs. separately</h2>
+<p>Compared against compressing each series separately (plus raw tag bytes), packing mixed plant sensors into one
+tagged group with default settings saves <b>5–6%</b> on 300 dense 1&nbsp;s tags, <b>1.2%</b> on a full day of 244
 deadband-archived tags (3.4M samples), and <b>71%</b> on 1,000 sparse status/alarm/setpoint tags (where per-group
 headers and zstd frames dominate). On small sets of large, strongly bimodal channels (such as the 17-channel
 1–100&nbsp;Hz UCI Hydraulic rig), sharing one group-wide byte/bit-plane flag costs up to <b>+4.1%</b>.</p>
 <figure class='figure-card'>
-  <img src='series-size.svg' alt='Tagged multi-series block group size vs separate flushed groups across 8 workloads'>
-  <figcaption><b>Size delta vs. separate flushed groups (effort 4):</b> shape ordering (dark purple) beats both input
-  order and tag order on mixed-sensor plant workloads with unit-first hierarchical tag names.</figcaption>
+  <img src='series-size.svg' alt='Tagged multi-series block group size vs compressing separately + raw tags across 8 workloads'>
+  <figcaption><b>Size vs. compressing separately + raw tags (default settings, effort 4):</b> packing series together
+  shrinks plant and sparse-tag workloads substantially while staying close to separate compression on heterogeneous
+  multi-rate rigs.</figcaption>
 </figure>
-<details class='data-table'><summary>Effort 4 size table (all 8 scenarios, input / tag / shape order)</summary><div class='table-wrap'><table><tr><th>Scenario</th><th>Series</th><th>Samples</th><th>Separate (B)</th><th>Input order</th><th>Tag order</th><th>Shape order (default)</th></tr><tr><td><code>plant-mix-1h</code></td><td>300</td><td>1,080,000</td><td>588,782</td><td>−3.7%</td><td>−4.1%</td><td class='best'>−5.0%</td></tr><tr><td><code>plant-mix-1h-10m</code></td><td>300</td><td>1,080,000</td><td>599,581</td><td>−4.9%</td><td>−5.1%</td><td class='best'>−6.0%</td></tr><tr><td><code>plant-mix-exc-1d</code></td><td>244</td><td>3,430,657</td><td>4,783,762</td><td>+0.1%</td><td>−0.4%</td><td class='best'>−1.2%</td></tr><tr><td><code>sparse-1d</code></td><td>1,000</td><td>9,958</td><td>105,163</td><td>−67.8%</td><td>−70.6%</td><td class='best'>−71.0%</td></tr><tr><td><code>hydraulic-10cyc</code></td><td>17</td><td>436,800</td><td>240,292</td><td>+4.0%</td><td>+4.6%</td><td>+4.1%</td></tr><tr><td><code>plant+waveforms</code></td><td>307</td><td>3,360,000</td><td>3,395,942</td><td>−0.3%</td><td>−0.3%</td><td class='best'>−0.5%</td></tr><tr><td><code>real-mixed</code></td><td>39</td><td>2,931,800</td><td>3,163,874</td><td>+1.0%</td><td>+1.2%</td><td>+1.0%</td></tr><tr><td><code>appliances-8</code></td><td>8</td><td>152,000</td><td>68,655</td><td>−1.1%</td><td>−1.1%</td><td class='best'>−0.9%</td></tr></table></div></details>
 
 <h2 id='speed'>Encode &amp; decode speed</h2>
 <p>Fewer zstd frames and zero-copy body assembly (<code>write_body_from_series</code>) make
@@ -93,7 +95,7 @@ parent NumPy arrays on demand, reading a single tag out of 1,000 takes <b>0.28&n
 (vs. 1.13&nbsp;ms for eager dict construction and 1.58&nbsp;ms for 1,000 separate groups).</p>
 <figure class='figure-card'>
   <img src='series-speed.svg' alt='Rust encode and decode speedup of tagged multi-series groups vs separate groups'>
-  <figcaption><b>Rust encode &amp; decode speedup:</b> tagged multi-series groups vs. separate flushed groups
+  <figcaption><b>Rust encode &amp; decode speedup:</b> packing into one tagged group vs. compressing separately
   (time-budgeted min of ≥ 5 runs, single thread).</figcaption>
 </figure>
 <details class='data-table'><summary>Decode timing breakdown (effort 4, Rust, ms)</summary><div class='table-wrap'><table><tr><th>Scenario</th><th>Separate</th><th>Tagged</th><th>+ lazy <code>.series()</code></th><th>+ 1 tag lookup</th><th>+ eager <code>dict()</code></th></tr><tr><td><code>plant-mix-1h</code></td><td>2.21 ms</td><td>1.32 ms</td><td>1.32 ms</td><td>1.35 ms</td><td>1.58 ms</td></tr><tr><td><code>plant-mix-1h-10m</code></td><td>2.30 ms</td><td>1.40 ms</td><td>1.43 ms</td><td>1.43 ms</td><td>1.63 ms</td></tr><tr><td><code>plant-mix-exc-1d</code></td><td>17.12 ms</td><td>14.84 ms</td><td>14.85 ms</td><td>15.04 ms</td><td>15.05 ms</td></tr><tr><td><code>sparse-1d</code></td><td>1.58 ms</td><td>0.24 ms</td><td>0.24 ms</td><td>0.28 ms</td><td>1.13 ms</td></tr><tr><td><code>hydraulic-10cyc</code></td><td>0.67 ms</td><td>0.60 ms</td><td>0.59 ms</td><td>0.60 ms</td><td>0.62 ms</td></tr><tr><td><code>plant+waveforms</code></td><td>9.62 ms</td><td>9.22 ms</td><td>9.27 ms</td><td>9.24 ms</td><td>9.63 ms</td></tr><tr><td><code>real-mixed</code></td><td>8.72 ms</td><td>8.99 ms</td><td>9.05 ms</td><td>8.98 ms</td><td>9.10 ms</td></tr><tr><td><code>appliances-8</code></td><td>0.30 ms</td><td>0.26 ms</td><td>0.28 ms</td><td>0.26 ms</td><td>0.28 ms</td></tr></table></div></details>
@@ -116,13 +118,15 @@ parent NumPy arrays on demand, reading a single tag out of 1,000 takes <b>0.28&n
   unlike sensors get independent zstd Huffman tables with no wire-format change.</li>
 </ul>
 
-<h2 id='efforts'>Effort levels &amp; open issues</h2>
-<p>At default <code>effort=4</code>, the encoder compresses both byte-plane and bit-plane layouts and keeps the
-smaller frame. At non-default <code>effort=1</code> and <code>effort=2</code>, the single-pass 1% wide-residual
-heuristic can pick bit planes when a mostly smooth group contains a single high-entropy channel (e.g., UCI Appliances
-is +9.6% / +10.1% larger at efforts 1–2, vs. −0.9% at effort 4). On very large multi-megabyte groups
-(<code>plant-mix-exc-1d</code>, 3.4M samples), encoding one tagged group is ~21% slower than 244 separate groups,
-likely due to zstd's larger <code>windowLog</code> (not yet profiled).</p>
-<details class='data-table'><summary>Efforts 1, 2, 4 comparison (size vs. separate &amp; encode times)</summary><div class='table-wrap'><table><tr><th>Scenario</th><th>e1 size</th><th>e2 size</th><th>e4 size</th><th>e1 encode (sep / tag)</th><th>e4 encode (sep / tag)</th></tr><tr><td><code>plant-mix-1h</code></td><td>−5.3%</td><td>−5.2%</td><td>−5.0%</td><td>8.31 / 8.40 ms</td><td>11.19 / 10.23 ms</td></tr><tr><td><code>plant-mix-1h-10m</code></td><td>−6.4%</td><td>−6.3%</td><td>−6.0%</td><td>8.37 / 8.57 ms</td><td>11.59 / 10.55 ms</td></tr><tr><td><code>plant-mix-exc-1d</code></td><td>+1.3%</td><td>+1.3%</td><td>−1.2%</td><td>39.57 / 45.87 ms</td><td>57.31 / 69.44 ms</td></tr><tr><td><code>sparse-1d</code></td><td>−71.6%</td><td>−71.5%</td><td>−71.0%</td><td>8.70 / 4.40 ms</td><td>9.85 / 4.53 ms</td></tr><tr><td><code>hydraulic-10cyc</code></td><td>+2.6%</td><td>+1.3%</td><td>+4.1%</td><td>5.14 / 5.64 ms</td><td>5.93 / 6.51 ms</td></tr><tr><td><code>plant+waveforms</code></td><td>−0.6%</td><td>−0.6%</td><td>−0.5%</td><td>47.16 / 51.02 ms</td><td>57.81 / 61.71 ms</td></tr><tr><td><code>real-mixed</code></td><td>+0.5%</td><td>+0.4%</td><td>+1.0%</td><td>47.22 / 50.82 ms</td><td>57.58 / 63.44 ms</td></tr><tr><td><code>appliances-8</code></td><td>+9.6%</td><td>+10.1%</td><td>−0.9%</td><td>1.35 / 1.44 ms</td><td>1.66 / 1.89 ms</td></tr></table></div></details>
+<h2 id='efforts'>Ordering, effort levels &amp; open issues</h2>
+<p>Shape ordering (<code>order="shape"</code>, the default) consistently beats both input order and tag order on
+mixed-sensor plant workloads with unit-first hierarchical tag names. At default <code>effort=4</code>, the encoder
+compresses both byte-plane and bit-plane layouts and keeps the smaller frame. At non-default <code>effort=1</code> and
+<code>effort=2</code>, the single-pass 1% wide-residual heuristic can pick bit planes when a mostly smooth group
+contains a single high-entropy channel (e.g., UCI Appliances is +9.6% / +10.1% larger at efforts 1–2, vs. −0.9% at
+effort 4). On very large multi-megabyte groups (<code>plant-mix-exc-1d</code>, 3.4M samples), encoding one tagged group
+is ~21% slower than 244 separate groups, likely due to zstd's larger <code>windowLog</code> (not yet profiled).</p>
+<details class='data-table'><summary>Series ordering comparison (effort 4, size vs. compressing separately + raw tags)</summary><div class='table-wrap'><table><tr><th>Scenario</th><th>Series</th><th>Samples</th><th>Separate (B)</th><th>Input order</th><th>Tag order</th><th>Shape order (default)</th></tr><tr><td><code>plant-mix-1h</code></td><td>300</td><td>1,080,000</td><td>588,782</td><td>−3.7%</td><td>−4.1%</td><td class='best'>−5.0%</td></tr><tr><td><code>plant-mix-1h-10m</code></td><td>300</td><td>1,080,000</td><td>599,581</td><td>−4.9%</td><td>−5.1%</td><td class='best'>−6.0%</td></tr><tr><td><code>plant-mix-exc-1d</code></td><td>244</td><td>3,430,657</td><td>4,783,762</td><td>+0.1%</td><td>−0.4%</td><td class='best'>−1.2%</td></tr><tr><td><code>sparse-1d</code></td><td>1,000</td><td>9,958</td><td>105,163</td><td>−67.8%</td><td>−70.6%</td><td class='best'>−71.0%</td></tr><tr><td><code>hydraulic-10cyc</code></td><td>17</td><td>436,800</td><td>240,292</td><td>+4.0%</td><td>+4.6%</td><td>+4.1%</td></tr><tr><td><code>plant+waveforms</code></td><td>307</td><td>3,360,000</td><td>3,395,942</td><td>−0.3%</td><td>−0.3%</td><td class='best'>−0.5%</td></tr><tr><td><code>real-mixed</code></td><td>39</td><td>2,931,800</td><td>3,163,874</td><td>+1.0%</td><td>+1.2%</td><td>+1.0%</td></tr><tr><td><code>appliances-8</code></td><td>8</td><td>152,000</td><td>68,655</td><td>−1.1%</td><td>−1.1%</td><td class='best'>−0.9%</td></tr></table></div></details>
+<details class='data-table'><summary>Efforts 1, 2, 4 comparison (size vs. compressing separately &amp; encode times)</summary><div class='table-wrap'><table><tr><th>Scenario</th><th>e1 size</th><th>e2 size</th><th>e4 size</th><th>e1 encode (sep / tag)</th><th>e4 encode (sep / tag)</th></tr><tr><td><code>plant-mix-1h</code></td><td>−5.3%</td><td>−5.2%</td><td>−5.0%</td><td>8.31 / 8.40 ms</td><td>11.19 / 10.23 ms</td></tr><tr><td><code>plant-mix-1h-10m</code></td><td>−6.4%</td><td>−6.3%</td><td>−6.0%</td><td>8.37 / 8.57 ms</td><td>11.59 / 10.55 ms</td></tr><tr><td><code>plant-mix-exc-1d</code></td><td>+1.3%</td><td>+1.3%</td><td>−1.2%</td><td>39.57 / 45.87 ms</td><td>57.31 / 69.44 ms</td></tr><tr><td><code>sparse-1d</code></td><td>−71.6%</td><td>−71.5%</td><td>−71.0%</td><td>8.70 / 4.40 ms</td><td>9.85 / 4.53 ms</td></tr><tr><td><code>hydraulic-10cyc</code></td><td>+2.6%</td><td>+1.3%</td><td>+4.1%</td><td>5.14 / 5.64 ms</td><td>5.93 / 6.51 ms</td></tr><tr><td><code>plant+waveforms</code></td><td>−0.6%</td><td>−0.6%</td><td>−0.5%</td><td>47.16 / 51.02 ms</td><td>57.81 / 61.71 ms</td></tr><tr><td><code>real-mixed</code></td><td>+0.5%</td><td>+0.4%</td><td>+1.0%</td><td>47.22 / 50.82 ms</td><td>57.58 / 63.44 ms</td></tr><tr><td><code>appliances-8</code></td><td>+9.6%</td><td>+10.1%</td><td>−0.9%</td><td>1.35 / 1.44 ms</td><td>1.66 / 1.89 ms</td></tr></table></div></details>
 
 </body></html>

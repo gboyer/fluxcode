@@ -84,8 +84,8 @@ either one on its own, or chain them together—pruning a high-volume series fir
 <a class='card' href='time.html'>
   <span class='tag'>Time compression</span>
   <h3>Timestamps</h3>
-  <p>Exact and tolerance-rounded (<code>time_error</code>) timestamp storage across regular grids, gapped clocks,
-  jittered sensors, and irregular event streams.</p>
+  <p>Real-world and synthetic clock benchmarks—regular grids, gapped clocks, jittered sensors, and irregular event
+  streams—comparing exact storage against recommended <code>time_error=0.05</code> rounding.</p>
 </a>
 <a class='card' href='series.html'>
   <span class='tag'>Multi-series packing</span>
@@ -111,32 +111,27 @@ either one on its own, or chain them together—pruning a high-volume series fir
   <p>Synthetic and edge-case codec stress tests, a swinging-door historian (SDT) case study showing how pruning and
   <code>fluxcode</code> interact, and rate-control experiments.</p>
 </a>
-</div><h2 id='highlights'>Key results at a glance</h2>
+</div><h2 id='size-vs-error'>Size vs. error on real-world data</h2>
 <figure class='figure-card'>
-  <a href='public.html#scatter'><img src='public-scatter.svg' alt='Real-world bits per sample vs RMSE across codecs'></a>
-  <figcaption><b>Value compression (real-world size vs. error):</b> median bits per sample vs. median RMSE across 9
-  diverse public datasets (vibration, ECG, PPG, seismic, hydraulic PLC, smart meters, weather, and trades). Purple lines
-  sweep <code>fluxcode</code> from B = 6 to 16; the diamond marks default settings.
+  <a href='public.html#scatter'><img src='public-scatter.svg' alt='Real-world mean bits per sample vs mean RMSE across codecs'></a>
+  <figcaption>Equal-weighted mean bits per sample vs. mean RMSE across 9 diverse public datasets (vibration, ECG, PPG,
+  seismic, hydraulic PLC, smart meters, weather, and trades). The purple curve sweeps <code>fluxcode</code> from B = 6
+  to 16; the dark diamond marks default settings (~5.0 bits/sample, ~0.003% mean RMSE).
   <a href='public.html#scatter'>View full benchmarks &rarr;</a></figcaption>
 </figure>
+<h2 id='size-across-families'>Size across 14 public dataset families</h2>
 <figure class='figure-card'>
   <a href='public.html#summary'><img src='public-bps.svg' alt='Bits per sample across 14 public dataset families'></a>
-  <figcaption><b>Real-world compression ratios:</b> sample-weighted bits per sample across all 14 public dataset families
-  compared against raw zstd and byte-shuffled zstd.
+  <figcaption>Sample-weighted bits per sample across all 14 public dataset families (~29M float64 samples) compared
+  against raw zstd and byte-shuffled zstd.
   <a href='public.html#summary'>View all 14 families &rarr;</a></figcaption>
 </figure>
+<h2 id='fluxprune-overview'>Fluxprune: Linear-piecewise cardinality reduction</h2>
 <figure class='figure-card'>
-  <a href='series.html#compression'><img src='series-size.svg' alt='Tagged multi-series block group size vs separate groups'></a>
-  <figcaption><b>Multi-series packing (<code>encode_tagged</code>):</b> size change of one tagged block group vs.
-  separate flushed block groups across 8 mixed-sensor plant and real-world workloads (shape ordering saves 5–6% on
-  300 plant tags and 71% on 1,000 sparse tags).
-  <a href='series.html'>View multi-series report &rarr;</a></figcaption>
-</figure>
-<figure class='figure-card'>
-  <a href='prune.html#curves'><img src='prune-curves.svg' alt='Fluxprune error vs points kept'></a>
-  <figcaption><b>Cardinality reduction (<code>fluxprune</code>):</b> reconstruction error vs. points kept per hour
-  compared against optimal DP, swinging-door trending, Visvalingam-Whyatt, and LTTB.
-  <a href='prune.html#curves'>View fluxprune results &rarr;</a></figcaption>
+  <a href='prune.html#curves'><img src='prune-curves.svg' alt='Fluxprune error vs percentage of points kept'></a>
+  <figcaption>Reconstruction RMSE vs. percentage of points kept across 12 industrial and synthetic signals (1 h of 1 s
+  scans). Default settings retain ~2–4% of points while staying within 4–6% of the global DP optimum.
+  <a href='prune.html'>View fluxprune results &rarr;</a></figcaption>
 </figure>
 <h2 id='docs'>Source &amp; documentation</h2>
 <ul>

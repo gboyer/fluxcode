@@ -320,33 +320,44 @@ def plot_scales(items, study):
         return it["range"] < 0.1 if it["name"] == "level-quiet" else it["block"] == 9
     day0 = [it for it in items if it["name"] in OFFSET and it["day"] == 0 and shows(it)]
     picks = [next(it for it in day0 if it["name"] == name) for name in OFFSET]
-    fig, axes = plt.subplots(3, 2, figsize=(12, 6.6), layout="constrained")
+    fig, axes = plt.subplots(3, 2, figsize=(12, 7.0), layout="constrained")
+    scale_labels = {"range": "normalized by block range (default)", "max|x|": "normalized by max|x|"}
     for ax, it in zip(axes.T.ravel(), picks):
         t, x, r = it["t"], it["x"], it["r"]
         minutes = (t - t[0]) / 6e10
         ax.plot(minutes, x, color=SCANS, lw=0.6, label="1 s scans")
-        title = [it["name"]]
+        counts = {}
         for j, sc in enumerate(("range", "max|x|")):
             d = study["amortized", sc]
             keep = r.refine(r.top(d["k_of"](r, d["p"], it["f"][sc], 1)), PASSES)
-            ax.plot(minutes[keep], x[keep], "-o", color=C[j], lw=1.2, ms=3, label=f"kept, errors relative to {sc}")
-            title.append(f"{sc} {len(keep)}")
+            ax.plot(minutes[keep], x[keep], "-o", color=C[j], lw=1.2, ms=3, label=scale_labels[sc])
+            counts[sc] = len(keep)
         off = ""
         if it["name"] == "furnace-dropout":
             ok = x != 0
             ax.set_ylim(x[ok].min() - 1, x[ok].max() + 1)
-            off = f" (dropout to 0 at {minutes[~ok][0]:.0f} min, off the scale)"
-        ax.set_title(f"{title[0]}, {int(it['block']):02d}:00: {', '.join(title[1:])} points{off}", loc="left", fontsize=9)
+            off = f" (dropout to 0 at {minutes[~ok][0]:.0f} min, off scale)"
+        ax.set_title(
+            f"{it['name']} ({int(it['block']):02d}:00) — kept: {counts['range']} pts (range) vs. {counts['max|x|']} pts (max|x|){off}",
+            loc="left",
+            fontsize=8.8,
+        )
         ax.set_xlim(0, 60)
         ax.tick_params(labelsize=8)
         ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
         tidy(ax)
     for ax in axes[-1]:
         ax.set_xlabel("minutes into the hour", fontsize=8)
+    fig.suptitle(
+        "Error normalization on offset signals: points kept under the same 36 pts/h corpus budget",
+        x=0.01,
+        ha="left",
+        fontsize=10.5,
+        fontweight="bold",
+    )
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="outside upper right", ncols=3, frameon=False, fontsize=9)
-    return save_fig(fig, OUT, f"{PREFIX}scales", "One hour of each offset signal with the points the amortized rule keeps "
-                    "when errors are relative to the range or to the largest |value|")
+    fig.legend(handles, labels, loc="outside upper right", ncols=3, frameon=False, fontsize=8.8)
+    return save_fig(fig, OUT, f"{PREFIX}scales", "One hour of each offset signal comparing points kept when errors are normalized by block range vs max|x|")
 
 
 NOISE_THETAS = (1.5e-3, 1.5e-4, 1.5e-5, 1.5e-6)
@@ -466,6 +477,14 @@ TUNING = {  # figure -> {label: prune kwargs}; max_error "loose" or "fine" is th
         f"coarse, fine max_error, max_points {CAP}": dict(error_per_point=COARSE, max_error="fine", max_points=CAP),
     },
 }
+TUNING_LABELS = {
+    "default": "θ = 2.8e-6 (default)",
+    f"default, max_points {CAP}": f"θ = 2.8e-6, max_points = {CAP}",
+    "coarse": f"θ = {COARSE:g}",
+    "coarse, loose max_error": f"θ = {COARSE:g}, loose max_error",
+    "coarse, fine max_error": f"θ = {COARSE:g}, fine max_error",
+    f"coarse, fine max_error, max_points {CAP}": f"θ = {COARSE:g}, fine max_error, max_points = {CAP}",
+}
 EXAMPLES = ["temperature", "flow", "motor-current", "compressor", "batch", "vibration", "furnace", "pyrometer"]
 WHITE_SIGMAS = (1, 2, 3, 5)  # max_error over σ on white noise
 
@@ -517,7 +536,7 @@ def busiest_hour():
 
 
 def plot_tuning(group):
-    """One hour of each example signal (day 0, 09:00; the pyrometer's busiest hour, minutes 10-30 shown) with the
+    """One hour of each example signal (day 0, 09:00; the pyrometer's busiest hour) with the
     points each setting of a figure keeps: a row per signal, a column per setting."""
     settings = TUNING[group]
     fig, axes = plt.subplots(len(EXAMPLES), len(settings), figsize=(12, 1.5 * len(EXAMPLES) + 0.6),
@@ -528,24 +547,24 @@ def plot_tuning(group):
         f = x[np.isfinite(x)]
         span = f.max() - f.min()
         minutes = (t - t[0]) / 6e10
-        window = (minutes >= 10) & (minutes <= 30) if sig == "pyrometer" else np.ones(len(t), bool)
         for col, (ax, (label, kw)) in enumerate(zip(row, settings.items())):
             kw = tuning_kwargs(kw, sig)
             p = fluxprune.prune(t, x, **kw)
             pm = (p.times - t[0]) / 6e10
-            shown = (pm >= minutes[window][0]) & (pm <= minutes[window][-1])
-            ax.plot(minutes[window], x[window], color=SCANS, lw=0.6, label="1 s scans")
-            ax.plot(pm[shown], p.values[shown], "-o", color=C[0], lw=1.0, ms=2, label="kept points")
+            ax.plot(minutes, x, color=SCANS, lw=0.6, label="1 s scans")
+            ax.plot(pm, p.values, "-o", color=C[0], lw=1.0, ms=2, label="kept points")
             if sig == "pyrometer":
                 ax.set_yscale("symlog", linthresh=100)
-            head = f"{label}\n" if ax in axes[0] else ""
+            ax.set_xlim(0, 60)
+            disp = TUNING_LABELS.get(label, label)
+            head = f"{disp}\n" if ax in axes[0] else ""
             cap = "" if p.rmse_met and p.max_error_met else ", capped"
-            ax.set_title(f"{head}{len(p)} points{cap} · RMSE {100 * p.rmse / span:.2g}% · max {p.max_error:.3g}",
+            ax.set_title(f"{head}{len(p)} pts ({100 * len(p) / len(t):.2g}%){cap} · RMSE {100 * p.rmse / span:.2g}% · max {p.max_error:.3g}",
                          loc="left", fontsize=8)
             ax.tick_params(labelsize=7)
             if col == 0:
                 guards = f"\nmax_error {MAX_ERROR[sig][0]:g} / {MAX_ERROR[sig][1]:g}" if group == "max-error" else ""
-                ax.set_ylabel(sig + (" (min 10-30)" if sig == "pyrometer" else "") + guards, fontsize=8)
+                ax.set_ylabel(sig + guards, fontsize=8)
             tidy(ax)
     for ax in axes[-1]:
         ax.set_xlabel("minutes into the hour", fontsize=8)
@@ -576,7 +595,7 @@ def tuning_table(out, group, extra=None):
         total.append(f"<b>{np.mean(ks):.0f} (median {np.median(ks):.0f}) · capped {100 * np.mean(cap):.0f}%</b><br>"
                      f"<span class='muted'>{pct(np.mean(e))} (median {pct(np.median(e))})</span>")
     rows.append(total)
-    head = ["signal", *(["σ", "loose", "fine"] if extra else []), *TUNING[group]]
+    head = ["signal", *(["σ", "loose", "fine"] if extra else []), *(TUNING_LABELS.get(lb, lb) for lb in TUNING[group])]
     return table(head, rows)
 
 
@@ -598,8 +617,8 @@ def theta_section(tuning):
         "<li><b>default</b> with no cap (equivalent to θ = 2.8·10⁻⁶ on these 1 h blocks);</li>"
         f"<li><b>default, max_points {CAP}</b>, capping the output at a tenth of the 1 s scans;</li>"
         f"<li><b>coarse</b>, with θ = {COARSE:g} (half the range at {CAP} points, or 5% at 36 points).</li></ul>"
-        "<p>The figure shows one hour of eight signals (day 0 at 09:00, and minutes 10–30 of the pyrometer's busiest "
-        "hour). Each panel reports the number of points kept in the hour, whether the cap bound, the RMSE as a "
+        "<p>The figure shows one hour of eight signals (day 0 at 09:00, and the pyrometer's busiest hour). "
+        "Each panel reports the number (and percentage) of points kept in the hour, whether the cap bound, the RMSE as a "
         "percentage of the hour's range, and the worst single-scan error in the signal's units.</p>"
         + plot_tuning("theta")
         + f"<p>The table covers all {n} signals (<a href='#signals'>described below</a>) across 1 h blocks over all "
@@ -677,11 +696,13 @@ def plot_pyrometer():
         window = (t >= 600) & (t < 1800) if col else np.ones(3600, bool)
         for ax, (label, kw) in zip(axes[:, col], settings):
             p = fluxprune.prune(t, xb, **kw)
-            shown = (p.times >= t[window][0]) & (p.times <= t[window][-1])
             ax.plot(t[window] / 60, xb[window], color=SCANS, lw=0.6, label="1 s scans")
-            ax.plot(p.times[shown] / 60, p.values[shown], "-o", color=C[0], lw=1.0, ms=2.5, label="kept points")
+            ax.plot(p.times / 60, p.values, "-o", color=C[0], lw=1.0, ms=2.5, label="kept points")
             if col:
                 ax.set_yscale("symlog", linthresh=100)
+                ax.set_xlim(10, 30)
+            else:
+                ax.set_xlim(0, 60)
             ax.set_title(f"{label}: {len(p)} points in the hour", loc="left", fontsize=9)
             ax.tick_params(labelsize=8)
             tidy(ax)
@@ -931,27 +952,28 @@ def tidy(ax, grid="y"):
 
 
 def plot_curves(items):
-    """Relative RMSE against points kept for the 09:00 block of day 0 of each signal, log-log."""
+    """Relative RMSE against percentage of points kept for the 09:00 block of day 0 of each signal, log-log."""
     picks = [it for it in items if it["day"] == 0 and it["block"] == 9]
     fig, axes = plt.subplots(3, 4, figsize=(12, 7), layout="constrained", sharex=True)
     for ax, it in zip(axes.ravel(), picks):
         e = it["r"].relative_rmse()
-        k = np.arange(len(e))
-        ok = np.isfinite(e) & (e > 0)
-        ax.loglog(k[ok], e[ok], color=C[0], lw=1.5)
+        n = len(it["x"])
+        pct_kept = 100.0 * np.arange(len(e)) / n
+        ok = np.isfinite(e) & (e > 0) & (pct_kept > 0)
+        ax.loglog(pct_kept[ok], e[ok], color=C[0], lw=1.5)
         ax.axhline(REF_EPS, color=C[1], lw=0.8, ls="--")
         ax.set_ylim(1e-6, 1)
-        ax.set_xlim(2, 4000)
+        ax.set_xlim(0.05, 110)
         ax.set_title(it["name"], loc="left", fontsize=9)
         ax.tick_params(labelsize=8)
         tidy(ax, "both")
     for ax in axes[-1]:
-        ax.set_xlabel("points kept", fontsize=8)
+        ax.set_xlabel("points kept (% of 3,600 scans)", fontsize=8)
     for ax in axes[:, 0]:
         ax.set_ylabel("RMSE / range", fontsize=8)
     for ax in axes.ravel():
-        ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
-    return save_fig(fig, OUT, f"{PREFIX}curves", "Error against points kept for one hour of each signal")
+        ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}%"))
+    return save_fig(fig, OUT, f"{PREFIX}curves", "Error against percentage of points kept for one hour of each signal")
 
 
 def plot_sublinear(res):
@@ -1031,11 +1053,16 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
         secs[anchor] = (title, body)
 
     n_blocks = len(items)
-    intro = ("<p><b>fluxprune</b> selects a subset of points from a time series to be read back as piecewise-linear "
-             "segments. It always keeps the first and last points (so adjacent blocks stitch cleanly) along with the "
-             "minimum and maximum, then adds whichever points reduce the time-weighted RMSE most until another point "
-             "no longer buys enough improvement. Calling <code>prune(times, values)</code> works out of the box with "
-             "its defaults, and three parameters control what gets kept:</p><ul>"
+    intro = ("<p>High-rate sensor streams often record thousands of points per hour even when the underlying curve "
+             "barely moves, slowing down storage, scans, and plotting. <b>fluxprune</b> reduces data volume by keeping "
+             "only the subset of points needed to reconstruct the series as straight line segments—retaining roughly "
+             "<b>2–4% of points</b> by default while staying within <b>4–6% of the globally optimal</b> piecewise-linear "
+             "approximation (and achieving <b>1.3–2.5× lower RMSE</b> than swinging door, LTTB, and Visvalingam-Whyatt "
+             "at the same point count).</p>"
+             "<p>It always keeps the first and last points (so adjacent blocks stitch cleanly) along with the minimum "
+             "and maximum, then adds whichever points reduce time-weighted RMSE most until another point no longer "
+             "buys enough improvement. Calling <code>prune(times, values)</code> works out of the box with its "
+             "defaults, and three optional parameters control what gets kept:</p><ul>"
              "<li><code>error_per_point</code> (θ) sets the exchange rate between error and point count—choose it "
              "first by dividing the relative RMSE you would accept at some reference point count by that count. The "
              "default is 0.1% of the block range at a tenth of the input points.</li>"
@@ -1318,128 +1345,92 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
 
 
 FINDINGS = """
-<ol>
-<li><b>Bottom-up ranking plus refinement gets close to optimal.</b> Repeatedly removing the cheapest point under exact
-time-weighted L2 using a heap (O(n log n)) produces a nested ranking and the full error curve in one pass, though greedy
-merging alone sits about 30% above the global optimum. Two O(n) refinement passes—sliding each kept point to the best
-position between its neighbors—close that gap to 4–6% above optimal on 1 h blocks at 12, 36, and 108 points (worst case
-1.4×) while adding only 10–30% to ranking time. Top-down splitting (the Douglas-Peucker / PIP order) beats plain
-bottom-up on step-like signals but can blow up badly elsewhere (up to 74× optimal on the compressor).
-Visvalingam-Whyatt (bottom-up by triangle area) yields 1.6–1.8× fluxprune's RMSE on its own and 1.03–1.07× after the
-same refinement passes, confirming that refinement does most of the heavy lifting while exact L2 still provides a better
-starting order. SWAB (Keogh et al. 2001) runs bottom-up inside a sliding window for streaming, which reduces to plain
-bottom-up on full blocks. At matched point counts, swinging door has 1.3–1.5× fluxprune's RMSE, LTTB has 2–2.5×, and
-min/max buckets and uniform spacing have 2–4×, since plotting downsamplers preserve visual silhouette rather than linear
-interpolation accuracy.</li>
-<li><b>The error curve separates signal from noise.</b> Smooth signals decay as k⁻², random walks decay as k⁻½, and
-white noise stays flat until nearly all points are kept. Evaluating the curve at k = n/2 gives a clean white-noise
-estimate of 0.29σ across all block sizes (<code>noise</code> in <code>tslab/prune/rules.py</code>), whether timestamps
-are regular or irregular.</li>
-<li><b>Neither fixed count nor fixed tolerance works for mixed data.</b> Fixed count spends the same budget on a valve
-that needs two points as on pure white noise. Fixed tolerance fails in the opposite direction: calibrated to a 36/h
-average, it pours budget into noisy blocks (194 points/h on white noise, up to 432 in one block) and pushes ε up to 13%
-of range for everything else, yielding the worst mean error of any rule.</li>
-<li><b>Geometric-mean balancing helps, especially with a noise floor.</b> Taking the geometric mean of fixed count and
-fixed tolerance (<code>balance</code>, √(K·k_ε)) produces a genuine compromise (scaling slope ~0.6 against tolerance,
-bounded by √(K·n)), but white noise still reads as the most "complex" signal and takes 4× the average budget. Raising ε
-to each block's noise level (<code>balance+noise</code>) fixes that, nearly matching the lowest possible mean RMSE at
-36/h (3.4% vs 3.3%) with the smallest worst-case block among adaptive rules (132 points). At high budgets it
-intentionally levels off rather than tracing noise, though correlated noise (flow with τ = 5 s at 1 s scans) partially
-reads as signal and makes point counts sensitive to sampling rate (0.25× at 10 s).</li>
-<li><b>Marginal stopping rules break under resampling.</b> Stopping when a point saves less than λ achieves the lowest
-possible mean error for a fixed total budget by construction (minimizing e + λk), but a noise point's marginal gain
-scales as 1/n. As a result, the same λ keeps 13–25× more noise points at 10 s sampling than at 1 s, and on noisy data
-marginal rules tend to either quit immediately or keep almost everything.</li>
-<li><b>The amortized rule is the best single-knob default.</b> Stopping at the first k where remaining error per added
-point drops below θ (exposed as <code>error_per_point</code>) stays within 4–21% of the lowest possible mean RMSE at
-every budget without a noise floor, caps the largest block at 2.4–3.7× the average, and is the most stable across
-sampling rates (0.80–1.00× across all signals). Geometrically, it stops where the error curve crosses the line θ·k,
-trading error for points at a constant rate so counts grow sublinearly with complexity (k ∝ c^⅓ for smooth k⁻² curves,
-and k ∝ σ for noise).</li>
-<li><b>Adding the noise floor makes low θ practical.</b> By evaluating the amortized rule on √(e² − σ²)—estimating σ in
-one O(n) pass from the median distance of each scan to its neighbors' chord—prune stops spending points on white noise.
-At θ = 0.0015 it slashes points on noisy blocks (white noise 95 → 11/h, motor current 67 → 12/h, quiet level 77 → 19/h,
-vibration 47 → 18/h) while leaving smooth and quantized signals unchanged, at a cost of 0–10% higher RMSE against the
-noisy scans. Calibrated to 36/h it matches the optimal mean RMSE (3.3%, tying <code>marginal (RMSE)</code>) with half
-the median error (0.95% vs 1.7%, compared to 3.6% mean without the floor), and at 324/h it levels off at 2.8% vs 1.9%
-rather than chasing noise. Lowering θ no longer wastes points on noise: at θ = 1.5·10⁻⁶, white noise stays at 17/h
-instead of 3,142/h while smooth signals keep refining. On the pyrometer, the floor trims quiet hours from 94 to 11
-points at θ = 0.0015 (improving true-curve RMSE from 0.66 °C to 0.56 °C), while narrow spikes are preserved by a tighter
-θ (default: 236 points/busy hour, 22/quiet hour, every peak within 7 °C) or <code>max_error</code> = 10σ (162 points,
-same peaks). At the default θ, the floor is essential: without it, noisy signals keep most of their scans (white noise
-2,941/h, motor current 2,705/h, pyrometer quiet hours 2,933/h) versus 18, 22, and 22 with it. There are two trade-offs:
-correlated noise still looks partly like signal at fast scan rates (making flow drop to 0.14× at 10 s scans, and
-temperature/pH to 0.66–0.69×), and on pure white noise the few remaining lines anchored at the required min and max lean
-slightly further (worst of 120 hours is 0.48σ from zero vs 0.38σ without the floor, though the mean improves from 0.33σ
-to 0.26σ). Because value-dependent archive timestamps violate the white-noise assumption—causing SDT archives to look
-like white noise with σ ≈ CompDev (3× raw noise on temperature) and doubling scan RMSE from 1.9% to 3.3%—the floor only
-activates when at least 90% of intervals match the scan cadence (using fluxcode's cadence test), leaving SDT archives
-untouched. Scoring against a smoothed copy of the scans was also tested and rejected because chords between noisy
-samples are no closer to a smooth curve, requiring a tuning window and shaving narrow peaks.</li>
-<li><b>Knee detection is not viable.</b> Stopping when doubling the point count stops paying off fails on both ends:
-periodic signals hit early plateaus (4 points for 12 h of a sine wave), while random walks never stop (3,061 of 3,600
-points on temperature).</li>
-<li><b>Longer blocks keep fewer points per hour.</b> Every rule except fixed count uses fewer points in one 12 h block
-than in twelve 1 h blocks. With θ / hours for the amortized rule (analogous to K · hours for count), the geometric-mean
-ratio across the 18 signals is 0.30 (ranging from 0.03 to 0.90, lowest on quiet-level/dropout signals where one event
-sets the range and on white noise where the floor holds counts roughly constant). Wider block ranges account for part of
-the drop—using a known per-series span raises the ratio to 0.55—and the rest is expected, since twelve blocks store
-twelve sets of required endpoints/extrema while one long block allocates points where they matter most.</li>
-<li><b>Block range is the best schema-free error scale.</b> Calibrated to 36/h with the amortized rule, normalizing by
-block range yields 1.2% mean RMSE over signal span, close to the 1.0% achieved with known spans (and the 1.0% theoretical
-minimum). It automatically gives small variations on large offsets appropriate precision: furnace (4 °F/h around
-2,115 °F) and grid frequency keep 29 and 100 points/h, close to 23 and 126 with known spans. Normalizing by
-<b>max|x|</b> depends arbitrarily on where zero sits (ambient temperature keeps 74 points/h in °C vs 14 in kelvin) and
-starves high-offset signals (furnace and grid frequency drop to 9 and 8 points/h, pushing error to 1.2% and 4.7% of span
-vs 0.32% and 1.5%). Using <b>√(range · max|x|)</b> cuts both distortions in half without eliminating them (64 vs 26
-points for °C vs K, grid frequency 2.7% of span) and improves block-length scaling less than a known span (0.40 vs
-0.55). Block range has two weaknesses—quiet blocks treat dither as signal (37 points/h tracing a 0.01 step on
-<code>level-quiet</code> vs 6 with known span, or 77 without the noise floor) and glitches widen the range and coarsen
-precision (<code>furnace-dropout</code> rises to 1.1% of span vs 0.32%)—both of which are solved by a known span or an
-absolute <code>max_error</code> guard.</li>
-<li><b>Swinging-door archives prune further depending on noise.</b> Tags whose CompDev sits below their noise floor
-(flow and motor current, archiving 1,300–3,000 points/h) shrink to 0.6–6% of the archive at the same settings; smooth
-tags (temperature and pH at ~330/h) shrink to 2–11%; and already-sparse archives (~2 points/h) pass through unchanged.</li>
-<li><b><code>max_error</code> and <code>max_points</code> outperform swinging door.</b> The <code>max_error</code> pass
-splits any segment exceeding the tolerance using farthest reach: extending from each anchor to the farthest scan whose
-chord keeps every intermediate scan within <code>max_error</code>. Standard swinging door (stopping at the first
-unreachable scan) keeps 1.1–5× as many points on noisy signals (vibration 176 vs 36/h, batch 73 vs 23/h, temperature 766
-vs 509/h), while exact dynamic programming saves only 4% more points at roughly 38× the runtime (490 µs vs 13 µs per
-block, up to 8.4 ms). At the same worst-case guarantee as swinging door (CompDev = max_error / 2, since CompDev =
-max_error allows 1.6–2× excursions), fluxprune uses fewer points on 12 of 18 signals (batch 23 vs 228/h, vibration 36 vs
-422/h, temperature 509 vs 1,136/h, grid frequency 282 vs 597/h), ties on two, and uses more only where the RMSE pass
-already wanted extra points (19 vs 2 on <code>level-quiet</code>'s dither). Setting <code>max_error</code> below the
-noise level forces any method to keep most scans (3,160/h on motor current; roughly half at σ, two-thirds at 0.6σ, and
-one-eighth at 2.5σ), which is why <code>prune()</code> warns below σ. Adding <code>max_points</code> (360/h here)
-allocates points in strict priority: required points first, then <code>max_error</code> if feasible within the cap (with
-the RMSE pass taking any leftover budget via bisection on its least significant points), or else relaxing
-<code>max_error</code> via bisection to the tightest bound the cap allows with zero RMSE-pass points. The
-<code>max_error</code> pass always runs last because inserting a point can increase error elsewhere. The cap only bound
-on the five noise-dominated signals, relaxing the worst block to 1.2× max_error on temperature, 1.3× on pH, 2.1× on
-white noise, 2.7× on flow, and 11× on motor current (where σ is 5× max_error). Alternatives tested and rejected:
-splitting the worst segment at its worst point under a cap (1.3–1.7× higher error from anchoring on noise spikes),
-running <code>max_error</code> before ranking with its points pinned (same RMSE at equal count, 3–5× slower), secant
-search for the relaxed bound (9.4 passes mean vs 12.8, but up to 28 vs 14 worst-case), and sweeping every RMSE-pass
-count instead of bisecting (only 0.4% lower mean RMSE).</li>
-<li><b>Refit (<code>refit=True</code>) helps smooth signals but breaks <code>max_error</code>.</b> Solving an O(n)
-tridiagonal least-squares fit for interior values (keeping required points pinned) cuts RMSE by roughly 10% overall—most
-of it on smooth or step-like signals (sine, compressor, batch at 0.5–0.8×) where chords clip corners, and only 1–3% on
-noisy signals. Because refit values are no longer original readings and least-squares lines shift away from scans that
-defined the tolerance, <code>max_error</code> continues to hold in only 41% of blocks (0% on noisy signals, 100% on
-smooth or quiet ones). It remains an optional flag for evaluation on real data; joint time-and-value optimization (such
-as free-knot splines or Imai–Iri 1986 fewest-segments) could improve further and was not tested.</li>
-</ol>
-<p><b>API summary.</b> <code>prune(t, x)</code> returns the kept timestamps and values, the resulting RMSE and max
-error, and the status flags <code>rmse_met</code>, <code>max_error_met</code>, and <code>max_points_met</code>. By
-default it runs the RMSE pass with <code>noise_floor=True</code> and <code>error_per_point</code> (θ) set to 0.1% of
-block range at a tenth of the input length, θ = 0.001 / (n / 10) (2.8·10⁻⁶ for 1 h of 1 s scans, keeping ~4% of scans on
-average and 2% on the median block). Scaling θ by input length keeps density consistent across longer blocks, though a
-slower sampling rate keeps fewer points per hour. Two optional guards layer on top: <code>max_points</code> sets a hard
-ceiling, and <code>max_error</code> caps single-scan error in signal units (handling quiet blocks, glitches, and long
-blocks for configured tags). Setting θ = 0 with <code>max_points</code> keeps the best <code>max_points</code> points,
-while θ = ∞ with <code>max_error</code> runs only the <code>max_error</code> pass. Runs of non-finite values always
-retain their first point and the adjacent finite points (forward hold), even past <code>max_points</code> if necessary.
-The other stopping rules evaluated on this page (count, tolerance, balance, noise-raised ε, marginal, and knee) are
+<h3>How close does greedy point selection get to optimal?</h3>
+<p>Finding the globally optimal <i>k</i> points for piecewise-linear interpolation takes O(n²k) dynamic programming—about
+two seconds for a single 3,600-point hour, far too slow for real workloads. Instead, <code>fluxprune</code> removes
+points bottom-up in O(n log n) time using a heap keyed on exact time-weighted L2 error. That single pass produces a
+nested ranking and the full error curve at once, though greedy removal alone still lands about 30% above the global
+optimum. Adding two quick O(n) refinement passes—sliding each kept point to the best position between its two
+neighbors—closes almost the entire gap, landing within <b>4–6% of optimal</b> (worst case 1.4×) at 12, 36, and 108
+points while adding only 10–30% to runtime.</p>
+<p>Other standard methods fall further behind. Top-down splitting (the Douglas-Peucker / PIP order) handles clean steps
+well but can blow up badly on oscillatory signals (up to 74× optimal on the compressor). Visvalingam-Whyatt (bottom-up
+by triangle area) has 1.6–1.8× higher RMSE on its own, though running fluxprune's refinement passes on top brings it
+within 1.03–1.07×—confirming that refinement does most of the heavy lifting while exact L2 gives a stronger starting
+order. At the same point count, swinging-door trending has 1.3–1.5× fluxprune's RMSE, LTTB has 2–2.5×, and min/max
+buckets or uniform spacing have 2–4×, because plotting downsamplers optimize visual silhouette rather than linear
+interpolation accuracy.</p>
+
+<h3>Choosing how many points to keep</h3>
+<p>Across a mixed fleet of sensors, neither a fixed point count nor a fixed error tolerance works well. A fixed count
+spends just as many points on a flat valve that needs two points as on a noisy signal. A fixed tolerance fails in the
+opposite way: calibrated to a 36 points/h average, it pours budget into white noise (194 points/h, up to 432 in a single
+block) and forces the tolerance up to 13% of range for everything else, giving the worst mean error of any rule. Knee
+detection also breaks down—periodic signals stop way too early (4 points for 12 hours of a sine wave), while random
+walks never stop (3,061 of 3,600 points on temperature).</p>
+<p>A marginal rule (stopping when the next point saves less than λ) minimizes mean error by construction, but it breaks
+under resampling: a noise point's marginal gain scales as 1/n, so the same λ keeps 13–25× more noise points at 10 s
+sampling than at 1 s. Balancing count and tolerance with a geometric mean helps, especially with a noise floor, yet the
+cleanest single-knob default is the <b>amortized rule</b> (<code>error_per_point</code>, or θ). It stops once the
+remaining error divided by points added drops below θ—trading error for points at a steady rate so point counts grow
+sublinearly with complexity. Even without a noise floor it stays within 4–21% of the theoretical minimum mean RMSE,
+caps the worst block at 2.4–3.7× the average, and holds steady across sampling rates (0.80–1.00×).</p>
+
+<h3>Stopping on noise instead of tracing it</h3>
+<p>Smooth signals decay quickly as you add points (k⁻²), random walks decay slowly (k⁻½), and white noise barely drops
+until almost every scan is kept. Without a noise floor, tightening θ just buys noise—at the default θ, noisy signals
+would retain nearly every scan (2,941/h on white noise, 2,705/h on motor current, and 2,933/h on quiet pyrometer hours).
+<code>fluxprune</code> avoids this by estimating white-noise σ in a single O(n) pass from the median distance of each
+scan to the chord connecting its neighbors, then judging remaining error above that floor using √(e² − σ²). With the
+floor on, those same noisy blocks drop to 18–22 points/h while smooth signals keep refining normally. Calibrated to
+36 points/h, the amortized rule with a noise floor ties the theoretical minimum mean RMSE (3.3%) at half the median
+error (0.95% vs. 1.7%).</p>
+<p>Two caveats matter in practice. First, correlated noise (like flow with a 5 s time constant sampled at 1 s) partly
+looks like real signal at fast scan rates, making point counts more sensitive to sampling rate. Second, historian
+archives produced by swinging door or deadband filtering have value-dependent timestamps that fool white-noise
+estimators into seeing σ ≈ CompDev (roughly 3× the real noise on temperature). To prevent over-pruning archives, the
+noise floor only activates when at least 90% of intervals follow a regular scan cadence, leaving swinging-door archives
+untouched.</p>
+
+<h3>Error scaling and block length</h3>
+<p>Normalizing errors by each block's range is the best schema-free choice. Calibrated to 36 points/h, it achieves
+1.2% mean RMSE over each signal's full span—nearly matching the 1.0% possible when you already know every sensor's
+configured span—and automatically gives small variations on large offsets (like a furnace drifting 4 °F around 2,115 °F)
+appropriate precision. Normalizing by <code>max|x|</code> depends arbitrarily on where zero sits (keeping 74 points/h
+for ambient temperature in °C versus 14 in kelvin) and starves high-offset signals. Block range has only two weak
+spots: quiet blocks can spend points tracing tiny dither, and single-point glitches widen the range and coarsen the rest
+of the block. Both are cleanly handled by setting an absolute <code>max_error</code> guard. Note also that longer blocks
+naturally keep fewer points per hour than short blocks (a 12 h block uses about 0.30× the points of twelve 1 h blocks),
+both because one long block only pays once for required endpoints/extrema and because it can spend its points where the
+signal actually moves.</p>
+
+<h3>Bounding worst-case error with <code>max_error</code> and <code>max_points</code></h3>
+<p>Because time-weighted RMSE averages out brief spikes (like a 4 s pyrometer spike), <code>max_error</code> adds a
+final pass that splits any segment straying past an absolute bound in the signal's units. Rather than stopping at the
+first unreachable scan like swinging door, fluxprune uses <i>farthest reach</i>—extending each chord to the farthest
+scan that keeps every intermediate scan within <code>max_error</code>. On noisy data this keeps 1.1–5× fewer points
+than swinging door's rule and comes within 4% of exact dynamic programming at 38× the speed (13 µs vs. 490 µs per
+block). Matched for the same worst-case guarantee as swinging door (CompDev = max_error / 2), fluxprune uses fewer
+points on 12 of 18 signals. Setting <code>max_error</code> below the sensor's noise σ forces any method to keep most
+scans, which is why <code>prune()</code> warns when you do so. When combined with <code>max_points</code>, required
+points come first, then <code>max_error</code>, then whatever budget remains for the RMSE pass; if even
+<code>max_error</code> won't fit under the cap, it relaxes cleanly via bisection to the tightest bound the cap allows.</p>
+
+<h3>Optional least-squares refitting</h3>
+<p>Passing <code>refit=True</code> keeps the chosen timestamps but solves an O(n) tridiagonal least-squares system to
+adjust interior values (leaving required endpoints and extrema pinned). That trims RMSE by about 10% overall—mostly on
+smooth or step-like signals (0.5–0.8× RMSE) where chords clip corners, and only 1–3% on noisy data. Because refit values
+are no longer original sensor readings and can shift slightly past scans that set the tolerance, <code>max_error</code>
+continues to hold on only 41% of blocks, so refitting stays opt-in.</p>
+
+<h3>API summary</h3>
+<p><code>prune(t, x)</code> returns the kept timestamps and values, the resulting RMSE and max error, and status flags
+(<code>rmse_met</code>, <code>max_error_met</code>, <code>max_points_met</code>). By default it runs the RMSE pass with
+<code>noise_floor=True</code> and <code>error_per_point</code> (θ) set to 0.1% of block range at a tenth of the input
+length—keeping ~4% of scans on average and 2% on the median block. Layer <code>max_points</code> for a hard ceiling and
+<code>max_error</code> for an absolute worst-case bound; set θ = 0 with <code>max_points</code> to keep the best
+fixed count, or θ = ∞ with <code>max_error</code> to run only the worst-case guard. Runs of non-finite values always
+keep their start and neighboring finite points (forward hold). The other stopping rules evaluated on this page are
 experimental baselines in <code>tslab/prune/rules.py</code>.</p>
 """
 

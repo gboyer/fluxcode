@@ -46,87 +46,80 @@ def fmt_pct(p: float) -> str:
 
 
 def plot_size_comparison(rows: list[dict]) -> str:
-    """Horizontal bar chart: tagged multi-series size delta vs separate flushed groups (effort 4)."""
+    """Horizontal bar chart: tagged multi-series size delta vs compressing separately + raw tags (default settings)."""
     # Show dense/mixed scenarios on the left panel, and 1,000 sparse tags (-71%) as a dedicated
     # callout panel so the x-axis isn't squashed by -71%.
     sparse = [r for r in rows if r["scenario"] == "sparse-1d"]
     others = [r for r in rows if r["scenario"] != "sparse-1d"]
-    # Sort others from biggest saving to largest overhead under shape ordering
+    # Sort others from biggest saving to largest overhead under default settings (shape order, effort 4)
     others.sort(key=lambda r: pct_delta(r["tagged_shape"], r["separate"]))
 
     fig, (ax_main, ax_sp) = plt.subplots(
-        1, 2, figsize=(10.5, 4.4), gridspec_kw={"width_ratios": [3.2, 1.15]}, constrained_layout=True
+        1, 2, figsize=(10.5, 4.2), gridspec_kw={"width_ratios": [3.4, 1.05]}, constrained_layout=True
     )
 
     y = np.arange(len(others))
-    h = 0.25
-    inp = [pct_delta(r["tagged_input"], r["separate"]) for r in others]
-    tag = [pct_delta(r["tagged_tag"], r["separate"]) for r in others]
     shp = [pct_delta(r["tagged_shape"], r["separate"]) for r in others]
+    bar_colors = ["#3f007d" if v <= 0 else "#8e99a4" for v in shp]
 
     ax_main.axvline(0.0, color="#555", lw=1.0, zorder=1)
-    ax_main.barh(y + h, inp, height=h, color="#8e99a4", label="input order", zorder=2)
-    ax_main.barh(y, tag, height=h, color="#6a51a3", label="tag order", zorder=2)
-    ax_main.barh(y - h, shp, height=h, color="#3f007d", label="shape order (default)", zorder=3)
+    ax_main.barh(y, shp, height=0.56, color=bar_colors, zorder=2)
 
     for yi, val in zip(y, shp):
         off = -0.25 if val < 0 else 0.25
         ha = "right" if val < 0 else "left"
+        col = "#3f007d" if val <= 0 else "#555"
         ax_main.text(
             val + off,
-            yi - h,
+            yi,
             fmt_pct(val),
             va="center",
             ha=ha,
-            fontsize=8.5,
+            fontsize=8.8,
             fontweight="bold",
-            color="#3f007d",
+            color=col,
         )
 
     ax_main.set_yticks(y)
-    ax_main.set_yticklabels([SCENARIO_LABELS.get(r["scenario"], r["scenario"]) for r in others], fontsize=8.5)
+    ax_main.set_yticklabels([SCENARIO_LABELS.get(r["scenario"], r["scenario"]) for r in others], fontsize=8.8)
     ax_main.invert_yaxis()
-    ax_main.set_xlabel("Size vs. separate flushed groups + raw tags (%) — lower is smaller", fontsize=9)
-    ax_main.set_title("Dense & mixed-sensor scenarios (effort 4)", fontsize=10, fontweight="bold")
-    ax_main.set_xlim(-8.8, 6.4)
+    ax_main.set_xlabel("Size vs. compressing separately + raw tags (%) — lower is smaller", fontsize=9)
+    ax_main.set_title("Packing series together vs. separately (default settings)", fontsize=10.5, fontweight="bold")
+    ax_main.set_xlim(-8.5, 6.2)
     ax_main.grid(axis="x", linestyle=":", alpha=0.5)
-    ax_main.legend(loc="lower left", fontsize=8, framealpha=0.9)
+    for side in ("top", "right"):
+        ax_main.spines[side].set_visible(False)
 
     if sparse:
         r = sparse[0]
-        vals = [
-            pct_delta(r["tagged_input"], r["separate"]),
-            pct_delta(r["tagged_tag"], r["separate"]),
-            pct_delta(r["tagged_shape"], r["separate"]),
-        ]
-        labels = ["input", "tag", "shape\n(default)"]
-        colors = ["#8e99a4", "#6a51a3", "#3f007d"]
-        xs = np.arange(3)
+        val = pct_delta(r["tagged_shape"], r["separate"])
         ax_sp.axhline(0.0, color="#555", lw=1.0)
-        bars = ax_sp.bar(xs, vals, width=0.55, color=colors, zorder=2)
-        for b, v in zip(bars, vals):
-            ax_sp.text(
-                b.get_x() + b.get_width() / 2,
-                v - 2.0,
-                fmt_pct(v),
-                ha="center",
-                va="top",
-                fontsize=8.5,
-                fontweight="bold",
-                color="#3f007d",
-            )
-        ax_sp.set_xticks(xs)
-        ax_sp.set_xticklabels(labels, fontsize=8.5)
+        ax_sp.bar([0], [val], width=0.5, color="#3f007d", zorder=2)
+        ax_sp.text(
+            0,
+            val - 2.5,
+            fmt_pct(val),
+            ha="center",
+            va="top",
+            fontsize=9.5,
+            fontweight="bold",
+            color="#3f007d",
+        )
+        ax_sp.set_xticks([0])
+        ax_sp.set_xticklabels(["together\n(default)"], fontsize=8.8)
+        ax_sp.set_xlim(-0.7, 0.7)
         ax_sp.set_ylim(-84, 5)
         ax_sp.set_ylabel("Size vs. separate (%)", fontsize=9)
         ax_sp.set_title("1,000 sparse tags\n(1–12 pts/day)", fontsize=10, fontweight="bold")
         ax_sp.grid(axis="y", linestyle=":", alpha=0.5)
+        for side in ("top", "right"):
+            ax_sp.spines[side].set_visible(False)
 
     return save_fig(
         fig,
         OUT,
         "series-size",
-        "Tagged multi-series block group size vs separate flushed groups across 8 workloads",
+        "Tagged multi-series block group size vs compressing separately + raw tags across 8 workloads",
     )
 
 
@@ -343,43 +336,45 @@ def main() -> None:
     sp_all_ms = sp1d["decode_tagged_all_s"] * 1e3
     sp_sep_ms = sp1d["decode_separate_s"] * 1e3
 
-    intro = """<p>A single <code>fluxcode</code> block group can pack tens to thousands of tagged series
-(e.g. <code>PLANT1.U3.TI-101A.PV</code>, <code>PIC-204B.SP</code>, vibration waveforms, and sparse status tags)
-into one self-describing blob via <code>fluxcode.encode_tagged(...)</code>, or tag a single series with
-<code>tag=...</code> on <code>encode_group</code>, <code>encode_blocks</code>, and <code>encode_time_blocks</code>.</p>
-<pre><code>enc = fluxcode.encode_tagged(
-    {"PLANT1.U3.TI-101A.PV": temp, "PLANT1.U3.PIC-204B.SP": press},
-    block_sizes={"PLANT1.U3.TI-101A.PV": [3600], "PLANT1.U3.PIC-204B.SP": [3600]},
-    times={"PLANT1.U3.TI-101A.PV": t_temp, "PLANT1.U3.PIC-204B.SP": t_press},
-)
+    intro = f"""<p>Storing hundreds or thousands of sensors as separate compressed blobs adds per-series headers,
+zstd frame overhead, and decode setup cost—especially for sparse status, alarm, and setpoint tags.
+<code>fluxcode.encode_tagged(...)</code> packs tens to thousands of tagged series into a single self-describing block
+group, cutting storage by <b>5–6%</b> on 300 dense plant tags and <b>71%</b> on 1,000 sparse tags while decoding
+<b>{p1h_speed:.2f}–{sp_speed:.2f}× faster</b> with lazy per-tag lookup via <code>.series()</code>.</p>
+<pre><code>enc = fluxcode.encode_tagged({{
+    "PLANT1.U3.TI-101A.PV": fluxcode.SeriesInput(temp, times=t_temp),
+    "PLANT1.U3.PIC-204B.SP": fluxcode.SeriesInput(press, times=t_press),
+}})
 temp_view = fluxcode.decode_group(enc.payload).series()["PLANT1.U3.TI-101A.PV"]</code></pre>
-<p class='muted'>Measured with the Rust codec (<code>fluxcode-rs</code> release build) on Apple M3 (AC power) from
+<p class='muted'>You can also tag a single series with <code>tag=...</code> on <code>encode_group</code>,
+<code>encode_blocks</code>, and <code>encode_time_blocks</code>. Measured with the Rust codec
+(<code>fluxcode-rs</code> release build) on Apple M3 (AC power) from
 <a href='https://github.com/gboyer/fluxcode/blob/main/bench/MULTISERIES_RESULTS.md'><code>bench/MULTISERIES_RESULTS.md</code></a>.
 Design rationale in <a href='https://github.com/gboyer/fluxcode/blob/main/docs/design/multi-series.md'><code>docs/design/multi-series.md</code></a>.</p>"""
 
     toc = [
-        ("compression", "Compression vs. separate groups", []),
+        ("compression", "Compressing together vs. separately", []),
         ("speed", "Encode & decode speed", []),
         ("design", "How multi-series groups work", []),
-        ("efforts", "Effort levels & open issues", []),
+        ("efforts", "Ordering, effort levels & open issues", []),
     ]
 
     exc_row = next(r for r in rows if r["scenario"] == "plant-mix-exc-1d")
     exc_slow_pct = round((exc_row["e4_tagged_enc_s"] / exc_row["e4_separate_enc_s"] - 1.0) * 100)
 
     body = f"""
-<h2 id='compression'>Compression vs. separate groups</h2>
-<p>Compared against storing each series in its own flushed block group (plus raw tag bytes), packing mixed plant
-sensors into one tagged group saves <b>5–6%</b> on 300 dense 1&nbsp;s tags, <b>1.2%</b> on a full day of 244
+<h2 id='compression'>Compressing together vs. separately</h2>
+<p>Compared against compressing each series separately (plus raw tag bytes), packing mixed plant sensors into one
+tagged group with default settings saves <b>5–6%</b> on 300 dense 1&nbsp;s tags, <b>1.2%</b> on a full day of 244
 deadband-archived tags (3.4M samples), and <b>71%</b> on 1,000 sparse status/alarm/setpoint tags (where per-group
 headers and zstd frames dominate). On small sets of large, strongly bimodal channels (such as the 17-channel
 1–100&nbsp;Hz UCI Hydraulic rig), sharing one group-wide byte/bit-plane flag costs up to <b>+4.1%</b>.</p>
 <figure class='figure-card'>
   {size_img}
-  <figcaption><b>Size delta vs. separate flushed groups (effort 4):</b> shape ordering (dark purple) beats both input
-  order and tag order on mixed-sensor plant workloads with unit-first hierarchical tag names.</figcaption>
+  <figcaption><b>Size vs. compressing separately + raw tags (default settings, effort 4):</b> packing series together
+  shrinks plant and sparse-tag workloads substantially while staying close to separate compression on heterogeneous
+  multi-rate rigs.</figcaption>
 </figure>
-{collapsible_table("Effort 4 size table (all 8 scenarios, input / tag / shape order)", build_size_table(rows))}
 
 <h2 id='speed'>Encode &amp; decode speed</h2>
 <p>Fewer zstd frames and zero-copy body assembly (<code>write_body_from_series</code>) make
@@ -390,7 +385,7 @@ parent NumPy arrays on demand, reading a single tag out of 1,000 takes <b>{sp_on
 (vs. {sp_all_ms:.2f}&nbsp;ms for eager dict construction and {sp_sep_ms:.2f}&nbsp;ms for 1,000 separate groups).</p>
 <figure class='figure-card'>
   {speed_img}
-  <figcaption><b>Rust encode &amp; decode speedup:</b> tagged multi-series groups vs. separate flushed groups
+  <figcaption><b>Rust encode &amp; decode speedup:</b> packing into one tagged group vs. compressing separately
   (time-budgeted min of ≥ 5 runs, single thread).</figcaption>
 </figure>
 {collapsible_table("Decode timing breakdown (effort 4, Rust, ms)", build_decode_table(rows))}
@@ -413,14 +408,16 @@ parent NumPy arrays on demand, reading a single tag out of 1,000 takes <b>{sp_on
   unlike sensors get independent zstd Huffman tables with no wire-format change.</li>
 </ul>
 
-<h2 id='efforts'>Effort levels &amp; open issues</h2>
-<p>At default <code>effort=4</code>, the encoder compresses both byte-plane and bit-plane layouts and keeps the
-smaller frame. At non-default <code>effort=1</code> and <code>effort=2</code>, the single-pass 1% wide-residual
-heuristic can pick bit planes when a mostly smooth group contains a single high-entropy channel (e.g., UCI Appliances
-is +9.6% / +10.1% larger at efforts 1–2, vs. −0.9% at effort 4). On very large multi-megabyte groups
-(<code>plant-mix-exc-1d</code>, 3.4M samples), encoding one tagged group is ~{exc_slow_pct}% slower than 244 separate groups,
-likely due to zstd's larger <code>windowLog</code> (not yet profiled).</p>
-{collapsible_table("Efforts 1, 2, 4 comparison (size vs. separate & encode times)", build_effort_table(rows))}
+<h2 id='efforts'>Ordering, effort levels &amp; open issues</h2>
+<p>Shape ordering (<code>order="shape"</code>, the default) consistently beats both input order and tag order on
+mixed-sensor plant workloads with unit-first hierarchical tag names. At default <code>effort=4</code>, the encoder
+compresses both byte-plane and bit-plane layouts and keeps the smaller frame. At non-default <code>effort=1</code> and
+<code>effort=2</code>, the single-pass 1% wide-residual heuristic can pick bit planes when a mostly smooth group
+contains a single high-entropy channel (e.g., UCI Appliances is +9.6% / +10.1% larger at efforts 1–2, vs. −0.9% at
+effort 4). On very large multi-megabyte groups (<code>plant-mix-exc-1d</code>, 3.4M samples), encoding one tagged group
+is ~{exc_slow_pct}% slower than 244 separate groups, likely due to zstd's larger <code>windowLog</code> (not yet profiled).</p>
+{collapsible_table("Series ordering comparison (effort 4, size vs. compressing separately + raw tags)", build_size_table(rows))}
+{collapsible_table("Efforts 1, 2, 4 comparison (size vs. compressing separately & encode times)", build_effort_table(rows))}
 """
 
     (OUT / "series.html").write_text(
