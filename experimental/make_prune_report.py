@@ -985,33 +985,41 @@ def plot_curves(items):
     return save_fig(fig, OUT, f"{PREFIX}curves", "Error against percentage of points kept with default and coarse theta stopping lines")
 
 
-def plot_sublinear(res, by):
+def plot_sublinear(res, by, items, params):
     """Horizontal bar small multiples: mean points/h each stopping rule spends on each of the 12 signals
-    (ordered from simplest to noisiest under fixed tolerance), all calibrated to the same 36 pts/h average."""
+    (ordered from simplest to noisiest under fixed tolerance). The no-floor rules are calibrated to 36 pts/h;
+    the with-floor panels use the exact same parameter as their no-floor counterpart for a like-for-like comparison."""
     # Order signals from simplest to noisiest according to the fixed-tolerance rule
     sig_order = sorted(SIGNALS, key=lambda n: float(res["tolerance"]["k"][by == n].mean()))
     y = np.arange(len(sig_order))
     bar_colors = [C[1] if n == "white-noise" else C[0] for n in sig_order]
 
+    # Like-for-like with-floor counts at the exact same parameters as balance / amortized (no floor)
+    bal_p = params["balance"]
+    amo_p = params["amortized, no floor"]
+    k_bal_floor = np.array([R.geomean_noisy(it["r"], BUDGET, bal_p) for it in items], dtype=float)
+    k_amo_floor = np.array([R.amortized(it["r"], amo_p) for it in items], dtype=float)
+
     # 2x3 layout: consistent naming & top=no-floor / bottom=with-floor alignment
     panels = [
-        ("count", "count (fixed 36/h)"),
-        ("balance", "balance (no floor)"),
-        ("amortized, no floor", "amortized (no floor)"),
-        ("tolerance", "tolerance (fixed RMSE)"),
-        ("balance+noise", "balance (with floor)"),
-        ("amortized", "amortized (with floor, default)"),
+        ("count (fixed 36/h)", res["count"]["k"], False),
+        (f"balance, no floor (ε = {bal_p:.3g})", res["balance"]["k"], False),
+        (f"amortized, no floor (θ = {amo_p:.3g})", res["amortized, no floor"]["k"], False),
+        ("tolerance (fixed RMSE)", res["tolerance"]["k"], False),
+        (f"balance, with floor (same ε = {bal_p:.3g})", k_bal_floor, False),
+        (f"amortized, with floor (same θ = {amo_p:.3g})", k_amo_floor, True),
     ]
 
-    max_k = max(float(res[rule]["k"][by == n].mean()) for rule, _ in panels for n in sig_order)
+    max_k = max(float(ks[by == n].mean()) for _, ks, _ in panels for n in sig_order)
     fig, axes = plt.subplots(2, 3, figsize=(12.2, 7.4), layout="constrained", sharey=True, sharex=True)
-    for i, (ax, (rule, title)) in enumerate(zip(axes.ravel(), panels)):
-        vals = [float(res[rule]["k"][by == n].mean()) for n in sig_order]
+    for i, (ax, (title, ks, bold)) in enumerate(zip(axes.ravel(), panels)):
+        vals = [float(ks[by == n].mean()) for n in sig_order]
+        avg_k = float(ks.mean())
         ax.barh(y, vals, height=0.68, color=bar_colors)
-        ax.axvline(BUDGET, color="0.4", lw=0.9, ls="--", label=f"corpus average ({BUDGET} pts/h)" if i == 0 else None)
+        ax.axvline(BUDGET, color="0.4", lw=0.9, ls="--", label=f"36 pts/h baseline average" if i == 0 else None)
         for yi, v in zip(y, vals):
             ax.text(v + 2.5, yi, f"{v:.0f}", va="center", ha="left", fontsize=7.5, color="0.25")
-        ax.set_title(title, loc="left", fontsize=9.8, fontweight="bold" if rule == "amortized" else "normal")
+        ax.set_title(f"{title}\navg {avg_k:.1f} pts/h", loc="left", fontsize=9.2, fontweight="bold" if bold else "normal")
         ax.set_xlim(0, max_k + 26)
         ax.tick_params(labelsize=8)
         tidy(ax, "x")
@@ -1025,13 +1033,13 @@ def plot_sublinear(res, by):
     legend_handles = [
         Patch(facecolor=C[0], label="real / structured signal"),
         Patch(facecolor=C[1], label="pure white noise"),
-        matplotlib.lines.Line2D([], [], color="0.4", lw=0.9, ls="--", label=f"corpus average ({BUDGET} pts/h)"),
+        matplotlib.lines.Line2D([], [], color="0.4", lw=0.9, ls="--", label=f"{BUDGET} pts/h baseline average"),
     ]
     fig.suptitle(
-        "Where each stopping rule spends its 36 pts/h budget across the 12 signals",
+        "Where each stopping rule spends points across the 12 signals (same parameter for floor vs. no floor)",
         x=0.01,
         ha="left",
-        fontsize=10.8,
+        fontsize=10.5,
         fontweight="bold",
     )
     fig.legend(handles=legend_handles, loc="outside upper right", ncols=3, frameon=False, fontsize=8.5)
@@ -1186,7 +1194,7 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
         cells += [f"{d['k'].sum() / n_blocks:.1f}", pct(np.mean(d["rmse"])), pct(np.median(d["rmse"])),
                   f"{d['k'].max():,}"]
         rows.append(cells)
-    img = plot_sublinear(res, by)
+    img = plot_sublinear(res, by, items, params)
     body = (f"<p>Each rule's single parameter is calibrated so that all {n_blocks:,} blocks average {BUDGET} points per "
             "hour (1% of the 1 s scans), except knee detection, which cannot be calibrated and keeps whatever its α "
             "produces. Each signal cell shows mean points per hour above the geometric-mean block RMSE. The summary "
@@ -1194,13 +1202,13 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
             "single block.</p>"
             + table(["rule", "what it does", "parameter", *names, "points/h", "mean", "median", "max k"], rows)
             + "<h3>Where each rule spends its budget</h3>"
-            "<p>Calibrated to the same 36 points/hour average, the chart below shows how many points/hour each rule "
-            "allocates to each of the 12 signals (ordered from simplest at the top to noisiest at the bottom). "
-            "<b>count</b> spends 36 points/hour on everything, wasting points on flat signals like <code>valve</code>. "
-            "<b>tolerance</b> swings to the opposite extreme, pouring nearly 200 points/hour into pure "
-            "<code>white-noise</code> (orange) and starving real signals. Without a noise floor, <b>balance</b> and "
-            "<b>amortized</b> moderate that spread but still spend heavily on white noise; adding the noise floor "
-            "(bottom row) stops wasting budget on white noise and redirects points to genuinely busy signals.</p>"
+            "<p>The chart below shows how many points/hour each rule allocates to each of the 12 signals (ordered from "
+            "simplest at the top to noisiest at the bottom). The four rules without a noise floor (<b>count</b>, "
+            "<b>tolerance</b>, <b>balance</b>, and <b>amortized</b>) are each calibrated to the same 36 points/hour "
+            "average. For a like-for-like comparison, the two <b>with floor</b> panels on the bottom row use the "
+            "<em>exact same</em> ε and θ as their no-floor counterparts above them: structured signals keep the same "
+            "point counts, while noisy signals—especially pure <code>white-noise</code> (orange)—drop sharply, cutting "
+            "the overall average cleanly instead of reallocating noise budget.</p>"
             + img)
     sw_rows = [[rule] + [f"{pct(sw[b, rule]['mean'])} / {pct(sw[b, rule]['median'])}<br><span class='muted'>"
                          f"max k {sw[b, rule]['maxk']:,}</span>" for b in SWEEP_BUDGETS] for rule in RULES if rule != "knee"]
