@@ -34,7 +34,7 @@ USER_AGENT = "fluxcode-public-datasets/0.3"
 def resolve_data_dir(override: Path | None = None) -> Path:
     if override is not None:
         return override
-    env = os.environ.get("FLUXCODE_DATA_DIR")
+    env = os.environ.get("SIGNEWTON_DATA_DIR") or os.environ.get("FLUXCODE_DATA_DIR")
     return Path(env) if env else DEFAULT_DATA_DIR
 
 

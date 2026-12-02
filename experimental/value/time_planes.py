@@ -3,7 +3,7 @@ import numpy as np
 import zstandard
 import corpus  # noqa: F401 (paths)
 import harness as H
-from fluxcode import _group
+from signewton.codec import _group
 from tslab.common import historian as hist
 
 def bit_planes(u):  # u: uint64 residuals (< 2^32 here), padded to octets

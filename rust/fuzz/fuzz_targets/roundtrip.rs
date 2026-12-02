@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Garry Boyer
-//! libFuzzer target: structure-aware encode -> decode roundtrip for `fluxcode_core`.
+//! libFuzzer target: structure-aware encode -> decode roundtrip for `signewton_codec`.
 //!
 //! Parses fuzzer bytes into a bounded block group (1..=8 blocks, up to 256 samples total),
 //! randomized `EncodeParams`, layout/flush settings, and optional timestamps, then asserts:
@@ -11,16 +11,16 @@
 
 #![no_main]
 
-use fluxcode_core::compress::ResidualLayout;
-use fluxcode_core::decoder::decode_group;
-use fluxcode_core::encoder::EncodeParams;
-use fluxcode_core::grids::{
+use signewton_codec::compress::ResidualLayout;
+use signewton_codec::decoder::decode_group;
+use signewton_codec::encoder::EncodeParams;
+use signewton_codec::grids::{
     tolerance_exponent, tolerance_step, GRIDS_BINARY, GRIDS_DECIMAL, GRIDS_RATIONAL, NO_FLOOR_EXP,
 };
-use fluxcode_core::group::{encode_group, encode_tagged_group, SeriesOrder, TaggedSeries};
+use signewton_codec::group::{encode_group, encode_tagged_group, SeriesOrder, TaggedSeries};
 use libfuzzer_sys::fuzz_target;
 
-#[path = "../../crates/fluxcode-core/tests/common/guarantees.rs"]
+#[path = "../../crates/signewton-codec/tests/common/guarantees.rs"]
 mod guarantees;
 
 const MAX_FUZZ_BLOCKS: usize = 8;
@@ -312,7 +312,7 @@ fuzz_target!(|data: &[u8]| {
 
     let dec = decode_group(&enc.payload).expect("decode_group must succeed on encoded payload");
 
-    // Every documented guarantee, as `fluxcode.verify` checks it (value and time error bounds,
+    // Every documented guarantee, as `signewton.codec.verify` checks it (value and time error bounds,
     // fixed point), not only that the payload decodes.
     let packing = guarantees::Packing {
         layout: residual_layout,
@@ -328,8 +328,8 @@ fuzz_target!(|data: &[u8]| {
         &params,
         &packing,
     ) {
-        // FLUXCODE_FUZZ_DUMP=1 cargo fuzz run ... <artifact> prints the case for triage.
-        if std::env::var_os("FLUXCODE_FUZZ_DUMP").is_some() {
+        // SIGNEWTON_FUZZ_DUMP=1 cargo fuzz run ... <artifact> prints the case for triage.
+        if std::env::var_os("SIGNEWTON_FUZZ_DUMP").is_some() {
             eprintln!("samples {samples:?}\nblock_sizes {block_sizes:?}\nticks {ticks_vec:?}");
             eprintln!(
                 "bits {}..{} orders {:#x} noise {} target {} grids {} tol_step {} snap {snap} \

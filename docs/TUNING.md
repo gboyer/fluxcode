@@ -1,4 +1,4 @@
-# fluxcode tuning notes
+# signewton.codec tuning notes
 
 Measurements behind the parameter defaults, and what to check on your data before settling
 them. The format is in [SPEC.md](SPEC.md), the encoder's algorithm in [ENCODER.md](ENCODER.md).
@@ -68,7 +68,7 @@ Where the gains come from (`experimental/plane_layout/README.md` has the full st
   in density. Ending a block after each dense plane (≥ 1 KiB, with more than 1/16 of its bytes
   non-zero) gives each its own table, 1.5–6% smaller, in the same frame (no format change).
   Historically flushes started at effort 5 because `python-zstandard`'s `flush(FLUSH_BLOCK)` held
-  the GIL; now that `fluxcode-rs` is the sole codec and releases the GIL across threads, gated
+  the GIL; now that `signewton-rs` is the sole codec and releases the GIL across threads, gated
   flushes run at every effort without hurting multi-thread scaling or tiny groups.
 - **The heuristic layout** (efforts 1–2) compresses once instead of twice: byte planes when the
   residuals are narrow (the high byte is a constant and byte-wise literals model the low byte) and
@@ -138,7 +138,7 @@ With a single layout for everything, as the prototype compared them, bit planes 
 its continuous and discretized signal sets (6.08 against 6.71 and 8.14 against 8.66
 bits/sample) for B ≥ 13, and byte planes by 0.1–0.2 bits/sample at B ≤ 11, where the residuals
 fit in about a byte. Nibble planes (four 4-bit planes) fell between the two and never beat bit
-planes overall ([REPORT.md §11](../experimental/REPORT.md#11-power-of-two-quantization-the-fluxcode-design)
+planes overall ([REPORT.md §11](../experimental/REPORT.md#11-power-of-two-quantization-the-signewton.codec-design)
 in `experimental/`).
 
 **zstd level** is 3 (bar efforts 1 and 9, below), measured on the 2026-10-01 set above (sizes against level 3 with bit planes;
@@ -256,7 +256,7 @@ true noise σ, against the input and against the same signal generated without n
 Measured on `experimental/value/` (corpus.py): nine high-rate DAQ-like signals (an accelerometer with
 gear mesh and a resonance, motor current and line voltage on 16-bit ADCs, pump pressure on a 12-bit
 4–20 mA input, a load cell, a servo axis on a 0.001 mm encoder, turbulent flow, a tachometer and a
-10 Hz thermocouple, 240,000 samples each), the 19 slow 1 s tags of fluxprune's corpus in hourly
+10 Hz thermocouple, 240,000 samples each), the 19 slow 1 s tags of signewton.prune's corpus in hourly
 blocks, and the 15 benchmark signals. Bytes against main (second differences, first-256 order pick):
 
 | | fast | slow | synth |

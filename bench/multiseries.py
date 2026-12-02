@@ -26,8 +26,8 @@ from typing import Literal
 import numpy as np
 import zstandard
 
-import fluxcode
-from fluxcode import _compress
+import signewton.codec
+from signewton.codec import _compress
 
 NS = 1_000_000_000
 T0 = 1_790_035_200 * NS  # 2026-09-22 00:00 UTC
@@ -35,7 +35,8 @@ REPO = Path(__file__).resolve().parents[1]
 _LOCAL_DATA = REPO / "experimental" / "public_datasets" / "data"
 _HOME_DATA = Path.home() / "fluxcode" / "experimental" / "public_datasets" / "data"
 DATA = Path(
-    os.environ.get("FLUXCODE_DATA_DIR")
+    os.environ.get("SIGNEWTON_DATA_DIR")
+    or os.environ.get("FLUXCODE_DATA_DIR")
     or (_LOCAL_DATA if _LOCAL_DATA.exists() else _HOME_DATA)
 )
 
@@ -279,7 +280,7 @@ def _public(loader: str) -> list:
 
     pub_dir = REPO / "experimental" / "public_datasets"
     if not pub_dir.exists():
-        pub_dir = Path.home() / "fluxcode" / "experimental" / "public_datasets"
+        pub_dir = Path.home() / "signewton.codec" / "experimental" / "public_datasets"
     if str(pub_dir) not in sys.path:
         sys.path.insert(0, str(pub_dir))
     os.environ.setdefault("FLUXCODE_DATA_DIR", str(DATA))
@@ -397,7 +398,9 @@ def best_time(fn, min_reps: int = 5, min_seconds: float = 0.05) -> float:
 
 def _prep_inputs(sc: Scenario):
     inputs = {
-        s.tag: fluxcode.SeriesInput(s.values, s.ticks.view("datetime64[ns]"), s.sizes)
+        s.tag: signewton.codec.SeriesInput(
+            s.values, s.ticks.view("datetime64[ns]"), s.sizes
+        )
         for s in sc.series
     }
     sep_items = [(s.values, s.sizes, s.ticks.view("datetime64[ns]")) for s in sc.series]
@@ -410,12 +413,12 @@ def run(sc: Scenario, min_reps: int) -> dict:
 
     def enc_tagged(
         effort: int, order: Literal["shape", "tag", "input"]
-    ) -> fluxcode.EncodedGroup:
-        return fluxcode.encode_tagged(inputs, effort=effort, order=order)
+    ) -> signewton.codec.EncodedGroup:
+        return signewton.codec.encode_tagged(inputs, effort=effort, order=order)
 
     def enc_separate(effort: int) -> list[bytes]:
         return [
-            fluxcode.encode_blocks(v, sz, times=t, effort=effort).payload
+            signewton.codec.encode_blocks(v, sz, times=t, effort=effort).payload
             for v, sz, t in sep_items
         ]
 
@@ -452,24 +455,26 @@ def run(sc: Scenario, min_reps: int) -> dict:
     # Decode times at effort 4 (shape order)
     g = enc_tagged(4, "shape").payload
     probe_tag = sc.series[len(sc.series) // 2].tag
-    row["decode_tagged_s"] = best_time(lambda: fluxcode.decode_group(g), min_reps)
+    row["decode_tagged_s"] = best_time(
+        lambda: signewton.codec.decode_group(g), min_reps
+    )
     row["decode_tagged_view_s"] = best_time(
-        lambda: fluxcode.decode_group(g).series(), min_reps
+        lambda: signewton.codec.decode_group(g).series(), min_reps
     )
     row["decode_tagged_one_s"] = best_time(
-        lambda: fluxcode.decode_group(g).series()[probe_tag], min_reps
+        lambda: signewton.codec.decode_group(g).series()[probe_tag], min_reps
     )
     row["decode_tagged_all_s"] = best_time(
-        lambda: dict(fluxcode.decode_group(g).series().items()), min_reps
+        lambda: dict(signewton.codec.decode_group(g).series().items()), min_reps
     )
     row["decode_separate_s"] = best_time(
-        lambda: [fluxcode.decode_group(x) for x in sep4], min_reps
+        lambda: [signewton.codec.decode_group(x) for x in sep4], min_reps
     )
 
     # Round trip: every series decodes bit-identically to encoding it alone
-    dec = fluxcode.decode_group(g).series()
+    dec = signewton.codec.decode_group(g).series()
     for s, alone in zip(sc.series, sep4, strict=True):
-        a = fluxcode.decode_group(alone)
+        a = signewton.codec.decode_group(alone)
         assert np.array_equal(dec[s.tag].values, a.values, equal_nan=True), s.tag
         dec_times = dec[s.tag].times
         assert dec_times is not None

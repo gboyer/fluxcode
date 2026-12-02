@@ -7,7 +7,7 @@ import numpy as np
 
 FAMILIES = ("classic", "constwidth", "entropy", "flux")
 FAMILY_NAMES = {"classic": "classic", "constwidth": "constant width", "entropy": "entropy",
-                "flux": "fluxcode"}
+                "flux": "signewton.codec"}
 FAMILY_MARKERS = {"classic": "o", "constwidth": "s", "entropy": "^", "flux": "D"}
 _CMAPS = {"classic": "Blues", "constwidth": "Oranges", "entropy": "Greens", "flux": "Purples"}
 

@@ -1,6 +1,6 @@
-# fluxcode-rs
+# signewton-rs
 
-Full Rust implementation of the `fluxcode` encoder, decoder, timestamp codec, and binary-splicing
+Full Rust implementation of the `signewton.codec` encoder, decoder, timestamp codec, and binary-splicing
 updates (`uv sync` from a checkout; or build here with `maturin develop --release`).
 
 ## Workspace layout
@@ -8,36 +8,36 @@ updates (`uv sync` from a checkout; or build here with `maturin develop --releas
 The `rust/` directory is a Cargo workspace split into two crates so the codec core can be reused
 from Rust, C#, C/C++, or other languages without depending on Python:
 
-- `crates/fluxcode-core` (`fluxcode_core`, `rlib`): pure-Rust codec depending only on `std` and
+- `crates/signewton-codec` (`signewton_codec`, `rlib`): pure-Rust codec depending only on `std` and
   `zstd-safe`. Implements the full wire format, NEON/SSE2 SIMD bit-plane packing and unpacking,
   white-noise estimation, binary/decimal/rational/GCD/tolerance grid selection, outlier and
   non-finite escaping, exact and rounded timestamps, decompression/decoding, and binary body
   splicing for `update`, `upsert`, `split_tagged`, and `concat`.
-- `crates/fluxcode-py` (`fluxcode_rs`, `cdylib`): thin PyO3 + `rust-numpy` extension built as an
+- `crates/signewton-py` (`signewton_rs`, `cdylib`): thin PyO3 + `rust-numpy` extension built as an
   `abi3` wheel (one wheel per platform for Python 3.10+). Validates NumPy slices under the GIL,
-  releases the GIL via `Python::detach` for the entire operation, and delegates to `fluxcode_core`.
+  releases the GIL via `Python::detach` for the entire operation, and delegates to `signewton_codec`.
 
 ## Production backend and reference decoder
 
-`fluxcode_rs` is the required production codec backend for `fluxcode` (handling `encode_group`,
+`signewton_rs` is the required production codec backend for `signewton.codec` (handling `encode_group`,
 `encode_blocks`, `encode_tagged`, `encode`, `decode_group`, `decode`, `update`, `upsert`,
 `split_tagged`, and `concat`). A self-contained pure-Python reference decoder
-lives in `fluxcode/_reference_decoder.py` and serves as the independent oracle for
-`fluxcode.verify` and differential fuzzing.
+lives in `signewton/codec/_reference_decoder.py` and serves as the independent oracle for
+`signewton.codec.verify` and differential fuzzing.
 
-> **Versioning policy:** `fluxcode` and `fluxcode-rs` are always developed and deployed in lockstep;
+> **Versioning policy:** `signewton.codec` and `signewton-rs` are always developed and deployed in lockstep;
 > no cross-version ABI compatibility is intended or promised. `INTERFACE_VERSION` is simply a guard
-> against stale local builds (checked against `RUST_INTERFACE_VERSION` in `fluxcode/_compress.py`)
+> against stale local builds (checked against `RUST_INTERFACE_VERSION` in `signewton/codec/_compress.py`)
 > and is bumped freely whenever the internal Python↔Rust boundary changes.
 
 ## Quickstart (Rust)
 
-`fluxcode_core` exposes a standalone, ergonomic crate-root API (`Params`, `Effort`, `TimeUnit`,
+`signewton_codec` exposes a standalone, ergonomic crate-root API (`Params`, `Effort`, `TimeUnit`,
 `SeriesInput`, `TimeBlockSizing`, `encode_group`, `encode_tagged`, `decode_group`, `update`,
 `upsert`, `split_tagged`, `concat`, `time_block_sizes`, and `contiguous_ranges`):
 
 ```rust
-use fluxcode_core::{
+use signewton_codec::{
     contiguous_ranges, decode_group, encode_tagged, split_tagged, upsert, Effort, SeriesInput,
     SplitOptions, TaggedOptions, TimeUnit, UpsertOptions,
 };
@@ -80,7 +80,7 @@ let updated = upsert(
 cd rust
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test -p fluxcode_core
+cargo test -p signewton_codec
 ```
 
 ## Fuzzing
@@ -113,9 +113,9 @@ Available targets:
 - `update_splice`: valid and mutated binary-splicing updates via `update_group` and `upsert_group`;
   valid upserts are checked against a naive model.
 
-The guarantee checks live in `crates/fluxcode-core/tests/common/guarantees.rs`, shared with the
+The guarantee checks live in `crates/signewton-codec/tests/common/guarantees.rs`, shared with the
 cargo property tests. Its `KnownFixedPointIssue` lists the open fixed-point breaks it tolerates
 (each reproduced by a strict xfail in `tests/test_fixed_point.py`). To print a crashing case for
-triage, rerun its artifact with `FLUXCODE_FUZZ_DUMP=1`.
+triage, rerun its artifact with `SIGNEWTON_FUZZ_DUMP=1`.
 
 See [docs/PERFORMANCE.md](../docs/PERFORMANCE.md) for throughput and scaling benchmarks.

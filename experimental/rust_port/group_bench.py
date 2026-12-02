@@ -17,11 +17,11 @@ from pathlib import Path
 import numpy as np
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / "tests")]
-import fluxcode_rs
+import signewton_rs
 from _signals import KINDS, discrete_minute, minute
 
-import fluxcode
-from fluxcode import Params, _group
+import signewton.codec
+from signewton.codec import Params, _group
 
 SIGNALS = ["sin-4.12hz", "random-walk", "linear", "noisy-sine", "sensor-0.1", "nonfinite"]
 
@@ -37,7 +37,7 @@ def rows_of(sig):
     saved = _group._compress_group
     _group._compress_group = lambda *a: captured.append(a) or saved(*a)
     try:
-        fluxcode.encode(x, Params(effort=4))
+        signewton.codec.encode(x, Params(effort=4))
     finally:
         _group._compress_group = saved
     return captured[0][:6]
@@ -49,7 +49,7 @@ def main():
     a = ap.parse_args()
     cols = [("byte", False, [3]), ("bit", False, [3]), ("best", False, [3]), ("best", True, [3]), ("heuristic", True, [3]), ("best", True, [3, 9])]
     power = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout.splitlines()[:1] if platform.system() == "Darwin" else ["unknown"]
-    print(f"power: {power[0] if power else 'unknown'}; libzstd {fluxcode_rs.zstd_version()}\n")
+    print(f"power: {power[0] if power else 'unknown'}; libzstd {signewton_rs.zstd_version()}\n")
     print("| signal | " + " | ".join(f"{l}{'+flush' if f else ''}{'' if v == [3] else ' ' + str(v)}" for l, f, v in cols) + " |")
     print("|---|" + "---:|" * len(cols))
     for sig in SIGNALS:
@@ -59,7 +59,7 @@ def main():
             t = np.inf
             for _ in range(a.reps):
                 t0 = time.perf_counter()
-                fluxcode_rs.compress_group(*rows, layout, flush, levels)
+                signewton_rs.compress_group(*rows, layout, flush, levels)
                 t = min(t, time.perf_counter() - t0)
             out.append(f"{t * 1e6:.0f}")
         print(f"| {sig} | " + " | ".join(out) + " |")

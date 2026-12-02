@@ -2,7 +2,7 @@ import math, time
 import numpy as np
 import harness as H
 from numba import njit
-from fluxcode import _encoder, _noise
+from signewton.codec import _encoder, _noise
 import sys; sys.path.insert(0, str(H.ROOT / "tests"))
 from _signals import minute
 

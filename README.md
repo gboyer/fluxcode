@@ -1,14 +1,14 @@
-# fluxcode
+# signewton
 
-Bounded-error compression for float64 time series, built for scientific and engineering data.
+Bounded-error compression (`signewton.codec`) and cardinality reduction (`signewton.prune`) for float64 time series, built for scientific and engineering data.
 
-Fluxcode compresses float64 streams into self-describing block groups with a hard per-sample error bound, while automatically detecting and preserving values on exact binary, decimal, or rational-step grids (such as `0.01`, `0.05`, thirds, or calibrated ADC counts) whenever the bit range allows.
+`signewton.codec` compresses float64 streams into self-describing block groups with a hard per-sample error bound, while automatically detecting and preserving values on exact binary, decimal, or rational-step grids (such as `0.01`, `0.05`, thirds, or calibrated ADC counts) whenever the bit range allows. `signewton.prune` provides piecewise-linear downsampling as an optional prepass.
 
-**Live benchmarks & documentation:** [gboyer.github.io/fluxcode/report/](https://gboyer.github.io/fluxcode/report/) — covering value compression ([Benchmarks](https://gboyer.github.io/fluxcode/report/public.html)), time compression ([Timestamps](https://gboyer.github.io/fluxcode/report/time.html)), multi-series packing ([Multi-Series](https://gboyer.github.io/fluxcode/report/series.html)), cardinality reduction ([Fluxprune](https://gboyer.github.io/fluxcode/report/prune.html)), the [Format Specification](https://gboyer.github.io/fluxcode/report/spec.html), and [Experiments & Case Studies](https://gboyer.github.io/fluxcode/report/experiments.html) (synthetic edge cases, swinging-door historian, and rate control).
+**Live benchmarks & documentation:** [gboyer.github.io/fluxcode/report/](https://gboyer.github.io/fluxcode/report/) — covering value compression ([Benchmarks](https://gboyer.github.io/fluxcode/report/public.html)), time compression ([Timestamps](https://gboyer.github.io/fluxcode/report/time.html)), multi-series packing ([Multi-Series](https://gboyer.github.io/fluxcode/report/series.html)), cardinality reduction ([Prune](https://gboyer.github.io/fluxcode/report/prune.html)), the [Format Specification](https://gboyer.github.io/fluxcode/report/spec.html), and [Experiments & Case Studies](https://gboyer.github.io/fluxcode/report/experiments.html) (synthetic edge cases, swinging-door historian, and rate control).
 
 ## Key properties
 
-- **Fast**: On a single Apple M3 core, fluxcode decodes at ~6.4 GB/s and encodes at ~1.4 GB/s at default effort (~2.1 GB/s at `effort=1`), scaling to ~27 GB/s decode across 8 threads. The codec is written in Rust (`fluxcode-core` + PyO3 `fluxcode-rs`) and releases the GIL across threads.
+- **Fast**: On a single Apple M3 core, `signewton.codec` decodes at ~6.4 GB/s and encodes at ~1.4 GB/s at default effort (~2.1 GB/s at `effort=1`), scaling to ~27 GB/s decode across 8 threads. The codec is written in Rust (`signewton-codec` + PyO3 `signewton-rs`) and releases the GIL across threads.
 - **Self-describing block groups & multi-series packing**: Each block holds 0 to 65,535 samples (fixed-size blocks, explicit sizes, or fixed time durations for late/gapped arrivals). Blocks are grouped into a single zstd frame with bit- or byte-shuffled residuals; decoding needs only the payload bytes. Multiple tagged series can also be packed into one group (`encode_tagged` / `DecodedGroup.series()`) while keeping every series bit-identical to standalone encoding.
 - **Per-block quantization & exact grids**: Each block quantizes to up to 2¹⁶ steps across its range. Blocks on exact decimal grids (`10^p`) or rational-step grids (`N / D` times a power of 10 or 2, `N, D ≤ 65,535`, with an offset — e.g. `0.05`, `0.18`, thirds, `10 V / 4095`) are detected automatically and round-trip bit for bit.
 - **Multi-order delta prediction**: Picks raw samples or 1st, 2nd, or 3rd differences per block by residual variance.
@@ -33,21 +33,21 @@ pip install git+https://github.com/gboyer/fluxcode
 uv add git+https://github.com/gboyer/fluxcode
 ```
 
-Requires Python 3.10+ (`numpy`, `zstandard`, and `fluxcode-rs`, built in Rust from [rust/](rust/)).
+Requires Python 3.10+ (`numpy`, `numba`, `zstandard`, and `signewton-rs`, built in Rust from [rust/](rust/)).
 
 ## Quickstart
 
 ```python
 import numpy as np
-import fluxcode
+import signewton.codec
 
 rng = np.random.default_rng(0)
 t = np.arange(30_000) / 1000  # 30 s at 1 kHz: 30 blocks of 1000
 x = 100 * np.sin(2 * np.pi * 3.3 * t) + rng.normal(0, 1, t.size)
 
 # One block group = one storage row, self-describing on decode.
-encoded = fluxcode.encode_group(x, block_len=1000)
-decoded = fluxcode.decode_group(
+encoded = signewton.codec.encode_group(x, block_len=1000)
+decoded = signewton.codec.decode_group(
     encoded.payload
 )  # DecodedGroup(values, times, block_sizes)
 print(
@@ -58,7 +58,9 @@ print(
 # Decimal / rational-step data (here prices rounded to cents) decodes bit for bit.
 price = np.round(20 + np.cumsum(rng.normal(0, 0.05, 5_000)), 2)
 assert np.array_equal(
-    fluxcode.decode_group(fluxcode.encode_group(price, block_len=1000).payload).values,
+    signewton.codec.decode_group(
+        signewton.codec.encode_group(price, block_len=1000).payload
+    ).values,
     price,
 )
 
@@ -67,48 +69,52 @@ stamps = np.datetime64("2026-09-27T00:00", "ns") + np.arange(x.size) * np.timede
     1, "ms"
 )
 stamps[12_345:] += np.timedelta64(2, "s")  # a gap: only its block pays for it
-timed = fluxcode.encode_group(x, block_len=1000, times=stamps)
-assert np.array_equal(fluxcode.decode_group(timed.payload).times, stamps)
+timed = signewton.codec.encode_group(x, block_len=1000, times=stamps)
+assert np.array_equal(signewton.codec.decode_group(timed.payload).times, stamps)
 assert timed.block_start_times.shape == timed.block_min.shape
 
 # Replace block 3 and append block 30 without re-encoding untouched blocks.
 new_blocks = 100 * np.sin(
     2 * np.pi * 3.3 * (np.arange(2000).reshape(2, 1000) / 1000 + 30)
 )
-updated = fluxcode.update(encoded.payload, {3: new_blocks[0], 30: new_blocks[1][:700]})
-assert fluxcode.decode_group(updated.payload).values.size == 30_700
+updated = signewton.codec.update(
+    encoded.payload, {3: new_blocks[0], 30: new_blocks[1][:700]}
+)
+assert signewton.codec.decode_group(updated.payload).values.size == 30_700
 
 # Epoch-aligned time blocks with timestamp-keyed upserts and range deletion.
 ms = np.datetime64("2026-09-27T00:00", "ms") + np.arange(x.size)
-sizing = fluxcode.TimeBlockSizing(
+sizing = signewton.codec.TimeBlockSizing(
     preferred_durations=(np.timedelta64(1, "s"),), preferred_size=1000
 )
 first, late = slice(0, 10_000), slice(10_000, 20_000)
-enc_tb = fluxcode.encode_blocks(
-    x[first], fluxcode.time_block_sizes(ms[first], sizing), times=ms[first]
+enc_tb = signewton.codec.encode_blocks(
+    x[first], signewton.codec.time_block_sizes(ms[first], sizing), times=ms[first]
 )
 gap = (ms[10_000], ms[20_000])  # [start, end)
-upd_tb = fluxcode.upsert(
+upd_tb = signewton.codec.upsert(
     enc_tb.payload, x[late], ms[late], delete_ranges=gap, block_sizing=sizing
 )
-assert fluxcode.decode_group(upd_tb.payload).block_sizes.tolist() == [1000] * 20
+assert signewton.codec.decode_group(upd_tb.payload).block_sizes.tolist() == [1000] * 20
 
 # Multi-series tagged group: pack several timed series into one payload and read via lazy .series().
-tagged = fluxcode.encode_tagged(
+tagged = signewton.codec.encode_tagged(
     {
-        "TI-101": fluxcode.SeriesInput(price, ms[:5_000]),
-        "PI-202": fluxcode.SeriesInput(x[:5_000], ms[:5_000], absolute_tolerance=0.2),
+        "TI-101": signewton.codec.SeriesInput(price, ms[:5_000]),
+        "PI-202": signewton.codec.SeriesInput(
+            x[:5_000], ms[:5_000], absolute_tolerance=0.2
+        ),
     },
 )
 assert np.array_equal(
-    fluxcode.decode_group(tagged.payload).series()["TI-101"].values, price
+    signewton.codec.decode_group(tagged.payload).series()["TI-101"].values, price
 )
 # Demux losslessly into per-tag payloads (zero re-quantization):
-per_tag = fluxcode.split_tagged(tagged.payload)
+per_tag = signewton.codec.split_tagged(tagged.payload)
 
 # Long series: encode() splits into block groups; decode() accepts EncodedSeries or payloads.
-series = fluxcode.encode(np.tile(x, 5), block_len=1000, blocks_per_group=60)
-assert sum(len(d.values) for d in fluxcode.decode(series)) == 5 * x.size
+series = signewton.codec.encode(np.tile(x, 5), block_len=1000, blocks_per_group=60)
+assert sum(len(d.values) for d in signewton.codec.decode(series)) == 5 * x.size
 ```
 
 This prints `5.77 bits/sample, max error 0.125`: the σ = 1 noise triggers the noise floor, setting the step to 0.25σ.
@@ -165,7 +171,7 @@ Clean signals keep 16-bit range precision (≤ 0.0015% error); exact decimal and
 
 ### Real-world public datasets
 
-Evaluated across **94 series** (**29.2M float64 samples**, 233.8 MB uncompressed) spanning **14 public dataset families** — CWRU bearing vibration, MIT-BIH ECG, IRIS seismic, BIDMC clinical monitors, UCI household power, hydraulics, SKAB industrial, air quality, appliances, NOAA buoys, ERA5 weather, Binance trades, smartphone IMU, and the Elf corpus. Across these families, default fluxcode averages **3.01–9.03 bits/sample** (7.1×–21.3× compression vs. float64), beating both raw zstd and byte-shuffled zstd on every family, with exact decimal/rational grid detection saving up to 55% over binary-only quantization (e.g. MIT-BIH ECG at 4.04 bits/sample, exact). See the [Public Datasets report](https://gboyer.github.io/fluxcode/report/public.html) and [experimental/public_datasets/RESULTS.md](experimental/public_datasets/RESULTS.md) for full per-series tables and timestamp-axis results.
+Evaluated across **94 series** (**29.2M float64 samples**, 233.8 MB uncompressed) spanning **14 public dataset families** — CWRU bearing vibration, MIT-BIH ECG, IRIS seismic, BIDMC clinical monitors, UCI household power, hydraulics, SKAB industrial, air quality, appliances, NOAA buoys, ERA5 weather, Binance trades, smartphone IMU, and the Elf corpus. Across these families, default `signewton.codec` averages **3.01–9.03 bits/sample** (7.1×–21.3× compression vs. float64), beating both raw zstd and byte-shuffled zstd on every family, with exact decimal/rational grid detection saving up to 55% over binary-only quantization (e.g. MIT-BIH ECG at 4.04 bits/sample, exact). See the [Public Datasets report](https://gboyer.github.io/fluxcode/report/public.html) and [experimental/public_datasets/RESULTS.md](experimental/public_datasets/RESULTS.md) for full per-series tables and timestamp-axis results.
 
 ## Guarantees
 
@@ -179,10 +185,12 @@ Stated formally in [docs/ENCODER.md §6](docs/ENCODER.md#6-guarantees):
 - **Full float64 support**: `NaN` (as canonical quiet NaN), `±inf`, subnormals, and `±DBL_MAX` ranges all encode cleanly (`-0.0` decodes as `+0.0`).
 - **Timestamps**: Exact by default. With `time_error=e`, timestamps stay ordered and inside their time blocks, none moves more than `e` times the block's mean interval (+2% margin), at most 5% move more than `e` times their own interval, and no timestamp is rounded twice.
 
-To verify these invariants in production or tests, `fluxcode.verify` checks any call's result against its inputs and returns a list of violations (empty when all guarantees hold):
+To verify these invariants in production or tests, `signewton.codec.verify` checks any call's result against its inputs and returns a list of violations (empty when all guarantees hold):
 
 ```python
-violations = fluxcode.verify.encode_group(encoded, x, params, block_len=1000, times=t)
+violations = signewton.codec.verify.encode_group(
+    encoded, x, params, block_len=1000, times=t
+)
 ```
 
 ## How it works
@@ -203,13 +211,13 @@ Per block (details and pseudocode in [docs/ENCODER.md](docs/ENCODER.md)):
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md): throughput, day-scale stress run, and Rust/SIMD notes.
 - [docs/TUNING.md](docs/TUNING.md): measurements behind the parameter defaults and timestamp design.
 - [bench/](bench/): benchmark scripts (`bench_gb.py`, `estimate.py`, `decimal_near_miss.py`, `multiseries.py`, `stress.py`, `time_axis.py`, `update.py`, `prune.py`) and saved results.
-- [fluxprune/](fluxprune/README.md): optional lossy prepass that retains only the shape-carrying points of a series.
+- [signewton/prune/](signewton/prune/README.md): optional lossy prepass (`signewton.prune`) that retains only the shape-carrying points of a series.
 - [experimental/](experimental/): historical codec exploration and public dataset benchmark scripts (reference only; not covered by main package guarantees).
 
 ## Related work
 
 - [Gorilla](https://www.vldb.org/pvldb/vol8/p1816-teller.pdf) (VLDB 2015) and [Chimp](https://www.vldb.org/pvldb/vol15/p3058-liakos.pdf) (VLDB 2022): lossless XOR float64 time-series codecs.
-- [ALP](https://doi.org/10.1145/3626717) ([code](https://github.com/cwida/ALP)) (SIGMOD 2024): lossless float compression via decimal detection, the closest relative to fluxcode's decimal grids.
+- [ALP](https://doi.org/10.1145/3626717) ([code](https://github.com/cwida/ALP)) (SIGMOD 2024): lossless float compression via decimal detection, the closest relative to `signewton.codec`'s decimal grids.
 - [Bitshuffle](https://github.com/kiyo-masui/bitshuffle) ([paper](https://arxiv.org/abs/1503.00638)) and [Blosc](https://www.blosc.org/): bit- and byte-shuffle filters in front of general-purpose compressors.
 - [FLAC](https://www.rfc-editor.org/rfc/rfc9639#name-fixed-predictor-subframe) and [Shorten](https://en.wikipedia.org/wiki/Shorten_(file_format)): fixed polynomial predictors for integer residual coding.
 
@@ -218,12 +226,12 @@ Per block (details and pseudocode in [docs/ENCODER.md](docs/ENCODER.md)):
 ```sh
 make init          # install locked root and experimental environments
 make check         # CI checks: ruff check/format, experimental smoke, mypy --strict, ty, offline pytest
-make check-rust    # rustfmt, clippy, and pure-Rust fluxcode_core unit & fuzz tests
+make check-rust    # rustfmt, clippy, and pure-Rust signewton_codec unit & fuzz tests
 make fuzz-smoke    # Rust core property/mutation fuzzing + Python differential fuzzing
 make test          # offline unit test suite
 make test-public   # opt-in tests against downloaded public datasets
-make datasets      # download & verify public real-world datasets (honors FLUXCODE_DATA_DIR)
-make public-bench  # benchmark fluxcode on public datasets
+make datasets      # download & verify public real-world datasets (honors SIGNEWTON_DATA_DIR)
+make public-bench  # benchmark signewton.codec on public datasets
 make public-report # render public dataset HTML/SVG report
 make series-report # render multi-series packing HTML/SVG report
 uv run python bench/bench_gb.py --gib 0.05  # quick synthetic benchmark (full run is 1 GiB)
@@ -231,12 +239,13 @@ uv run python bench/bench_gb.py --gib 0.05  # quick synthetic benchmark (full ru
 
 ### Code layout
 
-- `rust/crates/fluxcode-core/`: pure-Rust codec (zero Python dependencies) — wire format, NEON/SSE2 SIMD bit-plane transpose, noise floor, grid/rational detection, predictor/residuals, timestamps, time rounding, body splicing, encoder, decoder, and time-block updates.
-- `rust/crates/fluxcode-py/`: thin PyO3 + `rust-numpy` extension (`fluxcode_rs`) releasing the GIL across all codec calls.
+- `rust/crates/signewton-codec/`: pure-Rust codec (zero Python dependencies) — wire format, NEON/SSE2 SIMD bit-plane transpose, noise floor, grid/rational detection, predictor/residuals, timestamps, time rounding, body splicing, encoder, decoder, and time-block updates.
+- `rust/crates/signewton-py/`: thin PyO3 + `rust-numpy` extension (`signewton_rs`) releasing the GIL across all codec calls.
 - `rust/fuzz/`: `cargo-fuzz` (libFuzzer) targets for raw/recompressed decode, round-trip, and update/splice fuzzing.
-- `fluxcode/_api.py`, `_types.py`, `_args.py`, `_group.py`, `_sizing.py`, `_compress.py`, `_format.py`: public Python API, validation, and thin wrappers over `fluxcode_rs`.
-- `fluxcode/_reference_decoder.py`: standalone pure-Python/NumPy reference decoder ("living spec", companion to [docs/SPEC.md](docs/SPEC.md)).
-- `fluxcode/verify.py` (with `_verify_common.py`, `_verify_decode.py`, `_verify_times.py`, `_verify_values.py`): independent guarantee verifier (`ENCODER.md §6`) backed by `_reference_decoder.py`.
+- `signewton/codec/_api.py`, `_types.py`, `_args.py`, `_group.py`, `_sizing.py`, `_compress.py`, `_format.py`: public Python API, validation, and thin wrappers over `signewton_rs`.
+- `signewton/codec/_reference_decoder.py`: standalone pure-Python/NumPy reference decoder ("living spec", companion to [docs/SPEC.md](docs/SPEC.md)).
+- `signewton/codec/verify.py` (with `_verify_common.py`, `_verify_decode.py`, `_verify_times.py`, `_verify_values.py`): independent guarantee verifier (`ENCODER.md §6`) backed by `_reference_decoder.py`.
+- `signewton/prune/`: piecewise-linear cardinality reduction (`prune()`).
 
 ## License
 

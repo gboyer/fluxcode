@@ -3,12 +3,12 @@ H_group: empirical entropy of the zigzagged residuals over the whole group (mode
 import sys
 import numpy as np
 import corpus, harness as H
-import fluxcode
-from fluxcode import _compress
+import signewton.codec
+from signewton.codec import _compress
 
 def run(item):
     set_name, name, x, bl, bpg = item
-    params = fluxcode.Params()
+    params = signewton.codec.Params()
     tot = dict(n=0, bytes=0, h=0.0, hb=0.0, bit=0, byte=0)
     for part, sizes in H.groups_of(x, bl, bpg):
         rows = H.encode_rows(part, sizes, params)

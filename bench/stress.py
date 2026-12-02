@@ -37,8 +37,8 @@ import time
 import numpy as np
 import zstandard
 
-import fluxcode
-from fluxcode import Params, _format
+import signewton.codec
+from signewton.codec import Params, _format
 from tests._signals import (
     CLOCKS,
     DISCRETE,
@@ -160,7 +160,7 @@ class Workload:
     def __init__(self, a):
         self.a = a
         self.params = Params()
-        self.effort = fluxcode.DEFAULT_EFFORT if a.effort is None else a.effort
+        self.effort = signewton.codec.DEFAULT_EFFORT if a.effort is None else a.effort
         self.mix = parse_data(a.data)
         self.tags, self.groups = a.tags, a.groups
         rng = np.random.default_rng(a.seed)
@@ -218,7 +218,7 @@ class Workload:
         if self.tag_clock is None:
             self.enc = [
                 [
-                    fluxcode.encode_group(
+                    signewton.codec.encode_group(
                         x, self.params, block_len=1000, effort=self.effort
                     ).payload
                     for x in xs
@@ -229,7 +229,7 @@ class Workload:
             self.enc = [
                 [
                     [
-                        fluxcode.encode_group(
+                        signewton.codec.encode_group(
                             x, self.params, times=ts, block_len=1000, effort=self.effort
                         ).payload
                         for x, ts in zip(xs, tp, strict=True)
@@ -239,7 +239,7 @@ class Workload:
                 for xs in self.pool
             ]
         self.nan_enc = {
-            tu: fluxcode.encode_group(
+            tu: signewton.codec.encode_group(
                 self.group(*tu)[0],
                 self.params,
                 times=self.times(*tu),
@@ -294,7 +294,9 @@ def check_pool(wl):
         for j in range(wl.a.pool)
     ):
         x = wl.pool[k][j]
-        decoded = fluxcode.decode_group(wl.enc[k][j] if c is None else wl.enc[k][c][j])
+        decoded = signewton.codec.decode_group(
+            wl.enc[k][j] if c is None else wl.enc[k][c][j]
+        )
         y = decoded.values
         if c is not None:
             assert decoded.times is not None and np.array_equal(
@@ -342,7 +344,7 @@ def _work(wl, go, switch, counters, out):
             x, private = wl.group(t, u)
             ts = wl.times(t, u)
             t0 = time.perf_counter()
-            group = fluxcode.encode_group(x, p, times=ts, block_len=1000).payload
+            group = signewton.codec.encode_group(x, p, times=ts, block_len=1000).payload
             enc_t += time.perf_counter() - t0
             nbytes += len(group)
             nan_groups += private
@@ -353,7 +355,7 @@ def _work(wl, go, switch, counters, out):
         for u in range(wl.groups):
             e = wl.encoded(t, u)
             t0 = time.perf_counter()
-            fluxcode.decode_group(e)
+            signewton.codec.decode_group(e)
             dec_t += time.perf_counter() - t0
         with counters[3].get_lock():
             counters[3].value += 1
@@ -375,12 +377,14 @@ def _warm(wl):
             if wl.tag_clock is None
             else [by_clock[0] for by_clock in wl.enc[k]]
         ):
-            fluxcode.decode_group(enc)
+            signewton.codec.decode_group(enc)
         x = xs[0].copy()
         x[123:4567] = np.nan
         for ts in [None] if wl.tag_clock is None else [tp[0] for tp in wl.time_pool]:
-            fluxcode.decode_group(
-                fluxcode.encode_group(x, wl.params, times=ts, block_len=1000).payload
+            signewton.codec.decode_group(
+                signewton.codec.encode_group(
+                    x, wl.params, times=ts, block_len=1000
+                ).payload
             )
 
 
@@ -449,7 +453,7 @@ def breakdown(wl, reps=200):
     rows = []
     for k, xs in zip(wl.kinds, wl.pool, strict=True):
         x = xs[1]
-        group = fluxcode.encode_group(x, p, block_len=BLOCK).payload
+        group = signewton.codec.encode_group(x, p, block_len=BLOCK).payload
         frame = group[_format.HEADER_BYTES :]
 
         def t(f, *args):
@@ -465,9 +469,9 @@ def breakdown(wl, reps=200):
             (
                 k,
                 len(group) * 8 / x.size,
-                t(lambda x=x: fluxcode.encode_group(x, p, block_len=BLOCK)),
+                t(lambda x=x: signewton.codec.encode_group(x, p, block_len=BLOCK)),
                 t(dz.decompress, frame),
-                t(fluxcode.decode_group, group),
+                t(signewton.codec.decode_group, group),
             )
         )
     return rows

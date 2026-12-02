@@ -1,6 +1,6 @@
-# fluxcode — reference encoder
+# signewton.codec — reference encoder
 
-How the `fluxcode` package encodes. The format it writes is specified in [SPEC.md](SPEC.md).
+How the `signewton.codec` package encodes. The format it writes is specified in [SPEC.md](SPEC.md).
 
 - **Scope:** its parameters, how it divides a series into blocks, the algorithm for one block, and
   the guarantees that follow.
@@ -15,7 +15,7 @@ How the `fluxcode` package encodes. The format it writes is specified in [SPEC.m
 - **Related:**
   - speed and implementation notes: [PERFORMANCE.md](PERFORMANCE.md);
   - measured noise-floor behaviour, and what to check on your data: [TUNING.md](TUNING.md);
-  - the experiments behind the design: [REPORT.md §11](../experimental/REPORT.md#11-power-of-two-quantization-the-fluxcode-design).
+  - the experiments behind the design: [REPORT.md §11](../experimental/REPORT.md#11-power-of-two-quantization-the-signewton.codec-design).
 
 ## 1. Parameters
 
@@ -609,7 +609,7 @@ sensitive to jitter, and a jittered clock's slope must cancel.
   - A merged block can also cross 128 samples, which switches the noise floor on or off between
     updates, with the same two cases.
 - **The gate is per block and all-or-nothing.** Per-sample variants (full precision kept at
-  spikes) cost 20–35% more for an error already below the noise on the spike ([REPORT.md §11](../experimental/REPORT.md#11-power-of-two-quantization-the-fluxcode-design)).
+  spikes) cost 20–35% more for an error already below the noise on the spike ([REPORT.md §11](../experimental/REPORT.md#11-power-of-two-quantization-the-signewton.codec-design)).
 
 ### 5.3 Decimal detection
 
@@ -898,7 +898,7 @@ N their total samples.
   - The target is meant to cap unexpectedly high usage, so t must be at least 6, where the
     quadratic's estimate is under budget.
   - Supporting lower targets would need a check of the actual compressed size (currently enforced
-    at `MIN_TARGET_BITS = 6.0` in `fluxcode/_types.py`).
+    at `MIN_TARGET_BITS = 6.0` in `signewton/codec/_types.py`).
   - Validate on real data (`bench/estimate.py`).
 - **In `update` and `upsert`** the cap applies to the re-encoded blocks only, with a
   budget of t × their samples.
@@ -911,7 +911,7 @@ N their total samples.
     `absolute_tolerance = 0`. The ½ is from the exponent bump in §5.1. At 16 bits the divisor is
     65,535 instead of 65,535.5: the index budget is 65,535 steps there, not 2^16, so the snapped
     step's half step is only bounded by range / 65,535 (0.0008% looser; found by fuzzing,
-    2026-11-30, with `fluxcode.verify` and the docs both stating the ½ form).
+    2026-11-30, with `signewton.codec.verify` and the docs both stating the ½ form).
   - Blocks at `max_quantize_bits` (neither noise floor nor target applied):
     ≤ max(range / (2^max − ½), `absolute_tolerance`) (range / 65,535 at 16 bits), about 2^−max
     of the block's range (0.0015% at 16) when `absolute_tolerance = 0`.
@@ -1178,7 +1178,7 @@ alone, it uses today's encoder as an oracle: that is not a guarantee (§6).
     - free-running clocks (at a candidate phase, between two, and drifting) round onto their own
       phase, every block at one phase; a regular block off every grid keeps its times; `update`
       keeps a stored block's phase (re-sending gives the block group back).
-12. **Fuzz** (`tests/test_fuzz.py`), every case checked with `fluxcode.verify` (below). Each case
+12. **Fuzz** (`tests/test_fuzz.py`), every case checked with `signewton.codec.verify` (below). Each case
     reproduces from its (seed, case); found cases are pinned.
     - **Values:** random block groups of 1 to 2,500 samples (up to three blocks of 1,000) across the
       double range (noise, scaled, decimal and power-of-two grids, near misses, constants,
@@ -1198,7 +1198,7 @@ alone, it uses today's encoder as an oracle: that is not a guarantee (§6).
       (§5.3, the coarsest candidate), pinned. `--fuzzer decimal --seeds 0-19 --cases 300` runs
       6,000 cases.
 
-**Checking production output.** `fluxcode.verify` checks a call's result against its arguments:
+**Checking production output.** `signewton.codec.verify` checks a call's result against its arguments:
 `verify.encode_group(result, x, params, block_len=1000, times=t)` returns the guarantees of §6 the result broke
 (an empty list if none), for every encode and update function, and `verify.fixed_point(group)`
 re-encodes the decoded data. It decodes the result and uses no encoder code, so an encoder bug

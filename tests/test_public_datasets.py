@@ -21,8 +21,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import fluxcode
-from fluxcode import Params, verify
+import signewton.codec
+from signewton.codec import Params, verify
 
 pytestmark = pytest.mark.public_data
 
@@ -32,7 +32,7 @@ MAX_SAMPLES = 60_000  # 1 full block group (60 x 1000) keeps runtime brisk
 
 
 def _data_dir() -> Path:
-    env = os.environ.get("FLUXCODE_DATA_DIR")
+    env = os.environ.get("SIGNEWTON_DATA_DIR") or os.environ.get("FLUXCODE_DATA_DIR")
     return Path(env) if env else DEFAULT_DATA_DIR
 
 
@@ -428,7 +428,7 @@ def test_public_family_verify_and_fixed_point(
 ) -> None:
     x, _ = loader()
     assert len(x) > 0, f"{name} loaded empty"
-    res = fluxcode.encode_group(x, params, block_len=1000)
+    res = signewton.codec.encode_group(x, params, block_len=1000)
     assert verify.encode_group(res, x, params, block_len=1000) == []
     assert verify.fixed_point(res.payload, params) == []
 
@@ -446,6 +446,6 @@ def test_public_timestamps_verify_and_fixed_point(
 ) -> None:
     x, times = loader()
     assert times is not None and len(times) == len(x), f"{name} missing timestamps"
-    res = fluxcode.encode_group(x, params, times=times, block_len=1000)
+    res = signewton.codec.encode_group(x, params, times=times, block_len=1000)
     assert verify.encode_group(res, x, params, times=times, block_len=1000) == []
     assert verify.fixed_point(res.payload, params) == []

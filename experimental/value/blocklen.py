@@ -8,7 +8,7 @@ import numpy as np
 
 import corpus
 import harness as H  # noqa: F401
-import fluxcode
+import signewton.codec
 
 LENS = (500, 1000, 2000, 4000)
 
@@ -20,9 +20,9 @@ def run(item):
         nbytes, sq = 0, 0.0
         for st in range(0, len(x), 60_000):
             part = x[st:st + 60_000]
-            g = fluxcode.encode_group(part, block_len=L).group
+            g = signewton.codec.encode_group(part, block_len=L).group
             nbytes += len(g)
-            y = fluxcode.decode_group(g).values
+            y = signewton.codec.decode_group(g).values
             m = np.isfinite(part)
             sq += float(((y[m] - part[m]) ** 2).sum())
         out.append((8 * nbytes / len(x), np.sqrt(sq / len(x))))

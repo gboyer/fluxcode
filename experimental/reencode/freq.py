@@ -8,9 +8,9 @@ import numpy as np
 sys.path.insert(0, "value")
 from corpus import corpus  # noqa: E402
 
-import fluxcode  # noqa: E402
-from fluxcode import Params  # noqa: E402
-from fluxcode import _verify_decode as vd  # noqa: E402
+import signewton.codec  # noqa: E402
+from signewton.codec import Params  # noqa: E402
+from signewton.codec import _verify_decode as vd  # noqa: E402
 
 SETTINGS = {
     "default": (Params(), 0.0),
@@ -39,9 +39,9 @@ for _set, name, x, block_len, _bpg in corpus():
     for sname, (p, tol) in SETTINGS.items():
         for start in range(0, min(len(x), 60 * block_len), block_len):
             blk = x[start:start + block_len]
-            r = fluxcode.encode_blocks(blk, [len(blk)], p, absolute_tolerance=tol)
+            r = signewton.codec.encode_blocks(blk, [len(blk)], p, absolute_tolerance=tol)
             a = vd.decode(r.payload)
-            r2 = fluxcode.encode_blocks(a.values, [len(blk)], p, absolute_tolerance=tol)
+            r2 = signewton.codec.encode_blocks(a.values, [len(blk)], p, absolute_tolerance=tol)
             b = vd.decode(r2.payload)
             blocks[sname] += 1
             same = np.array_equal(a.values, b.values, equal_nan=True)

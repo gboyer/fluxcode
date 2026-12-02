@@ -7,10 +7,10 @@ init: ## Install locked root and experimental Python environments
 	uv sync --locked
 	cd experimental && uv sync --locked
 
-datasets: ## Download and verify public real-world datasets (honors FLUXCODE_DATA_DIR)
+datasets: ## Download and verify public real-world datasets (honors SIGNEWTON_DATA_DIR)
 	uv run python experimental/public_datasets/download.py
 
-public-bench: ## Benchmark fluxcode on public datasets and write RESULTS.md + results.json
+public-bench: ## Benchmark signewton.codec on public datasets and write RESULTS.md + results.json
 	uv run python experimental/public_datasets/analyze.py --verify \
 		--out experimental/public_datasets/RESULTS.md \
 		--json experimental/public_datasets/results.json
@@ -32,13 +32,13 @@ check: ## Run CI-equivalent checks (ruff, experimental smoke, mypy, ty, offline 
 	uv run ruff format --check
 	uv run ruff check --isolated --select E9,F63,F7,F82 experimental
 	uv run --locked --project experimental python experimental/smoke.py
-	uv run mypy --strict fluxcode fluxprune rust/fluxcode_rs.pyi
+	uv run mypy --strict signewton rust/signewton_rs.pyi
 	uv run ty check
 	uv run pytest
 
 check-rust: ## Run Rust formatting, clippy, and pure-Rust core tests
-	cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test -p fluxcode_core
+	cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test -p signewton_codec
 
 fuzz-smoke: ## Run time-boxed Rust core and Python differential fuzzing smoke pass
-	cd rust && FLUXCODE_FUZZ_ITERS=1000 cargo test --release -p fluxcode_core --test roundtrip_and_fuzz
-	FLUXCODE_FUZZ_ITERS=400 uv run pytest tests/test_fuzz_diff.py -q
+	cd rust && SIGNEWTON_FUZZ_ITERS=1000 cargo test --release -p signewton_codec --test roundtrip_and_fuzz
+	SIGNEWTON_FUZZ_ITERS=400 uv run pytest tests/test_fuzz_diff.py -q

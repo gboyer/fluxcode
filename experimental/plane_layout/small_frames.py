@@ -25,11 +25,11 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fluxcode
+import signewton.codec
 from _series import planes, group_rows
 from _signals import DISCRETE, KINDS, discrete_minute, minute
 from corpus import configs, draw_signal
-from fluxcode import Params
+from signewton.codec import Params
 
 SHARE_BITS = range(9)  # columns: share of residuals >= 2^k
 
@@ -38,8 +38,8 @@ def row(x, params):
     sizes = []
     for layout in ("bit", "byte"):
         with planes(layout):  # flushed
-            sizes.append(len(fluxcode.encode(x, params)[0][0]))
-    r = group_rows(fluxcode.encode(x, params)[0][0]).residuals.astype(np.int32)
+            sizes.append(len(signewton.codec.encode(x, params)[0][0]))
+    r = group_rows(signewton.codec.encode(x, params)[0][0]).residuals.astype(np.int32)
     u = ((r << 1) ^ (r >> 15)) & 0xFFFF
     return sizes + [float(np.mean(u >= 2 ** k)) for k in SHARE_BITS]
 

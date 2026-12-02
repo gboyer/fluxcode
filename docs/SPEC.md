@@ -1,9 +1,9 @@
-# fluxcode Format Specification
+# signewton.codec Format Specification
 
-**fluxcode** is a self-describing binary format for storing `float64` numeric series in variable-sized blocks, with optional exact `int64` timestamps.
+**signewton.codec** is a self-describing binary format for storing `float64` numeric series in variable-sized blocks, with optional exact `int64` timestamps.
 
 - **Section 0** is an informative overview of the architecture and design rationale.
-- **Sections 1–8** are the normative specification, ordered to match the top-to-bottom decode pipeline in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py) so you can read the spec and the reference decoder side by side.
+- **Sections 1–8** are the normative specification, ordered to match the top-to-bottom decode pipeline in [signewton/codec/_reference_decoder.py](../signewton/codec/_reference_decoder.py) so you can read the spec and the reference decoder side by side.
 - [ENCODER.md](ENCODER.md) documents how the reference encoder selects grids, anchors, predictor orders, and error bounds.
 
 ---
@@ -44,7 +44,7 @@ UNCOMPRESSED BODY (columnar, across all blocks, §2)
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
-### Companion map to `fluxcode/_reference_decoder.py`
+### Companion map to `signewton/codec/_reference_decoder.py`
 
 | Spec section | Reference decoder function(s) |
 |---|---|
@@ -72,7 +72,7 @@ UNCOMPRESSED BODY (columnar, across all blocks, §2)
 
 ## 1. Block groups, header, and decompression
 
-*See `_parse_header_and_decompress` in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
+*See `_parse_header_and_decompress` in [signewton/codec/_reference_decoder.py](../signewton/codec/_reference_decoder.py).*
 
 A block group consists of an **uncompressed header** (8 bytes for an untagged group, 10 bytes for a tagged group) followed by **one Zstandard frame** containing the body. All multi-byte integers in the header and body are **little-endian**.
 
@@ -119,7 +119,7 @@ max_size     = num_series × 258 + layout_bytes + cols + max_p × (18 + 64 × ha
 
 ## 2. Uncompressed body layout and plane geometry
 
-*See `decode_detailed` (steps 1–2), `_parse_series_table`, `_read_col`, and `_unpack_planes` in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
+*See `decode_detailed` (steps 1–2), `_parse_series_table`, `_read_col`, and `_unpack_planes` in [signewton/codec/_reference_decoder.py](../signewton/codec/_reference_decoder.py).*
 
 ### 8-sample groups, padding, and plane-byte sums
 
@@ -192,7 +192,7 @@ body_size = table_bytes + 17 × num_blocks + 16 × P + 2 × P_codes
 
 ## 3. Per-block metadata and grid modes
 
-*See `_validate_metadata` in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
+*See `_validate_metadata` in [signewton/codec/_reference_decoder.py](../signewton/codec/_reference_decoder.py).*
 
 ### `block_flags` byte
 
@@ -230,7 +230,7 @@ Each on-grid sample is represented by a signed 16-bit **grid index** `q ∈ [-32
 
 ## 4. Sample exception codes and escaped values
 
-*See `decode_detailed` (steps 3–4) and `_unpack_planes` in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
+*See `decode_detailed` (steps 3–4) and `_unpack_planes` in [signewton/codec/_reference_decoder.py](../signewton/codec/_reference_decoder.py).*
 
 A block with `block_flags` bit 3 set codes individual samples off its quantization grid using a 2-bit code per sample:
 
@@ -262,7 +262,7 @@ sample_code_planes (for blocks with bit 3 set, 2 bit planes)
 
 ## 5. Residual unpacking, integration, and dequantization
 
-*See `decode_detailed` (step 4), `_unpack_planes`, and `_decode_block_values` in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
+*See `decode_detailed` (step 4), `_unpack_planes`, and `_decode_block_values` in [signewton/codec/_reference_decoder.py](../signewton/codec/_reference_decoder.py).*
 
 ### Unpacking `residual_planes`
 
@@ -358,7 +358,7 @@ After dequantizing `y[0..n_b - 1]`, if `block_flags` bit 3 is set, overlay the b
 
 ## 6. Time axis and `group_time_step`
 
-*See `_decode_times` and `decode_detailed` (step 5) in [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py).*
+*See `_decode_times` and `decode_detailed` (step 5) in [signewton/codec/_reference_decoder.py](../signewton/codec/_reference_decoder.py).*
 
 Timestamps are optional. When `time_unit = 0` in header flags (§1), the body omits all time fields and decodes with `times = None`.
 
@@ -513,7 +513,7 @@ A decoder conforms to this specification when it satisfies all five criteria:
 4. **Validation:** Rejects every condition listed in §7.
 5. **Time axis:** Decodes the worked example above byte-for-byte.
 
-See [fluxcode/_reference_decoder.py](../fluxcode/_reference_decoder.py) for the executable reference decoder, and [ENCODER.md §7](ENCODER.md#7-conformance-tests) for the reference encoder's conformance tests.
+See [signewton/codec/_reference_decoder.py](../signewton/codec/_reference_decoder.py) for the executable reference decoder, and [ENCODER.md §7](ENCODER.md#7-conformance-tests) for the reference encoder's conformance tests.
 
 ---
 

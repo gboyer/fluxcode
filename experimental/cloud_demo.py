@@ -26,8 +26,8 @@ from collections import defaultdict
 
 import numpy as np
 
-import fluxcode
-from fluxcode import Params, SeriesInput, TimeBlockSizing
+import signewton.codec
+from signewton.codec import Params, SeriesInput, TimeBlockSizing
 
 T0 = np.datetime64("2026-06-01T00:00:00", "ms")
 MS = np.timedelta64(1, "ms")
@@ -89,7 +89,7 @@ def make_edge_packets(
             i0 = int(np.searchsorted(times, lo, side="left"))
             i1 = int(np.searchsorted(times, hi, side="left"))
             batch[tag] = SeriesInput(vals[i0:i1], times[i0:i1], absolute_tolerance=tol)
-        packets.append(fluxcode.encode_tagged(batch, params, effort=2).payload)
+        packets.append(signewton.codec.encode_tagged(batch, params, effort=2).payload)
     return packets
 
 
@@ -133,7 +133,7 @@ class CloudStore:
 
     def ingest_transit_packet_lossless(self, packet: bytes, row_start_ms: int) -> dict[str, int]:
         """Fast-path ingest: lossless ``split_tagged`` into per-tag staging buffers."""
-        demuxed = fluxcode.split_tagged(packet, effort=2, keep_tag=True)
+        demuxed = signewton.codec.split_tagged(packet, effort=2, keep_tag=True)
         for tag, payload in demuxed.items():
             self.staging[(tag, row_start_ms)].append(payload)
         return {tag: len(p) for tag, p in demuxed.items()}
@@ -144,7 +144,7 @@ class CloudStore:
         for (tag, row_start_ms), packets in list(self.staging.items()):
             existing = self.get_row(tag, row_start_ms)
             chain = [existing, *packets] if existing is not None else packets
-            merged = fluxcode.concat(chain, effort=4)
+            merged = signewton.codec.concat(chain, effort=4)
             self.put_row(tag, row_start_ms, merged)
             total_bytes += len(merged)
             del self.staging[(tag, row_start_ms)]
@@ -161,10 +161,10 @@ class CloudStore:
         """Optional seal step: coalesce many tiny transit blocks into larger epoch-aligned blocks."""
         existing = self.get_row(tag, row_start_ms)
         assert existing is not None
-        dec = fluxcode.decode_group(existing)
+        dec = signewton.codec.decode_group(existing)
         assert dec.times is not None
-        sizes = fluxcode.time_block_sizes(dec.times, sizing)
-        repacked = fluxcode.encode_blocks(
+        sizes = signewton.codec.time_block_sizes(dec.times, sizing)
+        repacked = signewton.codec.encode_blocks(
             dec.values,
             sizes,
             params,
@@ -186,7 +186,7 @@ class CloudStore:
         row partitioning -> clip ranges to each [row_start, row_end) -> per-row upsert.
         """
         touched_rows: list[tuple[str, int]] = []
-        dec = fluxcode.decode_group(backfill_packet)
+        dec = signewton.codec.decode_group(backfill_packet)
         for tag, part in dec.series().items():
             assert part.times is not None
             if part.values.size == 0:
@@ -194,7 +194,7 @@ class CloudStore:
             # Compute contiguous_ranges BEFORE partitioning by storage row so a jittered
             # sample sitting right on a row boundary (e.g. 299.990s for a 300s row) is
             # still covered by the row's clipped delete_ranges.
-            full_ranges = fluxcode.contiguous_ranges(part.times).view(np.int64)
+            full_ranges = signewton.codec.contiguous_ranges(part.times).view(np.int64)
             ticks_ms = part.times.view(np.int64)
             min_row = self._row_start_ms(int(full_ranges[:, 0].min()))
             max_row = self._row_start_ms(int(full_ranges[:, 1].max() - 1))
@@ -225,12 +225,12 @@ class CloudStore:
                 if existing is None:
                     if r_vals.size == 0:
                         continue
-                    sizes = fluxcode.time_block_sizes(r_times)
-                    updated = fluxcode.encode_blocks(
+                    sizes = signewton.codec.time_block_sizes(r_times)
+                    updated = signewton.codec.encode_blocks(
                         r_vals, sizes, params, times=r_times, tag=tag, absolute_tolerance=tol
                     ).payload
                 else:
-                    updated = fluxcode.upsert(
+                    updated = signewton.codec.upsert(
                         existing,
                         r_vals,
                         r_times,
@@ -257,7 +257,7 @@ class CloudStore:
         ).fetchall()
         vals_out, times_out = [], []
         for row_start_ms, payload in rows:
-            dec = fluxcode.decode_group(bytes(payload))
+            dec = signewton.codec.decode_group(bytes(payload))
             assert dec.times is not None
             # Verify strict row isolation invariant
             if dec.times.size:
@@ -324,7 +324,7 @@ def main() -> None:
     t_backfill = T0 + (np.arange(boundary_s - 30, boundary_s + 30, dtype=np.int64) * 1000 + 18) * MS
     x_ti_fix = np.full(60, 77.77)
     x_pi_fix = np.full(60, 555.5)
-    backfill_pkt = fluxcode.encode_tagged(
+    backfill_pkt = signewton.codec.encode_tagged(
         {
             "PLANT1.U1.TI-101.PV": SeriesInput(x_ti_fix, t_backfill, absolute_tolerance=0.0),
             "PLANT1.U1.PI-202.PV": SeriesInput(x_pi_fix, t_backfill, absolute_tolerance=0.2),

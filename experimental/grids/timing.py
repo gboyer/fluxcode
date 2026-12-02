@@ -27,9 +27,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 
 import _fresh_numba_cache  # noqa: F401,E402  (before fluxcode)
 import numpy as np  # noqa: E402
-from fluxcode import Params, encode_group  # noqa: E402
-from fluxcode._format import BLOCK_FLAG_DECIMAL  # noqa: E402
-from fluxcode._group import encode_rows  # noqa: E402
+from signewton.codec import Params, encode_group  # noqa: E402
+from signewton.codec._format import BLOCK_FLAG_DECIMAL  # noqa: E402
+from signewton.codec._group import encode_rows  # noqa: E402
 from numba import njit  # noqa: E402
 
 from grids import BLOCK, SIZES, dataset  # noqa: E402

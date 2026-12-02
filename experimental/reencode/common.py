@@ -2,8 +2,8 @@
 
 import numpy as np
 
-import fluxcode
-from fluxcode import Params
+import signewton.codec
+from signewton.codec import Params
 
 
 def bound(x: np.ndarray, params: Params, tol: float = 0.0) -> float:
@@ -20,8 +20,8 @@ def fine_bound(x: np.ndarray, params: Params, tol: float = 0.0) -> float:
 
 
 def roundtrip(x: np.ndarray, params: Params, tol: float = 0.0) -> tuple[np.ndarray, int]:
-    r = fluxcode.encode_blocks(x, [x.shape[0]], params, absolute_tolerance=tol)
-    return fluxcode.decode_group(r.payload).values, len(r.payload)
+    r = signewton.codec.encode_blocks(x, [x.shape[0]], params, absolute_tolerance=tol)
+    return signewton.codec.decode_group(r.payload).values, len(r.payload)
 
 
 def families(rng: np.random.Generator):

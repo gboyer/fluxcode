@@ -13,8 +13,8 @@ from typing import NamedTuple
 import numpy as np
 import zstandard
 
-import fluxcode
-from fluxcode import Params, _args, _compress, _format, _group
+import signewton.codec
+from signewton.codec import Params, _args, _compress, _format, _group
 
 BLOCK_LEN = 1000
 PER_GROUP = 60  # the helpers assume 60 blocks of 1000 samples per group
@@ -532,8 +532,8 @@ def planes(layout: str):
         _compress._rust = real
 
 
-def encode_series(x, params=Params(), *, effort=fluxcode.DEFAULT_EFFORT):
-    encoded = fluxcode.encode(
+def encode_series(x, params=Params(), *, effort=signewton.codec.DEFAULT_EFFORT):
+    encoded = signewton.codec.encode(
         x, params, block_len=BLOCK_LEN, blocks_per_group=PER_GROUP, effort=effort
     )
     return encoded.payloads, encoded.block_min, encoded.block_max, encoded.block_mean
@@ -541,7 +541,9 @@ def encode_series(x, params=Params(), *, effort=fluxcode.DEFAULT_EFFORT):
 
 def decode_series(groups):
     """decode() of encode_series' block groups, joined back into one series."""
-    return np.concatenate([decoded.values for decoded in fluxcode.decode(groups)])
+    return np.concatenate(
+        [decoded.values for decoded in signewton.codec.decode(groups)]
+    )
 
 
 def flags_params(groups):

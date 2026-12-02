@@ -21,12 +21,12 @@ jobs:
       - run: uv sync --locked
       - run: uv run --locked pytest -rs
       # Rust formatting, clippy lints, and pure-Rust core unit tests (including SIMD vector paths)
-      - run: cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test -p fluxcode_core
+      - run: cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test -p signewton_codec
       - run: uv run ruff check
       - run: uv run ruff format --check
       # experimental/ is excluded from the lint config: still check it for syntax errors and undefined names
       - run: uv run ruff check --isolated --select E9,F63,F7,F82 experimental
-      # ...and run the parts that reach into fluxcode's private modules
+      # ...and run the parts that reach into signewton's private modules
       - run: uv run --locked --project experimental python experimental/smoke.py
-      - run: uv run mypy --strict fluxcode fluxprune rust/fluxcode_rs.pyi
+      - run: uv run mypy --strict signewton rust/signewton_rs.pyi
       - run: uv run ty check

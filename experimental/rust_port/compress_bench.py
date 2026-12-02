@@ -3,7 +3,7 @@
 """The optional Rust accelerator (rust/) against the Python compress path, on main's efforts.
 
 1. Block groups from the two paths, every effort and signal: byte-identical (when both link the same libzstd).
-2. Single-thread fluxcode.encode per signal at efforts 2, 4 (the default: best of both layouts, no block
+2. Single-thread signewton.codec.encode per signal at efforts 2, 4 (the default: best of both layouts, no block
    flush) and 5 (block flushes).
 3. Thread scaling at the same efforts: one minute-series per task, MiB/s of float64 input.
 
@@ -26,12 +26,12 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tests")]
-import fluxcode_rs
+import signewton_rs
 import zstandard
 from _signals import KINDS, discrete_minute, minute
 
-import fluxcode
-from fluxcode import Params, _group
+import signewton.codec
+from signewton.codec import Params, _group
 
 EFFORTS = (2, 4, 5)
 SIGNALS = KINDS + ["sensor-0.1"]
@@ -52,7 +52,7 @@ def best(f, reps):
 
 
 def use(rust):
-    _group._compress_group = fluxcode_rs.compress_group if rust else None
+    _group._compress_group = signewton_rs.compress_group if rust else None
 
 
 def power():
@@ -68,28 +68,28 @@ def main():
     ap.add_argument("--threads", default="1,4,8")
     a = ap.parse_args()
     data = {sig: series(sig, a.minutes) for sig in SIGNALS}
-    print(f"power: {power()}; libzstd: rust {fluxcode_rs.zstd_version()}, python-zstandard {zstandard.ZSTD_VERSION}\n")
+    print(f"power: {power()}; libzstd: rust {signewton_rs.zstd_version()}, python-zstandard {zstandard.ZSTD_VERSION}\n")
 
     print("## Block groups byte-identical, every effort 1-9 x every signal (1 minute each)\n")
     bad = 0
     for effort in range(1, 10):
         for x in data.values():
             use(False)
-            ref = fluxcode.encode(x[:60_000], Params(effort=effort)).groups
+            ref = signewton.codec.encode(x[:60_000], Params(effort=effort)).groups
             use(True)
-            bad += ref != fluxcode.encode(x[:60_000], Params(effort=effort)).groups
+            bad += ref != signewton.codec.encode(x[:60_000], Params(effort=effort)).groups
     print("all identical\n" if not bad else f"{bad} MISMATCHES\n")
 
     for effort in EFFORTS:
-        print(f"## fluxcode.encode, effort {effort}, single thread (best of {a.reps}; {a.minutes} min x 60k samples)\n")
+        print(f"## signewton.codec.encode, effort {effort}, single thread (best of {a.reps}; {a.minutes} min x 60k samples)\n")
         print("| signal | python | rust | speedup |")
         print("|---|---:|---:|---:|")
         for sig, x in data.items():
             res = []
             for rust in (False, True):
                 use(rust)
-                fluxcode.encode(x[:60_000], Params(effort=effort))
-                res.append(best(lambda: fluxcode.encode(x, Params(effort=effort)), a.reps) / len(x) * 1e9)
+                signewton.codec.encode(x[:60_000], Params(effort=effort))
+                res.append(best(lambda: signewton.codec.encode(x, Params(effort=effort)), a.reps) / len(x) * 1e9)
             print(f"| {sig} | {res[0]:.2f} ns/sample | {res[1]:.2f} ns/sample | {res[0] / res[1]:.2f}x |")
         print()
 
@@ -106,7 +106,7 @@ def main():
                 use(rust)
                 with ThreadPoolExecutor(nt) as ex:
                     def run():
-                        return list(ex.map(lambda t: fluxcode.encode(t, Params(effort=effort)), tasks))
+                        return list(ex.map(lambda t: signewton.codec.encode(t, Params(effort=effort)), tasks))
                     run()
                     res.append(mib / best(run, a.reps))
             print(f"| {effort} | {nt} | {res[0]:.0f} | {res[1]:.0f} | {res[1] / res[0]:.2f}x |")

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""Randomized block groups checked with fluxcode.verify: every guarantee of ENCODER §6 it checks,
+"""Randomized block groups checked with signewton.codec.verify: every guarantee of ENCODER §6 it checks,
 and that each block encodes as it would alone.
 
 Two fuzzers, each case drawing from its own generator seeded by (seed, case), so a failure
@@ -30,8 +30,8 @@ from typing import cast
 import numpy as np
 import pytest
 
-import fluxcode
-from fluxcode import Params, TimeUnit, verify
+import signewton.codec
+from signewton.codec import Params, TimeUnit, verify
 from tests._series import group_rows
 
 PARAMS: list[tuple[Params, float]] = [
@@ -107,7 +107,7 @@ def check_case(
     """The first failure of a block group (a verify check, "crash" or "not alone"), or None."""
     try:
         with np.errstate(all="ignore"):
-            result = fluxcode.encode_group(
+            result = signewton.codec.encode_group(
                 x, params, block_len=BLOCK_LEN, absolute_tolerance=absolute_tolerance
             )
             found = verify.encode_group(
@@ -143,7 +143,7 @@ def encodes_alone(
     together = group_rows(group)
     for block, start in enumerate(range(0, x.size, BLOCK_LEN)):
         alone = group_rows(
-            fluxcode.encode_group(
+            signewton.codec.encode_group(
                 x[start : start + BLOCK_LEN],
                 params,
                 block_len=BLOCK_LEN,
@@ -166,12 +166,12 @@ def encodes_alone(
 def target_fixed(x: np.ndarray, params: Params) -> bool:
     """Whether decoded data re-encode to themselves under a target (not guaranteed: §5.8)."""
     with np.errstate(all="ignore"):
-        y = fluxcode.decode_group(
-            fluxcode.encode_group(x, params, block_len=1000).payload
+        y = signewton.codec.decode_group(
+            signewton.codec.encode_group(x, params, block_len=1000).payload
         ).values
         return np.array_equal(
-            fluxcode.decode_group(
-                fluxcode.encode_group(y, params, block_len=1000).payload
+            signewton.codec.decode_group(
+                signewton.codec.encode_group(y, params, block_len=1000).payload
             ).values,
             y,
             equal_nan=True,
@@ -222,7 +222,7 @@ def check_timed_case(seed: int, case: int) -> tuple[str, str] | None:
         with np.errstate(all="ignore"):
             if rng.random() < 0.5:
                 block_len = int(rng.choice([1, 7, 64, BLOCK_LEN]))
-                result = fluxcode.encode_group(
+                result = signewton.codec.encode_group(
                     x,
                     params,
                     block_len=block_len,
@@ -248,11 +248,11 @@ def check_timed_case(seed: int, case: int) -> tuple[str, str] | None:
                     if found:
                         return step, cast(str, failure(found))
             else:
-                sizing = fluxcode.TimeBlockSizing(
+                sizing = signewton.codec.TimeBlockSizing(
                     preferred_size=int(rng.choice([16, 64, 256, 1000]))
                 )
-                sizes = fluxcode.time_block_sizes(ticks, sizing, time_unit=unit)
-                result = fluxcode.encode_blocks(
+                sizes = signewton.codec.time_block_sizes(ticks, sizing, time_unit=unit)
+                result = signewton.codec.encode_blocks(
                     x,
                     sizes,
                     params,
@@ -288,7 +288,7 @@ def random_update(
     rng: np.random.Generator, group: bytes, params: Params
 ) -> tuple[bytes, list[verify.Violation]]:
     """update of a group with times: a block replaced by new values at its times, or one appended."""
-    decoded = fluxcode.decode_group(group)
+    decoded = signewton.codec.decode_group(group)
     assert decoded.times is not None
     sizes = decoded.block_sizes
     offsets = np.concatenate([[0], np.cumsum(sizes)])
@@ -308,7 +308,7 @@ def random_update(
         block_ticks = last + np.cumsum(rng.integers(0, 1000, n)).astype(np.int64)
         values = rng.normal(size=n) * 10.0 ** rng.uniform(-10, 10)
     blocks, times = {block: values}, {block: block_ticks.view(decoded.times.dtype)}
-    result = fluxcode.update(group, blocks, params, times=times)
+    result = signewton.codec.update(group, blocks, params, times=times)
     return result.payload, verify.update(result, group, blocks, params, times=times)
 
 
@@ -318,10 +318,10 @@ def random_time_update(
     x: np.ndarray,
     params: Params,
     unit: TimeUnit,
-    sizing: fluxcode.TimeBlockSizing,
+    sizing: signewton.codec.TimeBlockSizing,
 ) -> tuple[bytes, list[verify.Violation]]:
     """upsert: an upsert, a range deletion, or both."""
-    decoded = fluxcode.decode_group(group)
+    decoded = signewton.codec.decode_group(group)
     assert decoded.times is not None
     stored = decoded.times.view(np.int64)
     exact = replace(params, time_error=0.0)
@@ -344,7 +344,7 @@ def random_time_update(
         ranges = (int(a), int(b) + int(rng.integers(0, 2)))
         if rng.random() < 0.5:
             new_ticks, values = new_ticks[:0], values[:0]
-    result = fluxcode.upsert(
+    result = signewton.codec.upsert(
         group,
         values,
         new_ticks,
@@ -410,7 +410,7 @@ def check_decimal_case(seed: int, case: int) -> str | None:
     step = "encode"
     try:
         if rng.random() < 0.5:
-            result = fluxcode.encode_group(x, params, block_len=BLOCK_LEN)
+            result = signewton.codec.encode_group(x, params, block_len=BLOCK_LEN)
             found = verify.encode_group(
                 result, x, params, block_len=BLOCK_LEN, decimals=decimals
             )
@@ -418,17 +418,17 @@ def check_decimal_case(seed: int, case: int) -> str | None:
                 step = "update"
                 block = int(rng.integers(0, -(-n // BLOCK_LEN) + 1))
                 blocks = {block: draw(int(rng.choice(LENGTHS)))}
-                updated = fluxcode.update(result.payload, blocks, params)
+                updated = signewton.codec.update(result.payload, blocks, params)
                 found = verify.update(
                     updated, result.payload, blocks, params, decimals=decimals
                 )
         else:
             ticks = np.arange(n, dtype=np.int64)
-            sizing = fluxcode.TimeBlockSizing(
+            sizing = signewton.codec.TimeBlockSizing(
                 preferred_durations=(np.timedelta64(1000, "s"),), preferred_size=1000
             )
-            sizes = fluxcode.time_block_sizes(ticks, sizing, time_unit="s")
-            result = fluxcode.encode_blocks(
+            sizes = signewton.codec.time_block_sizes(ticks, sizing, time_unit="s")
+            result = signewton.codec.encode_blocks(
                 x, sizes, params, times=ticks, time_unit="s"
             )
             found = verify.encode_blocks(
@@ -440,7 +440,7 @@ def check_decimal_case(seed: int, case: int) -> str | None:
                     rng.integers(0, n + 1000, int(rng.choice(LENGTHS)))
                 ).astype(np.int64)
                 new = draw(new_ticks.size)
-                updated = fluxcode.upsert(
+                updated = signewton.codec.upsert(
                     result.payload,
                     new,
                     new_ticks,

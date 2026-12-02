@@ -3,7 +3,7 @@ time blocks in one day group."""
 import numpy as np
 import corpus  # noqa: F401  (sys.path)
 import harness as H  # noqa: F401
-import fluxcode
+import signewton.codec
 from tslab.common import historian as hist
 from tslab.prune import signals
 
@@ -16,13 +16,13 @@ for tag in hist.TAGS:
         x, idx = hist.tag_day(tag, day)
         v = x[idx]
         t = (hist.DAY_START_NS + idx.astype(np.int64) * hist.SECOND_NS).astype("datetime64[ns]")
-        g1, *_ = fluxcode.encode_time_blocks(v, t, start_time=np.datetime64(hist.DAY_START_NS, "ns"),
+        g1, *_ = signewton.codec.encode_time_blocks(v, t, start_time=np.datetime64(hist.DAY_START_NS, "ns"),
                                              block_duration=np.timedelta64(3600, "s"))
         # values alone, same block sizes
-        sizes = fluxcode.decode_group(g1).block_sizes
-        gc, *_ = fluxcode.encode_time_blocks(np.zeros(len(v)), t, start_time=np.datetime64(hist.DAY_START_NS, "ns"),
+        sizes = signewton.codec.decode_group(g1).block_sizes
+        gc, *_ = signewton.codec.encode_time_blocks(np.zeros(len(v)), t, start_time=np.datetime64(hist.DAY_START_NS, "ns"),
                                              block_duration=np.timedelta64(3600, "s"))
-        gz = fluxcode.encode_blocks(np.zeros(len(v)), sizes).group
+        gz = signewton.codec.encode_blocks(np.zeros(len(v)), sizes).group
         tot_v += len(g1) - (len(gc) - len(gz)); tot_t += len(g1); pts += len(v)
         Hg = H.entropy_bits(np.diff(idx))
         tot_h = locals().get("tot_h", 0) + Hg

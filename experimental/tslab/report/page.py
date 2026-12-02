@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 from tslab.report.order import assert_data
 
 plt.rcParams["svg.fonttype"] = "none"  # text stays text: smaller and crisper than PNG
-plt.rcParams["svg.hashsalt"] = "fluxcode"  # byte-deterministic SVG clip-path IDs
+plt.rcParams["svg.hashsalt"] = "signewton.codec"  # byte-deterministic SVG clip-path IDs
 
 SITE_NAV = [
     ("overview", "Overview", "index.html"),

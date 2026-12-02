@@ -1,4 +1,4 @@
-import numpy as np, fluxcode
+import numpy as np, signewton.codec
 from escapes import encode_with_escapes
 rng = np.random.default_rng(3); n = 120_000
 base = 5 + 0.3 * np.sin(np.arange(n) / 3000) + rng.normal(0, 0.002, n)
@@ -8,8 +8,8 @@ y = base.copy(); starts = rng.choice(n - 20, 6, replace=False); idx = np.concate
 dec = np.round(base * 100) / 100; y = dec.copy(); idx = rng.choice(n, 40, replace=False); y[idx] = -99999.0; cases["0.01 decimals + code"] = (y, idx)
 noisy = 5 + rng.normal(0, 2.0, n); y = noisy.copy(); idx = rng.choice(n, 40, replace=False); y[idx] = 500.0; cases["noisy (σ 2) + spikes to 500"] = (y, idx)
 for name, (y, idx) in cases.items():
-    g0 = [fluxcode.encode_group(y[s:s + 60000]).group for s in range(0, n, 60000)]
-    d0 = np.concatenate([fluxcode.decode_group(g).values for g in g0])
+    g0 = [signewton.codec.encode_group(y[s:s + 60000]).group for s in range(0, n, 60000)]
+    d0 = np.concatenate([signewton.codec.decode_group(g).values for g in g0])
     size, d1, k = encode_with_escapes(y)
     mask = np.ones(n, bool); mask[idx] = False
     hit = np.unique(idx // 1000)

@@ -18,11 +18,11 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
-import fluxcode
+import signewton.codec
 from corpus import configs, draw_signal, residuals
 from _series import planes as forced_layout
 from flush_blocks import reflush
-from fluxcode import Params, _compress, _format, _group
+from signewton.codec import Params, _compress, _format, _group
 
 EVERY = (1, 4, 8)
 
@@ -44,7 +44,7 @@ def row(x, mx=16, nf=0.25):
     groups = {}
     for m in ("bit", "byte"):
         with forced_layout(m, flush=False):
-            groups[m] = fluxcode.encode(x, Params(max_quantize_bits=mx, noise_floor_sigma=nf))[0][0]
+            groups[m] = signewton.codec.encode(x, Params(max_quantize_bits=mx, noise_floor_sigma=nf))[0][0]
     sizes = {m: [pooled(groups[m])] + [len(reflush(groups[m], e)) for e in EVERY] + [len(dense(groups[m]))] for m in groups}
     parsed = _group.decompress(groups["bit"])
     start = _format.residual_start(parsed.header.num_blocks, parsed.has_time)

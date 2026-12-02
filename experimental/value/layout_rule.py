@@ -4,7 +4,7 @@ import sys
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import corpus, harness as H
-from fluxcode import _compress
+from signewton.codec import _compress
 sys.path.insert(0, str(H.ROOT / 'tests'))
 from _series import planes
 

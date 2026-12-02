@@ -1,0 +1,16 @@
+[package]
+name = "signewton_rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "signewton_rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+signewton_codec = { path = "../signewton-codec" }
+pyo3 = { version = "0.29", features = ["extension-module", "abi3-py310"] }
+numpy = "0.29"
+zstd-safe = { version = "7", default-features = false, features = ["std"] }

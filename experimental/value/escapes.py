@@ -6,8 +6,8 @@ Escaped samples are held (previous kept value) for encoding; payloads charged at
 import math, sys
 import numpy as np
 import corpus, harness as H
-import fluxcode
-from fluxcode import _encoder, _noise
+import signewton.codec
+from signewton.codec import _encoder, _noise
 
 def escapes_for(block, f=0.25):
     n = len(block); lo, hi = block.min(), block.max(); rng = hi - lo
@@ -47,8 +47,8 @@ def encode_with_escapes(x, bl=1000):
         for i in idx:
             held[i] = held[i - 1] if i > b else x[b:b + bl][~e][0]
         mask[idx] = True; n_esc += len(idx)
-    groups = [fluxcode.encode_group(held[s:s + 60000], block_len=bl).group for s in range(0, len(x), 60000)]
-    y = np.concatenate([fluxcode.decode_group(g).values for g in groups])
+    groups = [signewton.codec.encode_group(held[s:s + 60000], block_len=bl).group for s in range(0, len(x), 60000)]
+    y = np.concatenate([signewton.codec.decode_group(g).values for g in groups])
     y[mask] = x[mask]  # exact (as the payload would round them to the old step: tiny)
     return sum(map(len, groups)) + 3 * n_esc, y, n_esc
 
@@ -58,8 +58,8 @@ if __name__ == "__main__":
     glitch = rng.choice(n, 40, replace=False)
     for code in (-9999.0, 1e6, 0.0):
         y = x.copy(); y[glitch] = code
-        base = [fluxcode.encode_group(y[s:s + 60000]).group for s in range(0, n, 60000)]
-        d0 = np.concatenate([fluxcode.decode_group(g).values for g in base])
+        base = [signewton.codec.encode_group(y[s:s + 60000]).group for s in range(0, n, 60000)]
+        d0 = np.concatenate([signewton.codec.decode_group(g).values for g in base])
         size, d1, k = encode_with_escapes(y)
         e0 = np.abs(d0 - y); e1 = np.abs(d1 - y)
         hit = np.unique(glitch // 1000)
@@ -69,6 +69,6 @@ if __name__ == "__main__":
     for set_name, name, xs, bl, bpg in corpus.corpus(["fast", "slow", "synth"]):
         size, _, k = encode_with_escapes(xs, bl)
         if k:
-            base = sum(len(fluxcode.encode_group(p, block_len=bl).group) for p, _ in H.groups_of(xs, bl, bpg))
+            base = sum(len(signewton.codec.encode_group(p, block_len=bl).group) for p, _ in H.groups_of(xs, bl, bpg))
             print(f"  {set_name} {name}: {k} escaped, size {100*(size/base-1):+.1f}%")
     print("corpus done")

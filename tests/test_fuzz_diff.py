@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
 """Differential fuzzer comparing the production Rust codec (`fluxcode`) against the
-independent pure-Python reference decoder (`fluxcode._reference_decoder`) and
-post-hoc verifier (`fluxcode.verify`) across randomized signals, parameters, updates,
+independent pure-Python reference decoder (`signewton.codec._reference_decoder`) and
+post-hoc verifier (`signewton.codec.verify`) across randomized signals, parameters, updates,
 time blocks, and corrupt payloads.
 
 Scales via environment variables:
-- `FLUXCODE_FUZZ_ITERS` (default `100`): randomized iterations per test.
-- `FLUXCODE_FUZZ_SEED` (default `20261127`): base seed for deterministic NumPy RNG streams.
+- `SIGNEWTON_FUZZ_ITERS` (default `100`): randomized iterations per test.
+- `SIGNEWTON_FUZZ_SEED` (default `20261127`): base seed for deterministic NumPy RNG streams.
 """
 
 from __future__ import annotations
@@ -17,16 +17,16 @@ import os
 import numpy as np
 import zstandard
 
-import fluxcode
-from fluxcode import Params, _format, verify
-from fluxcode._reference_decoder import decode_group as ref_decode_group
+import signewton.codec
+from signewton.codec import Params, _format, verify
+from signewton.codec._reference_decoder import decode_group as ref_decode_group
 
 _DCTX = zstandard.ZstdDecompressor()
 _CCTX = zstandard.ZstdCompressor(level=1)
 
 
 def _fuzz_iters() -> int:
-    raw = os.environ.get("FLUXCODE_FUZZ_ITERS")
+    raw = os.environ.get("SIGNEWTON_FUZZ_ITERS")
     if raw is not None:
         val = int(raw)
         if val > 0:
@@ -35,7 +35,7 @@ def _fuzz_iters() -> int:
 
 
 def _fuzz_seed() -> int:
-    raw = os.environ.get("FLUXCODE_FUZZ_SEED")
+    raw = os.environ.get("SIGNEWTON_FUZZ_SEED")
     return int(raw) if raw is not None else 20261127
 
 
@@ -58,7 +58,7 @@ def _assert_values_bit_identical(a: np.ndarray, b: np.ndarray, ctx: str) -> None
 
 
 def _assert_decode_matches_reference(payload: bytes, ctx: str) -> None:
-    rs_dec = fluxcode.decode_group(payload)
+    rs_dec = signewton.codec.decode_group(payload)
     ref_dec = ref_decode_group(payload)
     _assert_values_bit_identical(rs_dec.values, ref_dec.values, f"{ctx} decoded values")
     np.testing.assert_array_equal(rs_dec.block_sizes, ref_dec.block_sizes, err_msg=ctx)
@@ -239,7 +239,7 @@ def test_fuzz_diff_encode():
         times = _gen_times(rng, samples.size) if timed else None
         params, abs_tol, effort = _gen_params(rng, allow_time_error=timed)
 
-        enc = fluxcode.encode_blocks(
+        enc = signewton.codec.encode_blocks(
             samples,
             sizes,
             params,
@@ -271,7 +271,7 @@ def test_fuzz_diff_updates():
                 else np.empty(0, dtype=np.float64)
             )
             params, abs_tol, effort = _gen_params(rng, allow_time_error=False)
-            base = fluxcode.encode_blocks(
+            base = signewton.codec.encode_blocks(
                 samples, sizes, params, absolute_tolerance=abs_tol, effort=effort
             ).payload
             target = int(rng.integers(0, len(sizes)))
@@ -280,7 +280,7 @@ def test_fuzz_diff_updates():
                 rep[len(sizes) + int(rng.integers(0, 2))] = _gen_block(
                     rng, int(rng.integers(1, 50))
                 )
-            upd = fluxcode.update(
+            upd = signewton.codec.update(
                 base, rep, params, absolute_tolerance=abs_tol, effort=effort
             )
             _assert_decode_matches_reference(upd.payload, f"untimed update iter={i}")
@@ -301,7 +301,7 @@ def test_fuzz_diff_updates():
                 "timedelta64[us]"
             )
             params, abs_tol, effort = _gen_params(rng, allow_time_error=True)
-            enc = fluxcode.encode_blocks(
+            enc = signewton.codec.encode_blocks(
                 samples,
                 sizes,
                 params,
@@ -309,14 +309,14 @@ def test_fuzz_diff_updates():
                 absolute_tolerance=abs_tol,
                 effort=effort,
             )
-            before_times = fluxcode.decode_group(enc.payload).times
+            before_times = signewton.codec.decode_group(enc.payload).times
             assert before_times is not None
             offsets = np.cumsum([0, *sizes])
             target = int(rng.integers(0, len(sizes)))
             t_slice = before_times[offsets[target] : offsets[target + 1]]
             rep_vals = {target: _gen_block(rng, len(t_slice))}
             rep_times = {target: t_slice}
-            upd = fluxcode.update(
+            upd = signewton.codec.update(
                 enc.payload,
                 rep_vals,
                 params,
@@ -339,7 +339,7 @@ def test_fuzz_diff_updates():
         else:
             # encode_blocks + upsert (with sizing and delete_ranges).
             start = np.datetime64("2026-01-01", "ms")
-            sizing = fluxcode.TimeBlockSizing(
+            sizing = signewton.codec.TimeBlockSizing(
                 preferred_durations=(np.timedelta64(1, "s"),), preferred_size=20
             )
             ticks_list: list[np.ndarray] = []
@@ -352,9 +352,9 @@ def test_fuzz_diff_updates():
                 vals_list.append(_gen_block(rng, cnt))
             times = start + np.concatenate(ticks_list).astype("timedelta64[ms]")
             vals = np.concatenate(vals_list)
-            sizes = fluxcode.time_block_sizes(times, sizing)
+            sizes = signewton.codec.time_block_sizes(times, sizing)
             params, abs_tol, effort = _gen_params(rng, allow_time_error=True)
-            enc = fluxcode.encode_blocks(
+            enc = signewton.codec.encode_blocks(
                 vals,
                 sizes,
                 params,
@@ -385,7 +385,7 @@ def test_fuzz_diff_updates():
                     start + np.timedelta64(2500, "ms"),
                 )
             ]
-            upd = fluxcode.upsert(
+            upd = signewton.codec.upsert(
                 enc.payload,
                 up_vals,
                 up_ticks,
@@ -429,15 +429,19 @@ def test_fuzz_diff_corrupt_payloads():
     times = start + np.arange(20, dtype=np.int64).astype("timedelta64[ms]")
 
     corpus = [
-        fluxcode.encode_blocks(
+        signewton.codec.encode_blocks(
             np.array([1.0, np.nan, -9999.0, 4.0, 5.0, 6.0]), [6]
         ).payload,
-        fluxcode.encode_group(np.arange(20.0), block_len=10, times=times).payload,
-        fluxcode.encode_blocks(np.empty(0), []).payload,
-        fluxcode.encode_tagged(
+        signewton.codec.encode_group(
+            np.arange(20.0), block_len=10, times=times
+        ).payload,
+        signewton.codec.encode_blocks(np.empty(0), []).payload,
+        signewton.codec.encode_tagged(
             {
-                "A": fluxcode.SeriesInput(np.arange(10.0), times[:10], [4, 6]),
-                "B": fluxcode.SeriesInput(np.arange(10.0) * 2.0, times[10:], [0, 10]),
+                "A": signewton.codec.SeriesInput(np.arange(10.0), times[:10], [4, 6]),
+                "B": signewton.codec.SeriesInput(
+                    np.arange(10.0) * 2.0, times[10:], [0, 10]
+                ),
             },
             order="input",
         ).payload,
@@ -470,7 +474,7 @@ def test_fuzz_diff_corrupt_payloads():
                     body[int(rng.integers(0, len(body)))] = int(rng.integers(0, 256))
             payload = bytes(hdr) + _CCTX.compress(bytes(body))
 
-        rs_kind, rs_res = _run_decode(fluxcode.decode_group, payload)
+        rs_kind, rs_res = _run_decode(signewton.codec.decode_group, payload)
         ref_kind, ref_res = _run_decode(ref_decode_group, payload)
 
         rs_ok = rs_kind == "ok"
@@ -502,7 +506,7 @@ def test_fuzz_diff_tagged():
     for i in range(iters):
         num_series = int(rng.integers(1, 7))
         unit = str(rng.choice(["s", "ms", "us", "ns"]))
-        inputs: dict[str, fluxcode.SeriesInput] = {}
+        inputs: dict[str, signewton.codec.SeriesInput] = {}
         for s in range(num_series):
             tag = f"U{s % 3}.T{s}"
             n_blocks = int(rng.integers(0, 4))
@@ -518,26 +522,26 @@ def test_fuzz_diff_tagged():
                 if rng.random() < 0.7
                 else float(rng.choice([1e-4, 0.01, 0.05, 0.5]))
             )
-            inputs[tag] = fluxcode.SeriesInput(
+            inputs[tag] = signewton.codec.SeriesInput(
                 vals, t, blk_sizes, absolute_tolerance=tol
             )
         params, _, effort = _gen_params(rng, allow_time_error=True)
         order = orders[i % len(orders)]
-        enc = fluxcode.encode_tagged(
+        enc = signewton.codec.encode_tagged(
             inputs,
             params,
             effort=effort,
             order=order,  # type: ignore[arg-type]
         )
         _assert_decode_matches_reference(enc.payload, f"tagged iter={i} order={order}")
-        dec = fluxcode.decode_group(enc.payload)
+        dec = signewton.codec.decode_group(enc.payload)
         ref = ref_decode_group(enc.payload)
         assert dec.series() == ref.series()
         # Every series in a tagged group must decode bit-for-bit like encoding it alone.
         split = dec.series()
         for tag, item in inputs.items():
             assert item.block_sizes is not None
-            alone_enc = fluxcode.encode_blocks(
+            alone_enc = signewton.codec.encode_blocks(
                 item.values,
                 item.block_sizes,
                 params,
@@ -545,7 +549,7 @@ def test_fuzz_diff_tagged():
                 absolute_tolerance=item.absolute_tolerance,
                 effort=effort,
             )
-            alone_dec = fluxcode.decode_group(alone_enc.payload)
+            alone_dec = signewton.codec.decode_group(alone_enc.payload)
             _assert_values_bit_identical(
                 split[tag].values,
                 alone_dec.values,
@@ -571,16 +575,16 @@ def _time_corruptions() -> list[tuple[str, bytes, bool]]:
     quotient overflows. Splicing (upsert, concat) must reject the regular-block cases: it reads
     those fields itself (it once overflowed i128 there, carrying corrupt blocks over)."""
     start = np.datetime64("2026-01-01", "ms")
-    regular = fluxcode.encode_blocks(
+    regular = signewton.codec.encode_blocks(
         np.arange(40.0), [20, 20], times=start + np.arange(40) * np.timedelta64(1, "ms")
     ).payload
-    stepped = fluxcode.encode_blocks(
+    stepped = signewton.codec.encode_blocks(
         np.arange(40.0),
         [20, 20],
         times=start + np.arange(40) * np.timedelta64(10, "ms"),
     ).payload
     jitter = np.cumsum(np.r_[0, np.random.default_rng(0).integers(1, 4, 39)])
-    irregular = fluxcode.encode_blocks(
+    irregular = signewton.codec.encode_blocks(
         np.arange(40.0), [20, 20], times=start + jitter * np.timedelta64(1, "ms")
     ).payload
     out = []
@@ -606,7 +610,7 @@ def _time_corruptions() -> list[tuple[str, bytes, bool]]:
 
 def test_corrupt_time_metadata_is_rejected_everywhere():
     for name, payload, splice_must_reject in _time_corruptions():
-        rs_kind, rs_res = _run_decode(fluxcode.decode_group, payload)
+        rs_kind, rs_res = _run_decode(signewton.codec.decode_group, payload)
         ref_kind, ref_res = _run_decode(ref_decode_group, payload)
         assert (rs_kind, ref_kind) == ("ValueError", "ValueError"), (
             name,
@@ -618,14 +622,14 @@ def test_corrupt_time_metadata_is_rejected_everywhere():
         for op in ("upsert", "concat"):
             try:
                 if op == "upsert":
-                    out = fluxcode.upsert(payload, [1.5], new_t).payload
+                    out = signewton.codec.upsert(payload, [1.5], new_t).payload
                 else:
-                    out = fluxcode.concat([payload])
+                    out = signewton.codec.concat([payload])
             except ValueError:
                 continue
             assert not splice_must_reject, f"{name}: {op} accepted a corrupt group"
             # Carried over verbatim, the corruption must still be caught on decode.
-            assert _run_decode(fluxcode.decode_group, out)[0] == "ValueError", (
+            assert _run_decode(signewton.codec.decode_group, out)[0] == "ValueError", (
                 name,
                 op,
             )

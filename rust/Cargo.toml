@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/fluxcode-core",
-    "crates/fluxcode-py",
+    "crates/signewton-codec",
+    "crates/signewton-py",
 ]
 exclude = ["fuzz"]
 

@@ -3,9 +3,9 @@ test then escape anything? (quarter build installed)"""
 import sys
 import numpy as np
 sys.path.insert(0, "experimental/value")
-import fluxcode
-from fluxcode import Params
-from fluxcode import _verify_decode as vd
+import signewton.codec
+from signewton.codec import Params
+from signewton.codec import _verify_decode as vd
 from corpus import corpus
 
 def quarter(x):
@@ -28,7 +28,7 @@ for name, blocks in sets.items():
     for b in blocks:
         if b[np.isfinite(b)].size < 16:
             continue
-        esc = vd.decode(fluxcode.encode_blocks(b, [len(b)], Params()).payload).escaped_samples
+        esc = vd.decode(signewton.codec.encode_blocks(b, [len(b)], Params()).payload).escaped_samples
         esc_finite = (esc & np.isfinite(b)).any()
         if not quarter(b):
             c["ruled out"] += 1; assert not esc_finite

@@ -5,7 +5,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from scipy.stats import norm
 import corpus, harness as H
-from fluxcode import _compress
+from signewton.codec import _compress
 
 def bits_gauss(r):
     s = max(np.std(r), 0.3)

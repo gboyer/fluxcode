@@ -3,7 +3,7 @@ shapes (with 1e-6 relative noise), by block length."""
 import math
 import numpy as np
 import harness as H  # noqa: F401
-from fluxcode import _noise, _encoder
+from signewton.codec import _noise, _encoder
 
 rng = np.random.default_rng(9)
 def stats(make, n, trials=500):

@@ -9,7 +9,7 @@ import numpy as np
 
 import corpus
 import harness as H
-import fluxcode
+import signewton.codec
 
 SHARES = (0.0, 1e-4, 1e-3, 1e-2)
 
@@ -20,12 +20,12 @@ def run(item):
     span = float(np.ptp(finite)) if finite.size else 0.0
     out = []
     for share in SHARES:
-        params = fluxcode.Params(tolerance=share * span)
+        params = signewton.codec.Params(tolerance=share * span)
         nbytes, worst = 0, 0.0
         for part, _ in H.groups_of(x, block_len, bpg):
-            g = fluxcode.encode_group(part, params, block_len=block_len).group
+            g = signewton.codec.encode_group(part, params, block_len=block_len).group
             nbytes += len(g)
-            y = fluxcode.decode_group(g).values
+            y = signewton.codec.decode_group(g).values
             ok = np.isfinite(part)
             if ok.any():
                 worst = max(worst, float(np.abs(y[ok] - part[ok]).max()))

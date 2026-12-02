@@ -20,24 +20,24 @@ import time
 
 import numpy as np
 
-import fluxcode
+import signewton.codec
 from tests._signals import discrete_minute, minute
 
 START = np.datetime64("2026-01-01T00:00", "ms")
-SECOND_SIZING = fluxcode.TimeBlockSizing(
+SECOND_SIZING = signewton.codec.TimeBlockSizing(
     preferred_durations=(np.timedelta64(1, "s"),), preferred_size=1000
 )
 
 
 def encode_seconds(x, t):
     """encode_blocks in one-second epoch-aligned blocks."""
-    sizes = fluxcode.time_block_sizes(t, SECOND_SIZING)
-    return fluxcode.encode_blocks(x, sizes, times=t).payload
+    sizes = signewton.codec.time_block_sizes(t, SECOND_SIZING)
+    return signewton.codec.encode_blocks(x, sizes, times=t).payload
 
 
 def update_seconds(group, x, t, delete_range=None):
     """upsert into a block group made by encode_seconds."""
-    return fluxcode.upsert(
+    return signewton.codec.upsert(
         group, x, t, delete_ranges=delete_range, block_sizing=SECOND_SIZING
     )
 
@@ -61,19 +61,22 @@ def rows(name, x, reps):
     t = START + np.arange(60_000) * np.timedelta64(
         1, "ms"
     )  # 1 kHz: one-second blocks of 1000
-    group = fluxcode.encode_group(x, block_len=1000).payload
-    timed = fluxcode.encode_group(x, times=t, block_len=1000).payload
+    group = signewton.codec.encode_group(x, block_len=1000).payload
+    timed = signewton.codec.encode_group(x, times=t, block_len=1000).payload
     block = x[17_000:18_000][::-1].copy()
-    encode = median_us(lambda: fluxcode.encode_group(x, block_len=1000), reps)
+    encode = median_us(lambda: signewton.codec.encode_group(x, block_len=1000), reps)
     encode_t = median_us(
-        lambda: fluxcode.encode_group(x, times=t, block_len=1000), reps
+        lambda: signewton.codec.encode_group(x, times=t, block_len=1000), reps
     )
-    one = median_us(lambda: fluxcode.update(group, {17: block}), reps)
+    one = median_us(lambda: signewton.codec.update(group, {17: block}), reps)
     one_t = median_us(
-        lambda: fluxcode.update(timed, {17: block}, times={17: t[17_000:18_000]}), reps
+        lambda: signewton.codec.update(
+            timed, {17: block}, times={17: t[17_000:18_000]}
+        ),
+        reps,
     )
     append_t = median_us(
-        lambda: fluxcode.update(
+        lambda: signewton.codec.update(
             timed, {60: block}, times={60: t[-1] + 1 + np.arange(1000)}
         ),
         reps,

@@ -13,15 +13,15 @@
 
 #![no_main]
 
-use fluxcode_core::compress::ResidualLayout;
-use fluxcode_core::decoder::decode_group;
-use fluxcode_core::encoder::EncodeParams;
-use fluxcode_core::format::{GROUP_FLAG_SERIES, HEADER_BYTES, SERIES_HEADER_BYTES};
-use fluxcode_core::grids::{GRIDS_BINARY, GRIDS_DECIMAL, GRIDS_RATIONAL, NO_FLOOR_EXP};
-use fluxcode_core::group::{encode_group, update_group, upsert_group, BlockSizing};
+use signewton_codec::compress::ResidualLayout;
+use signewton_codec::decoder::decode_group;
+use signewton_codec::encoder::EncodeParams;
+use signewton_codec::format::{GROUP_FLAG_SERIES, HEADER_BYTES, SERIES_HEADER_BYTES};
+use signewton_codec::grids::{GRIDS_BINARY, GRIDS_DECIMAL, GRIDS_RATIONAL, NO_FLOOR_EXP};
+use signewton_codec::group::{encode_group, update_group, upsert_group, BlockSizing};
 use libfuzzer_sys::fuzz_target;
 
-#[path = "../../crates/fluxcode-core/tests/common/guarantees.rs"]
+#[path = "../../crates/signewton-codec/tests/common/guarantees.rs"]
 mod guarantees;
 
 const MAX_INIT_BLOCKS: usize = 6;

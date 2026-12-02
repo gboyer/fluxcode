@@ -10,9 +10,9 @@ import numpy as np
 sys.path.insert(0, "value")
 from corpus import corpus  # noqa: E402
 
-import fluxcode  # noqa: E402
-from fluxcode import Params  # noqa: E402
-from fluxcode import _verify_decode as vd  # noqa: E402
+import signewton.codec  # noqa: E402
+from signewton.codec import Params  # noqa: E402
+from signewton.codec import _verify_decode as vd  # noqa: E402
 
 c = collections.Counter()
 for _s, name, x, bl, _b in corpus():
@@ -21,8 +21,8 @@ for _s, name, x, bl, _b in corpus():
         f = blk[np.isfinite(blk)]
         if f.size < 2 or np.ptp(f) == 0:
             continue
-        d = vd.decode(fluxcode.encode_blocks(blk, [len(blk)], Params()).payload)
-        n0 = vd.decode(fluxcode.encode_blocks(blk, [len(blk)], Params(noise_floor_sigma=0)).payload)
+        d = vd.decode(signewton.codec.encode_blocks(blk, [len(blk)], Params()).payload)
+        n0 = vd.decode(signewton.codec.encode_blocks(blk, [len(blk)], Params(noise_floor_sigma=0)).payload)
         if d.flags[0] & 0x44:
             c["decimal/scaled grid"] += 1
             continue

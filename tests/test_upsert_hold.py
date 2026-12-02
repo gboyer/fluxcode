@@ -8,24 +8,24 @@ it, or at a re-decision."""
 import numpy as np
 import pytest
 
-import fluxcode
-from fluxcode import Params, verify
-from fluxcode import _verify_decode as vd
-from fluxcode._format import BLOCK_FLAG_DECIMAL
+import signewton.codec
+from signewton.codec import Params, verify
+from signewton.codec import _verify_decode as vd
+from signewton.codec._format import BLOCK_FLAG_DECIMAL
 
 SP = 1000
 
 
 def timed_block(x, params, tol=0.0):
     t = np.arange(len(x), dtype=np.int64) * SP
-    g = fluxcode.encode_blocks(
+    g = signewton.codec.encode_blocks(
         x, [len(x)], params, times=t, time_unit="ms", absolute_tolerance=tol
     ).payload
     return g, t
 
 
 def upsert_checked(g, values, ticks, params, tol=0.0, block_sizing=65_535):
-    result = fluxcode.upsert(
+    result = signewton.codec.upsert(
         g,
         values,
         ticks,
@@ -50,7 +50,9 @@ def ticks_of(g):
 
 
 def kept(g_new, t0):
-    return fluxcode.decode_group(g_new).values[np.searchsorted(ticks_of(g_new), t0)]
+    return signewton.codec.decode_group(g_new).values[
+        np.searchsorted(ticks_of(g_new), t0)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -81,7 +83,7 @@ def test_held_grid_keeps_kept_samples(x, params, tol):
     """Upserting a sample onto the block (a copy of a decoded value) keeps every stored sample
     bit for bit; re-deciding the grid (main before holding) moved all of them every time."""
     g, t0 = timed_block(x, params, tol)
-    before = fluxcode.decode_group(g).values
+    before = signewton.codec.decode_group(g).values
     for i in range(len(x) - 1):
         g2 = upsert_checked(g, [before[i]], t0[i : i + 1] + 1, params, tol)
         np.testing.assert_array_equal(kept(g2, t0), before)
@@ -127,14 +129,14 @@ def test_power_of_two_growth_redecides(added, redecided):
     new_t = np.sort(rng.choice(np.arange(99) * SP + 500, added, replace=False))
     new_v = rng.normal(size=added) * 3
     g2 = upsert_checked(g, new_v, new_t, params)
-    d = fluxcode.decode_group(g2)
+    d = signewton.codec.decode_group(g2)
     assert d.block_sizes.tolist() == [100 + added]
-    old = fluxcode.decode_group(g)
+    old = signewton.codec.decode_group(g)
     merged_t = np.concatenate([t0, new_t])
     order = np.argsort(merged_t, kind="stable")
     merged_v = np.concatenate([old.values, new_v])[order]
-    fresh = fluxcode.decode_group(
-        fluxcode.encode_blocks(
+    fresh = signewton.codec.decode_group(
+        signewton.codec.encode_blocks(
             merged_v, [100 + added], params, times=merged_t[order], time_unit="ms"
         ).payload
     )
@@ -153,7 +155,7 @@ def test_mostly_new_block_redecides():
     g, t0 = timed_block(rng.normal(size=1000), params)
     new_t = np.arange(900, dtype=np.int64) * SP + 500
     new_v = np.sin(np.arange(900) / 40)
-    result = fluxcode.upsert(
+    result = signewton.codec.upsert(
         g,
         new_v,
         new_t,
@@ -174,10 +176,12 @@ def test_mostly_new_block_redecides():
         )
         == []
     )
-    d = fluxcode.decode_group(result.payload)
+    d = signewton.codec.decode_group(result.payload)
     merged_t = np.concatenate([new_t, t0[990:]])
-    merged_v = np.concatenate([new_v, fluxcode.decode_group(g).values[990:]])
-    fresh = fluxcode.encode_blocks(
+    merged_v = np.concatenate([new_v, signewton.codec.decode_group(g).values[990:]])
+    fresh = signewton.codec.encode_blocks(
         merged_v, [910], params, times=merged_t, time_unit="ms"
     )
-    np.testing.assert_array_equal(d.values, fluxcode.decode_group(fresh.payload).values)
+    np.testing.assert_array_equal(
+        d.values, signewton.codec.decode_group(fresh.payload).values
+    )

@@ -34,11 +34,11 @@ import _fresh_numba_cache  # noqa: F401,E402  (before fluxcode)
 import numpy as np  # noqa: E402
 import zstandard  # noqa: E402
 from _signals import DISCRETE, KINDS, MINUTE, discrete_minute, minute  # noqa: E402
-from fluxcode import Params, decode_group  # noqa: E402
-from fluxcode._compress import EFFORTS, compress  # noqa: E402
-from fluxcode._encoder import pick_order, residual  # noqa: E402
-from fluxcode._format import BLOCK_FLAG_DECIMAL, BLOCK_FLAG_ORDER  # noqa: E402
-from fluxcode._group import encode_rows  # noqa: E402
+from signewton.codec import Params, decode_group  # noqa: E402
+from signewton.codec._compress import EFFORTS, compress  # noqa: E402
+from signewton.codec._encoder import pick_order, residual  # noqa: E402
+from signewton.codec._format import BLOCK_FLAG_DECIMAL, BLOCK_FLAG_ORDER  # noqa: E402
+from signewton.codec._group import encode_rows  # noqa: E402
 
 BLOCK = 1000
 SEEDS = (1, 2, 3)
@@ -286,7 +286,7 @@ _EMPTY = len(_ZSTD.compress(b"\0"))
 
 def column_bytes(rows, values, dtype):
     """What a byte-planed per-block column adds to the zstd of the block group's real columns."""
-    from fluxcode import _bitpacking, _format
+    from signewton.codec import _bitpacking, _format
     offsets = _format.layout(rows.block_flags, rows.block_sizes)
     body = _bitpacking.write_group(rows.block_flags, rows.block_sizes, rows.grid_params, rows.grid_scales, rows.value_anchors,
                                    rows.residuals, rows.codes, rows.time_rows, offsets)

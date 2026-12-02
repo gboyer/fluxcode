@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 import zstandard
 
-import fluxcode
-from fluxcode import Params, _format, verify
-from fluxcode._format import BLOCK_FLAG_DECIMAL, BLOCK_FLAG_SCALED, SCALE_SHIFT
+import signewton.codec
+from signewton.codec import Params, _format, verify
+from signewton.codec._format import BLOCK_FLAG_DECIMAL, BLOCK_FLAG_SCALED, SCALE_SHIFT
 from tests._series import (
     EncodedBlockColumns,
     group_rows,
@@ -69,7 +69,7 @@ GRIDS = {
 
 
 def decode(group):
-    return fluxcode.decode_group(group).values
+    return signewton.codec.decode_group(group).values
 
 
 def step_of(rows, b):
@@ -92,9 +92,11 @@ def test_grids_are_found_and_decode(name):
     index gcd's grids (D = 1) remain."""
     make, exact = GRIDS[name]
     x = make()
-    group = fluxcode.encode_group(x, block_len=L).payload
+    group = signewton.codec.encode_group(x, block_len=L).payload
     rows = group_rows(group)
-    plain = fluxcode.encode_group(x, Params(grids="decimal"), block_len=L).payload
+    plain = signewton.codec.encode_group(
+        x, Params(grids="decimal"), block_len=L
+    ).payload
     if (
         name != "ADC 10 V / 4096"
     ):  # an exact binary grid: 5 x 2^-11, scaled by the index gcd
@@ -119,10 +121,10 @@ def test_grids_are_found_and_decode(name):
 def test_scaled_grids_are_fixed_points(name):
     """decode(encode(y)) = y for decoded y, and the bytes are identical from the second encode on."""
     x = GRIDS[name][0]()
-    y = decode(fluxcode.encode_group(x, block_len=L).payload)
-    again = fluxcode.encode_group(y, block_len=L).payload
+    y = decode(signewton.codec.encode_group(x, block_len=L).payload)
+    again = signewton.codec.encode_group(y, block_len=L).payload
     np.testing.assert_array_equal(decode(again), y)
-    assert fluxcode.encode_group(decode(again), block_len=L).payload == again
+    assert signewton.codec.encode_group(decode(again), block_len=L).payload == again
 
 
 @pytest.mark.parametrize("name", GRIDS)
@@ -131,10 +133,10 @@ def test_each_block_encodes_as_it_would_alone(name):
     alone. Today's encoder, not a guarantee (ENCODER §6): a change adding state between blocks
     would change this test."""
     x = GRIDS[name][0]()
-    together = group_rows(fluxcode.encode_group(x, block_len=L).payload)
+    together = group_rows(signewton.codec.encode_group(x, block_len=L).payload)
     for b in range(x.size // L):
         alone = group_rows(
-            fluxcode.encode_group(x[b * L : (b + 1) * L], block_len=L).payload
+            signewton.codec.encode_group(x[b * L : (b + 1) * L], block_len=L).payload
         )
         for field in ("block_flags", "grid_exponents", "grid_scales", "block_anchors"):
             assert getattr(alone, field)[0] == getattr(together, field)[b], (b, field)
@@ -146,11 +148,11 @@ def test_each_block_encodes_as_it_would_alone(name):
 def test_an_unrationalizable_step_stays_binary():
     """A gain no fraction of 16-bit N and D reaches: power-of-two grid, alone or in a group."""
     x = -3.21 + counts(12, 100, 600) * 0.013712345678
-    together = group_rows(fluxcode.encode_group(x, block_len=L).payload)
+    together = group_rows(signewton.codec.encode_group(x, block_len=L).payload)
     assert not (together.block_flags & BLOCK_FLAG_SCALED).any()
     for b in range(x.size // L):
         alone = group_rows(
-            fluxcode.encode_group(x[b * L : (b + 1) * L], block_len=L).payload
+            signewton.codec.encode_group(x[b * L : (b + 1) * L], block_len=L).payload
         )
         assert alone.grid_exponents[0] == together.grid_exponents[b]
 
@@ -162,8 +164,8 @@ def test_the_target_coarsens_scaled_grids_within_half_a_step(target):
     off = Params(
         noise_floor_sigma=0
     )  # a walk this wide is floored first (ENCODER §5.2): the target alone
-    exact = fluxcode.encode_group(x, off, block_len=L).payload
-    capped = fluxcode.encode_group(
+    exact = signewton.codec.encode_group(x, off, block_len=L).payload
+    capped = signewton.codec.encode_group(
         x, Params(noise_floor_sigma=0, target_bits_per_sample=target), block_len=L
     ).payload
     assert len(capped) < len(exact)
@@ -189,17 +191,22 @@ def test_the_target_caps_exact_grids_and_keeps_fixed_points(name, make, target):
     # Walks this wide are floored first (ENCODER §5.2): the target alone
     params = Params(noise_floor_sigma=0, target_bits_per_sample=target)
     free = len(
-        fluxcode.encode_group(x, Params(noise_floor_sigma=0), block_len=L).payload
+        signewton.codec.encode_group(
+            x, Params(noise_floor_sigma=0), block_len=L
+        ).payload
     )
-    capped = fluxcode.encode_group(x, params, block_len=L).payload
+    capped = signewton.codec.encode_group(x, params, block_len=L).payload
     assert len(capped) < free
     assert (
         8 * len(capped) / x.size < target + 1.0
     )  # soft: the estimate is within about a bit
     y = decode(capped)
-    again = fluxcode.encode_group(y, params, block_len=L).payload
+    again = signewton.codec.encode_group(y, params, block_len=L).payload
     np.testing.assert_array_equal(decode(again), y)
-    assert fluxcode.encode_group(decode(again), params, block_len=L).payload == again
+    assert (
+        signewton.codec.encode_group(decode(again), params, block_len=L).payload
+        == again
+    )
 
 
 @pytest.mark.parametrize(
@@ -215,7 +222,7 @@ def test_grid_levels_nest(grids, allowed, name):
     """Each level of Params.grids adds grids to the one before: binary stores no decimal or scaled
     block, decimal no scaled one; every level decodes within its bounds."""
     x = GRIDS[name][0]()
-    group = fluxcode.encode_group(x, Params(grids=grids), block_len=L).payload
+    group = signewton.codec.encode_group(x, Params(grids=grids), block_len=L).payload
     flags = group_rows(group).block_flags
     forbidden = (BLOCK_FLAG_DECIMAL | BLOCK_FLAG_SCALED) & ~allowed
     assert not (flags & forbidden).any()
@@ -234,7 +241,7 @@ def test_large_decimal_steps_fold_or_stay_decimal(step):
     (10^19 overflowed int64 once, giving a scale the decoder rejected)."""
     x = np.array([0.0, step, 2 * step, step] * 8)
     np.testing.assert_array_equal(
-        decode(fluxcode.encode_group(x, block_len=1000).payload), x
+        decode(signewton.codec.encode_group(x, block_len=1000).payload), x
     )
 
 
@@ -351,7 +358,7 @@ def test_largest_valid_decimal_denominators_decode():
 def test_the_step_uncertainty_picks_the_true_fraction():
     """0.0137 from float-computed counts (offset -3.21): 137/100, not a nearer fraction of larger D."""
     x = -3.21 + counts(16, 100, 600, L) * 0.0137
-    rows = group_rows(fluxcode.encode_group(x, block_len=L).payload)
+    rows = group_rows(signewton.codec.encode_group(x, block_len=L).payload)
     assert (
         rows.block_flags[0] & BLOCK_FLAG_SCALED
         and rows.block_flags[0] & BLOCK_FLAG_DECIMAL
@@ -379,9 +386,11 @@ def test_updates_from_the_same_sensor_keep_samples_exact():
     rng = np.random.default_rng(17)
     t = START + np.arange(1000) * np.timedelta64(10, "ms")
     x = np.round(walk(18, 1000) * 3) / 3
-    sizing = fluxcode.TimeBlockSizing(preferred_durations=(SECOND,), preferred_size=100)
-    group = fluxcode.encode_blocks(
-        x, fluxcode.time_block_sizes(t, sizing), times=t
+    sizing = signewton.codec.TimeBlockSizing(
+        preferred_durations=(SECOND,), preferred_size=100
+    )
+    group = signewton.codec.encode_blocks(
+        x, signewton.codec.time_block_sizes(t, sizing), times=t
     ).payload
     lo, hi = START + 5 * SECOND + np.timedelta64(500, "ms"), START + 6 * SECOND
     kept = (t >= START + 5 * SECOND) & (t < lo)
@@ -394,7 +403,7 @@ def test_updates_from_the_same_sensor_keep_samples_exact():
             )
             / 3
         )
-        group = fluxcode.upsert(
+        group = signewton.codec.upsert(
             group,
             new,
             t[replaced],
@@ -413,9 +422,11 @@ def test_mixed_updates_keep_a_bounded_error():
     rng = np.random.default_rng(19)
     t = START + np.arange(1000) * np.timedelta64(10, "ms")
     x = np.round(walk(20, 1000) * 3) / 3
-    sizing = fluxcode.TimeBlockSizing(preferred_durations=(SECOND,), preferred_size=100)
-    group = fluxcode.encode_blocks(
-        x, fluxcode.time_block_sizes(t, sizing), times=t
+    sizing = signewton.codec.TimeBlockSizing(
+        preferred_durations=(SECOND,), preferred_size=100
+    )
+    group = signewton.codec.encode_blocks(
+        x, signewton.codec.time_block_sizes(t, sizing), times=t
     ).payload
     lo, hi = START + 5 * SECOND + np.timedelta64(500, "ms"), START + 6 * SECOND
     kept = (t >= START + 5 * SECOND) & (t < lo)
@@ -430,7 +441,7 @@ def test_mixed_updates_keep_a_bounded_error():
             new = np.round(new * 3) / 3
         elif kind == "cents":
             new = np.round(new * 100) / 100
-        group = fluxcode.upsert(
+        group = signewton.codec.upsert(
             group,
             new,
             t[replaced],
@@ -468,6 +479,6 @@ def test_near_constant_blocks_keep_their_values(base, ulps, grids):
     ulp = np.spacing(abs(base))
     x = np.array([base - ulps * ulp * (i % 2) for i in range(10)])
     params = Params(grids=grids)
-    result = fluxcode.encode_group(x, params, block_len=1000)
+    result = signewton.codec.encode_group(x, params, block_len=1000)
     assert verify.encode_group(result, x, params, block_len=1000) == []
-    assert np.array_equal(fluxcode.decode_group(result.payload).values, x)
+    assert np.array_equal(signewton.codec.decode_group(result.payload).values, x)

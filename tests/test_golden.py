@@ -17,8 +17,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import fluxcode
-from fluxcode import Params
+import signewton.codec
+from signewton.codec import Params
 from tests._signals import discrete_minute, minute
 
 GOLDEN = Path(__file__).with_name("golden.json")
@@ -48,12 +48,16 @@ VARIABLE_SIZES = [1000, 0, 3, 8, 9, 500, 1001, 0, 0, 2048, 1, 2, 777]
 
 def _encode_fixed(block_len=1000):
     """encode_group in blocks of block_len."""
-    return lambda x, params: fluxcode.encode_group(x, params, block_len=block_len)
+    return lambda x, params: signewton.codec.encode_group(
+        x, params, block_len=block_len
+    )
 
 
 def _encode_variable(x, params):
     """Blocks of every kind of size: empty, short (no analysis), odd, and over 1000."""
-    return fluxcode.encode_blocks(x[: sum(VARIABLE_SIZES)], VARIABLE_SIZES, params)
+    return signewton.codec.encode_blocks(
+        x[: sum(VARIABLE_SIZES)], VARIABLE_SIZES, params
+    )
 
 
 def _time_blocks_mask(size: int) -> np.ndarray:
@@ -70,7 +74,7 @@ def _encode_time_blocks(x, params):
     keep = _time_blocks_mask(x.size)
     start_tick = 1_789_999_999_999_000
     sizes = np.bincount((ticks[keep] - start_tick) // 1_000_000)
-    return fluxcode.encode_blocks(
+    return signewton.codec.encode_blocks(
         x[keep],
         sizes,
         params,
@@ -216,7 +220,7 @@ def test_golden_block_mean(name):
     else:
         values = raw
 
-    block_sizes = fluxcode.decode_group(enc.payload).block_sizes
+    block_sizes = signewton.codec.decode_group(enc.payload).block_sizes
     assert len(enc.block_mean) == len(block_sizes)
     assert int(np.sum(block_sizes)) == values.size
 

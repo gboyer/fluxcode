@@ -8,9 +8,9 @@ import sys
 
 import numpy as np
 
-import fluxcode
-from fluxcode import _verify_decode as vd
-from fluxcode._verify_values import _grid_bounds
+import signewton.codec
+from signewton.codec import _verify_decode as vd
+from signewton.codec._verify_values import _grid_bounds
 from common import bound, families
 
 N, BL, CYCLES, SP = 600, 200, 60, 1024
@@ -24,7 +24,7 @@ def blocks_of(values, sizes):
 def run(x0, p, tol, rng, gen_new):
     ticks0 = np.arange(N, dtype=np.int64) * SP
     sizes0 = [BL] * (N // BL)
-    g = fluxcode.encode_blocks(x0, sizes0, p, times=ticks0, time_unit="ms", absolute_tolerance=tol).payload
+    g = signewton.codec.encode_blocks(x0, sizes0, p, times=ticks0, time_unit="ms", absolute_tolerance=tol).payload
     b0 = np.concatenate([np.full(BL, bound(x0[a:z], p, tol)) for a, z in blocks_of(x0, sizes0)])
     used = set(ticks0.tolist())
     hist_b0, hist_bn = [], []
@@ -42,9 +42,9 @@ def run(x0, p, tol, rng, gen_new):
         cand = blk * BL * SP + rng.integers(1, BL * SP - 1, m)
         cand = np.array(sorted(set(cand.tolist()) - used), dtype=np.int64)
         used |= set(cand.tolist())
-        g = fluxcode.upsert(g, gen_new(len(cand)), cand, p, block_sizing=BL, time_unit="ms",
+        g = signewton.codec.upsert(g, gen_new(len(cand)), cand, p, block_sizing=BL, time_unit="ms",
                             absolute_tolerance=tol).payload
-        d = fluxcode.decode_group(g)
+        d = signewton.codec.decode_group(g)
         dd = vd.decode(g)
         steps = 2 * _grid_bounds(dd)  # half step (quarter for unscaled decimal) x 2
         steps = np.where((dd.flags & 0x04) & ~dd.flags & 0x40, steps * 2, steps)

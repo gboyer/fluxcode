@@ -3,7 +3,7 @@ clean tones and tone + weak noise shouldn't (a pass on a tone is a false floor).
 import math
 import numpy as np
 import harness as H  # noqa: F401
-from fluxcode import _noise, _encoder
+from signewton.codec import _noise, _encoder
 
 rng = np.random.default_rng(5)
 def rate(make, n, trials=400):

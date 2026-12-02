@@ -11,7 +11,7 @@ sys.path[:0] = [str(ROOT / "bench")]
 import os  # noqa: E402
 if "NUMBA_CACHE_DIR" not in os.environ:
     import hashlib
-    _src = b"".join(p.read_bytes() for p in sorted((ROOT / "fluxcode").glob("*.py")))
+    _src = b"".join(p.read_bytes() for p in sorted((ROOT / "signewton.codec").glob("*.py")))
     _env = "".join(f"{k}={v};" for k, v in sorted(os.environ.items()) if k.startswith("FLUXCODE_X_"))
     os.environ["NUMBA_CACHE_DIR"] = f"{os.environ.get('TMPDIR', '/tmp')}/fluxcode-x-{hashlib.sha256(_src + _env.encode()).hexdigest()[:16]}"
 import _fresh_numba_cache  # noqa: E402,F401
@@ -19,8 +19,8 @@ import _fresh_numba_cache  # noqa: E402,F401
 import numpy as np  # noqa: E402
 from numba import njit  # noqa: E402
 
-import fluxcode  # noqa: E402
-from fluxcode import _compress, _decoder, _group  # noqa: E402
+import signewton.codec  # noqa: E402
+from signewton.codec import _compress, _decoder, _group  # noqa: E402
 
 
 def groups_of(x, block_len, blocks_per_group):
@@ -146,7 +146,7 @@ def lpc_best(q, p, precision=14):
 
 
 def default_params(**kw):
-    return fluxcode.Params(**kw)
+    return signewton.codec.Params(**kw)
 
 
 def decimate_note():
@@ -168,7 +168,7 @@ def _self_check():
     its rho on white noise must be the k-th differences' own."""
     import math
 
-    from fluxcode import _noise
+    from signewton.codec import _noise
 
     x = np.random.default_rng(1).normal(0, 1, 1000)
     k = _noise.NOISE_ORDER

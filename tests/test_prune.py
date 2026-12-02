@@ -7,9 +7,9 @@ import warnings
 import numpy as np
 import pytest
 
-import fluxprune
-import fluxprune._noise
-from fluxprune._api import rank
+import signewton.prune
+import signewton.prune._noise
+from signewton.prune._api import rank
 
 
 def exact_mse(t, x, keep, values=None):
@@ -61,7 +61,7 @@ def index(t, p):
     return np.searchsorted(t, p.times)
 
 
-# the rmse pass, step by step (fluxprune._api.rank)
+# the rmse pass, step by step (signewton.prune._api.rank)
 
 
 @pytest.mark.parametrize("seed", range(5))
@@ -103,8 +103,8 @@ def test_straight_lines_cost_nothing():
 
 def test_datetime_and_float_times_agree():
     t, x = series(3)
-    a = fluxprune.prune(t.view("datetime64[ns]"), x)
-    b = fluxprune.prune((t - t[0]) / 1e9, x)
+    a = signewton.prune.prune(t.view("datetime64[ns]"), x)
+    b = signewton.prune.prune((t - t[0]) / 1e9, x)
     assert a.times.dtype == np.dtype("datetime64[ns]")
     assert np.array_equal(a.times.view(np.int64), t[index(t, a)]) and np.array_equal(
         a.values, b.values
@@ -126,7 +126,7 @@ def test_repeated_times_and_degenerate_inputs():
         ([0, 1, 2], [3.0, 3, 3]),
         ([5, 5, 5, 5], [1.0, 2, 3, 4]),
     ]:
-        p = fluxprune.prune(np.array(t, np.int64), np.array(x))
+        p = signewton.prune.prune(np.array(t, np.int64), np.array(x))
         assert len(p) == min(len(x), 2) or (len(x) == 4 and len(p) >= 2)
         assert (
             p.rmse == 0
@@ -136,7 +136,7 @@ def test_repeated_times_and_degenerate_inputs():
             and p.max_points_met
         )
     with pytest.raises(ValueError):
-        fluxprune.prune(np.array([0, 2, 1]), np.zeros(3))
+        signewton.prune.prune(np.array([0, 2, 1]), np.zeros(3))
 
 
 @pytest.mark.parametrize("seed", range(3))
@@ -159,7 +159,9 @@ def test_refine_lowers_error_and_keeps_required(seed):
         assert r.relative_error(better) == pytest.approx(
             np.sqrt(exact_mse(t - t[0], x, better)) / span, rel=1e-9
         )
-    assert np.array_equal(index(t, fluxprune.prune(t, x)), r.refine(r.top(r.count())))
+    assert np.array_equal(
+        index(t, signewton.prune.prune(t, x)), r.refine(r.top(r.count()))
+    )
 
 
 def test_error_per_point():
@@ -185,15 +187,15 @@ def test_error_per_point():
         with pytest.raises(ValueError):
             r.count(error_per_point=bad)
     # the ends of the range: the best max_points, and the max_error pass alone
-    best = fluxprune.prune(t, x, error_per_point=0, max_points=30)
+    best = signewton.prune.prune(t, x, error_per_point=0, max_points=30)
     assert np.array_equal(index(t, best), r.refine(r.top(30))) and not best.rmse_met
-    alone = fluxprune.prune(t, x, error_per_point=np.inf, max_error=2.0)
+    alone = signewton.prune.prune(t, x, error_per_point=np.inf, max_error=2.0)
     assert (
         set(index(t, alone)) >= set(r.required)
         and alone.max_error <= 2.0
         and alone.rmse_met
     )
-    assert len(alone) < len(fluxprune.prune(t, x, max_error=2.0))
+    assert len(alone) < len(signewton.prune.prune(t, x, max_error=2.0))
 
 
 # prune()
@@ -202,10 +204,10 @@ def test_error_per_point():
 @pytest.mark.parametrize("seed", range(3))
 def test_prune_reports_its_errors(seed):
     t, x = series(seed)
-    p = fluxprune.prune(t, x)
+    p = signewton.prune.prune(t, x)
     keep = index(t, p)
     assert (
-        isinstance(p, fluxprune.Pruned)
+        isinstance(p, signewton.prune.Pruned)
         and p.rmse_met
         and p.max_error_met
         and p.max_points_met
@@ -214,9 +216,9 @@ def test_prune_reports_its_errors(seed):
     assert p.rmse == pytest.approx(np.sqrt(exact_mse(t - t[0], x, keep)), rel=1e-9)
     assert p.max_error == pytest.approx(max_deviation(t, x, keep), rel=1e-9)
     assert (
-        len(fluxprune.prune(t, x, error_per_point=0))
+        len(signewton.prune.prune(t, x, error_per_point=0))
         > len(p)
-        > len(fluxprune.prune(t, x, error_per_point=1e-3))
+        > len(signewton.prune.prune(t, x, error_per_point=1e-3))
     )
 
 
@@ -224,11 +226,13 @@ def test_default_error_per_point():
     """None: 0.1% of the range at a tenth of the input's points."""
     t, x = series(4)
     r = rank(t, x)
-    assert fluxprune._api.default_error_per_point(400) == pytest.approx(0.001 / 40)
+    assert signewton.prune._api.default_error_per_point(400) == pytest.approx(
+        0.001 / 40
+    )
     assert r.count() == r.count(error_per_point=0.001 / 40)
     assert np.array_equal(
-        fluxprune.prune(t, x).times,
-        fluxprune.prune(t, x, error_per_point=0.001 / 40).times,
+        signewton.prune.prune(t, x).times,
+        signewton.prune.prune(t, x, error_per_point=0.001 / 40).times,
     )
     gap = x.copy()
     gap[50:60] = np.nan  # the input's length, not the keepable points'
@@ -239,10 +243,10 @@ def test_default_error_per_point():
 @pytest.mark.parametrize("seed", range(4))
 def test_max_error(seed):
     t, x = series(seed)
-    auto = fluxprune.prune(t, x)
+    auto = signewton.prune.prune(t, x)
     previous = len(x) + 1
     for tol in (0.5, 1.0, 2.0, 4.0):
-        p = fluxprune.prune(t, x, max_error=tol)
+        p = signewton.prune.prune(t, x, max_error=tol)
         assert p.max_error_met and p.rmse_met
         assert p.max_error <= tol and max_deviation(t, x, index(t, p)) <= tol * (
             1 + 1e-9
@@ -250,21 +254,21 @@ def test_max_error(seed):
         assert set(auto.times) <= set(p.times)  # it only adds points
         assert len(p) >= len(auto) and len(p) <= previous
         previous = len(p)
-    assert len(fluxprune.prune(t, x, max_error=0)) == len(
+    assert len(signewton.prune.prune(t, x, max_error=0)) == len(
         x
     )  # a random walk has no straight stretch
-    assert np.array_equal(fluxprune.prune(t, x, max_error=1e9).times, auto.times)
+    assert np.array_equal(signewton.prune.prune(t, x, max_error=1e9).times, auto.times)
 
 
 def test_max_points():
     t, x = series(7)
-    want = fluxprune.prune(t, x, max_error=1.0)
-    alone = fluxprune.prune(
+    want = signewton.prune.prune(t, x, max_error=1.0)
+    alone = signewton.prune.prune(
         t, x, error_per_point=np.inf, max_error=1.0
     )  # max_error with no rmse pass
     worse = []
     for cap in (6, 10, 25, 50, len(alone) - 1):
-        p = fluxprune.prune(t, x, max_error=1.0, max_points=cap)
+        p = signewton.prune.prune(t, x, max_error=1.0, max_points=cap)
         assert (
             len(p) <= cap
             and not p.rmse_met
@@ -275,7 +279,7 @@ def test_max_points():
         # relaxed to about the tightest bound that fits (the pass's count isn't quite monotone in the bound)
         assert (
             len(
-                fluxprune.prune(
+                signewton.prune.prune(
                     t, x, error_per_point=np.inf, max_error=0.9 * p.max_error
                 )
             )
@@ -285,25 +289,26 @@ def test_max_points():
     assert (
         np.mean(worse) > 1
     )  # tighter than splitting the worst segment at its worst point
-    p = fluxprune.prune(t, x, max_error=1.0, max_points=len(want) - 1)
+    p = signewton.prune.prune(t, x, max_error=1.0, max_points=len(want) - 1)
     assert (
         len(p) < len(want) and not p.rmse_met and p.max_error_met
     )  # the rmse pass gave way
     assert np.array_equal(
-        fluxprune.prune(t, x, max_error=1.0, max_points=len(want)).times, want.times
+        signewton.prune.prune(t, x, max_error=1.0, max_points=len(want)).times,
+        want.times,
     )
-    auto = fluxprune.prune(t, x)
-    p = fluxprune.prune(t, x, max_points=len(auto) - 3)
+    auto = signewton.prune.prune(t, x)
+    p = signewton.prune.prune(t, x, max_points=len(auto) - 3)
     assert len(p) == len(auto) - 3 and not p.rmse_met and p.max_error_met
-    assert fluxprune.prune(t, x, max_points=len(auto)).rmse_met
+    assert signewton.prune.prune(t, x, max_points=len(auto)).rmse_met
     # when the cap is reached, the rmse pass gives way to max_error first
-    loose = fluxprune.prune(t, x, max_error=8.0)
-    p = fluxprune.prune(
+    loose = signewton.prune.prune(t, x, max_error=8.0)
+    p = signewton.prune.prune(
         t, x, error_per_point=1e-4, max_error=8.0, max_points=len(loose) + 5
     )
     assert p.max_error <= 8.0 and len(p) <= len(loose) + 5
     with pytest.raises(ValueError):
-        fluxprune.prune(t, x, max_points=3)
+        signewton.prune.prune(t, x, max_points=3)
 
 
 def worst_first(t, x, required, cap):
@@ -327,11 +332,11 @@ def test_noise_warning():
     t = np.arange(3600.0)
     x = rng.normal(0, 1, 3600)
     with pytest.warns(UserWarning, match="below the noise"):
-        fluxprune.prune(t, x, max_error=0.5)
+        signewton.prune.prune(t, x, max_error=0.5)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        fluxprune.prune(t, x, max_error=3.0)
-        fluxprune.prune(t, x)
+        signewton.prune.prune(t, x, max_error=3.0)
+        signewton.prune.prune(t, x)
 
 
 # the noise floor
@@ -371,13 +376,13 @@ def test_noise_estimate(times):
 
 def test_noise_matches_fluxcode_and_rejects_smooth():
     """fluxprune uses fluxcode's Rust noise estimator directly."""
-    import fluxcode_rs
+    import signewton_rs
 
     rng = np.random.default_rng(42)
     t = np.arange(1000.0)
     x = 10.0 + rng.normal(0, 1.5, 1000)
-    sigma, rho = fluxcode_rs.estimate_noise(x)
-    assert rho > fluxcode_rs.NOISE_GATE
+    sigma, rho = signewton_rs.estimate_noise(x)
+    assert rho > signewton_rs.NOISE_GATE
     assert rank(t, x).noise == pytest.approx(sigma, rel=1e-12)
     # Smooth high-frequency sine has zero noise under the 12th-diff + whiteness gate
     assert rank(t, np.sin(2 * np.pi * 0.1 * t)).noise == 0.0
@@ -445,8 +450,8 @@ def test_no_noise_floor_without_a_cadence():
     noisy = rng.normal(0, 1, 3600)
     assert rank(heavy, noisy).noise == 0.0
     assert np.array_equal(
-        fluxprune.prune(heavy, noisy).times,
-        fluxprune.prune(heavy, noisy, noise_floor=False).times,
+        signewton.prune.prune(heavy, noisy).times,
+        signewton.prune.prune(heavy, noisy, noise_floor=False).times,
     )
 
 
@@ -456,8 +461,8 @@ def test_noise_floor():
     quiet = 50 + rng.normal(0, 2, 3600)
     theta = 0.0015  # a coarse rate: at the default, without the floor, the noise keeps most of the points
     on, off = (
-        fluxprune.prune(t, quiet, theta),
-        fluxprune.prune(t, quiet, theta, noise_floor=False),
+        signewton.prune.prune(t, quiet, theta),
+        signewton.prune.prune(t, quiet, theta, noise_floor=False),
     )
     assert on.noise == pytest.approx(2.0, rel=0.05) and off.noise == on.noise
     assert len(on) * 4 < len(off)  # a tenth or so: it doesn't trace the noise
@@ -470,24 +475,24 @@ def test_noise_floor():
     for seed in range(10):
         q = 50 + np.random.default_rng(seed).normal(0, 2, 3600)
         for j, floor in enumerate((True, False)):
-            p = fluxprune.prune(t, q, theta, noise_floor=floor)
+            p = signewton.prune.prune(t, q, theta, noise_floor=floor)
             under[j] += np.sqrt(np.mean((np.interp(t, p.times, p.values) - 50) ** 2))
     assert under[0] < 0.9 * under[1]
     assert (
-        len(fluxprune.prune(t, quiet)) < 40
-        and len(fluxprune.prune(t, quiet, noise_floor=False)) > 2000
+        len(signewton.prune.prune(t, quiet)) < 40
+        and len(signewton.prune.prune(t, quiet, noise_floor=False)) > 2000
     )
     sine = np.sin(2 * np.pi * t / 1200)  # smooth: no noise, no change
     assert np.array_equal(
-        fluxprune.prune(t, sine).times,
-        fluxprune.prune(t, sine, noise_floor=False).times,
+        signewton.prune.prune(t, sine).times,
+        signewton.prune.prune(t, sine, noise_floor=False).times,
     )
     # narrow spikes on the noise: cheap in the rmse, kept by a max_error of a few σ
     truth = 50 + sum(
         800 / (1 + ((t - c) / 2) ** 2) for c in np.arange(300.0, 3600, 600)
     )
     x = truth + rng.normal(0, 2, 3600)
-    p = fluxprune.prune(t, x, max_error=20)
+    p = signewton.prune.prune(t, x, max_error=20)
     line = np.interp(t, p.times, p.values)
     for c in np.arange(300.0, 3600, 600):
         near = np.abs(t - c) <= 5
@@ -509,12 +514,12 @@ def test_gaps_hold_forward():
     assert not {6, 7, 8, 14} & set(r.removed) and not {6, 7, 8, 14} & set(
         r.required
     )  # the inside is never kept
-    p = fluxprune.prune(t, x)
+    p = signewton.prune.prune(t, x)
     kept = np.searchsorted(t, p.times)
     assert not {6, 7, 8, 14} & set(kept) and {5, 12, 13, 29} <= set(kept)
     assert np.array_equal(p.values, x[kept], equal_nan=True)
     assert np.isfinite(p.rmse) and np.isfinite(p.max_error)
-    every = fluxprune.prune(
+    every = signewton.prune.prune(
         t, x, error_per_point=0
     )  # every keepable point: no error, and the holds have none
     assert (
@@ -533,9 +538,9 @@ def test_gaps_beat_the_cap():
     base = {0, 199, int(np.nanargmin(x)), int(np.nanargmax(x))}
     assert set(r.required) == near | base and r.gaps == len(near - base)
     with pytest.warns(UserWarning, match="max_points"):
-        p = fluxprune.prune(t, x, max_points=20)
+        p = signewton.prune.prune(t, x, max_points=20)
     assert not p.max_points_met and len(p) == r.min_points
-    p = fluxprune.prune(t, x, max_points=r.min_points)
+    p = signewton.prune.prune(t, x, max_points=r.min_points)
     assert p.max_points_met and len(p) == r.min_points
 
 
@@ -604,14 +609,18 @@ def test_regular_intervals(seed):
         and r.gaps == 0
     )
     for p in (
-        fluxprune.prune(t, x, include_regular_intervals=step),
-        fluxprune.prune(t, x, error_per_point=np.inf, include_regular_intervals=step),
-        fluxprune.prune(t, x, max_error=0.5, include_regular_intervals=step),
-        fluxprune.prune(t, x, max_points=60, include_regular_intervals=step),
+        signewton.prune.prune(t, x, include_regular_intervals=step),
+        signewton.prune.prune(
+            t, x, error_per_point=np.inf, include_regular_intervals=step
+        ),
+        signewton.prune.prune(t, x, max_error=0.5, include_regular_intervals=step),
+        signewton.prune.prune(t, x, max_points=60, include_regular_intervals=step),
     ):
         assert set(index(t, p)) >= set(r.required)
         check_intervals(t, x, p, np.datetime64(0, "ns"), step)
-    p = fluxprune.prune(t, x, error_per_point=np.inf, include_regular_intervals=step)
+    p = signewton.prune.prune(
+        t, x, error_per_point=np.inf, include_regular_intervals=step
+    )
     assert len(p) == r.min_points
     # the same in seconds, as integers and as floats, and with a datetime.timedelta
     secs = (t - np.datetime64(0, "ns")) // np.timedelta64(1, "s")
@@ -631,10 +640,14 @@ def test_regular_intervals(seed):
 def test_regular_intervals_are_aligned_to_zero():
     t = np.arange(25.0, 75.0)
     x = np.cos(t)
-    p = fluxprune.prune(t, x, error_per_point=np.inf, include_regular_intervals=10)
+    p = signewton.prune.prune(
+        t, x, error_per_point=np.inf, include_regular_intervals=10
+    )
     assert {30.0, 40.0, 50.0, 60.0, 70.0} <= set(p.times)  # each interval's first point
     check_intervals(t, x, p, 0.0, 10.0)
-    p = fluxprune.prune(t, x, error_per_point=np.inf, include_regular_intervals=7.5)
+    p = signewton.prune.prune(
+        t, x, error_per_point=np.inf, include_regular_intervals=7.5
+    )
     assert {30.0, 38.0, 45.0, 53.0, 60.0, 68.0} <= set(
         p.times
     )  # boundaries at 37.5, 52.5, 67.5
@@ -656,7 +669,7 @@ def test_regular_intervals_with_gaps():
         150,
         200,
     }
-    p = fluxprune.prune(t, x, include_regular_intervals=10)
+    p = signewton.prune.prune(t, x, include_regular_intervals=10)
     check_intervals(t, x, p, 0.0, 10.0)
 
 
@@ -666,7 +679,7 @@ def test_regular_intervals_beat_the_cap():
     r = rank(t, x, 10)
     assert r.min_points > 100
     with pytest.warns(UserWarning, match="for include_regular_intervals"):
-        p = fluxprune.prune(t, x, max_points=100, include_regular_intervals=10)
+        p = signewton.prune.prune(t, x, max_points=100, include_regular_intervals=10)
     assert not p.max_points_met and len(p) == r.min_points
     check_intervals(t, x, p, 0.0, 10.0)
 
@@ -685,26 +698,26 @@ def test_regular_intervals_arguments():
     t, x = series(0)
     t = t.astype("datetime64[ns]")
     with pytest.raises(ValueError, match="refit"):
-        fluxprune.prune(
+        signewton.prune.prune(
             t, x, refit=True, include_regular_intervals=np.timedelta64(1, "h")
         )
     with pytest.raises(TypeError, match="timedelta64"):
-        fluxprune.prune(t, x, include_regular_intervals=3600)
+        signewton.prune.prune(t, x, include_regular_intervals=3600)
     with pytest.raises(TypeError, match="number"):
-        fluxprune.prune(
+        signewton.prune.prune(
             np.arange(400.0), x, include_regular_intervals=np.timedelta64(1, "h")
         )
     for bad in (0, -1, np.inf, np.nan):
         with pytest.raises(ValueError, match="positive"):
-            fluxprune.prune(np.arange(400.0), x, include_regular_intervals=bad)
+            signewton.prune.prune(np.arange(400.0), x, include_regular_intervals=bad)
     with pytest.raises(ValueError, match="positive"):
-        fluxprune.prune(t, x, include_regular_intervals=np.timedelta64(0, "s"))
+        signewton.prune.prune(t, x, include_regular_intervals=np.timedelta64(0, "s"))
     with pytest.raises(ValueError, match="months or years"):
-        fluxprune.prune(t, x, include_regular_intervals=np.timedelta64(1, "M"))
+        signewton.prune.prune(t, x, include_regular_intervals=np.timedelta64(1, "M"))
     with pytest.raises(TypeError, match="timedelta64 times"):
-        fluxprune.prune(t - t[0], x, include_regular_intervals=3600)
+        signewton.prune.prune(t - t[0], x, include_regular_intervals=3600)
     for n in (0, 1, 3):  # degenerate inputs
-        p = fluxprune.prune(
+        p = signewton.prune.prune(
             np.arange(float(n)), np.ones(n), include_regular_intervals=1
         )
         assert len(p) == n
@@ -739,8 +752,8 @@ def refit_oracle(t, x, keep, pinned):
 def test_refit(seed):
     t, x = series(seed, 120)
     t = (t - t[0]) / 1e9
-    plain = fluxprune.prune(t, x)
-    p = fluxprune.prune(t, x, refit=True)
+    plain = signewton.prune.prune(t, x)
+    p = signewton.prune.prune(t, x, refit=True)
     keep = np.searchsorted(t, p.times)
     assert np.array_equal(p.times, plain.times) and p.rmse <= plain.rmse
     pinned = rank(t, x).required
@@ -750,7 +763,7 @@ def test_refit(seed):
     )
     assert p.rmse == pytest.approx(np.sqrt(exact_mse(t, x, keep, p.values)), rel=1e-9)
     assert p.max_error == pytest.approx(max_deviation(t, x, keep, p.values), rel=1e-9)
-    q = fluxprune.prune(t, x, max_error=1.0, refit=True)
+    q = signewton.prune.prune(t, x, max_error=1.0, refit=True)
     assert q.max_error_met == (q.max_error <= 1.0)
 
 
@@ -758,12 +771,12 @@ def test_refit_with_gaps():
     t = np.arange(100.0)
     x = np.sin(t / 9) * 3
     x[40:45] = np.nan
-    p = fluxprune.prune(t, x, refit=True)
+    p = signewton.prune.prune(t, x, refit=True)
     keep = np.searchsorted(t, p.times)
     assert (
         np.isnan(p.values[keep == 40]).all() and np.isfinite(p.values[keep != 40]).all()
     )
-    assert np.isfinite(p.rmse) and p.rmse <= fluxprune.prune(t, x).rmse
+    assert np.isfinite(p.rmse) and p.rmse <= signewton.prune.prune(t, x).rmse
 
 
 # the max_error pass: farthest reach
@@ -812,7 +825,7 @@ def test_max_error_pass_reaches_far(seed):
     t = np.cumsum(rng.integers(1, 4, 300)).astype(np.float64)
     x = np.sin(t / 40) * 5 + rng.normal(0, 0.5, 300)
     for tol in (0.5, 1.0, 2.0):
-        got = fluxprune.prune(
+        got = signewton.prune.prune(
             t, x, error_per_point=np.inf, max_error=tol
         )  # the required points and the pass
         assert got.max_error <= tol and max_deviation(
@@ -841,5 +854,5 @@ def test_a_gap_at_the_start_next_to_the_maximum():
     )  # the gap's finite neighbour is the maximum: no gap point beyond the four
     r = rank(t, x)
     assert r.gaps == 0 and set(r.required) == {0, 1, 19, int(np.nanargmin(x))}
-    p = fluxprune.prune(t, x)
+    p = signewton.prune.prune(t, x)
     assert np.isnan(p.values[0]) and np.isfinite(p.rmse) and np.isfinite(p.max_error)

@@ -32,9 +32,9 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "tests"), str(REPO / "bench")]
 
 import _fresh_numba_cache  # noqa: E402, F401  (before fluxcode: a cache keyed on its sources)
-import fluxcode  # noqa: E402
+import signewton.codec  # noqa: E402
 from _signals import CLOCKS, MINUTE, clock_minute, minute  # noqa: E402
-from fluxcode import _format, _reference_decoder  # noqa: E402
+from signewton.codec import _format, _reference_decoder  # noqa: E402
 from time_axis import patterns  # noqa: E402
 
 from tslab.report.page import clean_outputs, collapsible_table, save_fig, shell  # noqa: E402
@@ -79,14 +79,14 @@ def best_us(func, reps):
 def measure(values, ticks, plain_group, reps, plain_times):
     """Bytes, irregular blocks and µs the timestamps add to the values' block group."""
     times = ticks.view("datetime64[ns]")
-    group = fluxcode.encode_group(values, block_len=BLOCK, times=times).payload
-    decoded = fluxcode.decode_group(group)
+    group = signewton.codec.encode_group(values, block_len=BLOCK, times=times).payload
+    decoded = signewton.codec.decode_group(group)
     assert decoded.times is not None and np.array_equal(decoded.times, times)
     irregular = (_reference_decoder.decode_detailed(group).flags & _format.BLOCK_FLAG_IRREGULAR_TIME) != 0
     row = {"bytes": len(group) - len(plain_group), "irregular": irregular}
     if reps:
-        row["encode_us"] = best_us(lambda: fluxcode.encode_group(values, block_len=BLOCK, times=times), reps) - plain_times[0]
-        row["decode_us"] = best_us(lambda: fluxcode.decode_group(group), reps) - plain_times[1]
+        row["encode_us"] = best_us(lambda: signewton.codec.encode_group(values, block_len=BLOCK, times=times), reps) - plain_times[0]
+        row["decode_us"] = best_us(lambda: signewton.codec.decode_group(group), reps) - plain_times[1]
     return row
 
 
@@ -165,17 +165,17 @@ def measure_rounded(values, ticks, plain_group, time_error, reps, plain_times):
     """Bytes, irregular blocks, the largest move (in mean intervals) and µs the timestamps add when
     rounded to the time error."""
     times = ticks.view("datetime64[ns]")
-    params = fluxcode.Params(time_error=time_error)
-    group = fluxcode.encode_group(values, params, block_len=BLOCK, times=times).payload
-    decoded = fluxcode.decode_group(group)
+    params = signewton.codec.Params(time_error=time_error)
+    group = signewton.codec.encode_group(values, params, block_len=BLOCK, times=times).payload
+    decoded = signewton.codec.decode_group(group)
     rounded = decoded.times.view(np.int64)
     assert np.all(np.diff(rounded) >= 0), "rounded times out of order"
     irregular = (_reference_decoder.decode_detailed(group).flags & _format.BLOCK_FLAG_IRREGULAR_TIME) != 0
     row = {"bytes": len(group) - len(plain_group), "irregular": irregular,
            "moved": float(np.abs(rounded - ticks).max() / np.mean(np.diff(ticks)))}
     if reps:
-        row["encode_us"] = best_us(lambda: fluxcode.encode_group(values, params, block_len=BLOCK, times=times), reps) - plain_times[0]
-        row["decode_us"] = best_us(lambda: fluxcode.decode_group(group), reps) - plain_times[1]
+        row["encode_us"] = best_us(lambda: signewton.codec.encode_group(values, params, block_len=BLOCK, times=times), reps) - plain_times[0]
+        row["decode_us"] = best_us(lambda: signewton.codec.decode_group(group), reps) - plain_times[1]
     return row
 
 
@@ -262,9 +262,9 @@ def main():
     parser.add_argument("--reps", type=int, default=30)
     args = parser.parse_args()
     values = minute("sin-4.12hz", 1)
-    plain_group = fluxcode.encode_group(values, block_len=BLOCK).payload
-    plain_times = (best_us(lambda: fluxcode.encode_group(values, block_len=BLOCK), args.reps),
-                   best_us(lambda: fluxcode.decode_group(plain_group), args.reps))
+    plain_group = signewton.codec.encode_group(values, block_len=BLOCK).payload
+    plain_times = (best_us(lambda: signewton.codec.encode_group(values, block_len=BLOCK), args.reps),
+                   best_us(lambda: signewton.codec.decode_group(plain_group), args.reps))
 
     examples = []
     for shape in CLOCKS:

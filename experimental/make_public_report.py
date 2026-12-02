@@ -43,7 +43,7 @@ FAM_STYLE = {
     "classic": ("#3182bd", "o", "Classic (Gorilla, quant, DPCM, SDT, DCT)"),
     "constwidth": ("#e6550d", "^", "Constant width (BFP)"),
     "entropy": ("#31a354", "s", "Entropy (delta + zstd)"),
-    "flux": ("#6a51a3", "D", "fluxcode"),
+    "flux": ("#6a51a3", "D", "signewton.codec"),
 }
 
 # House palette (aligned with make_time_report.py and make_report.py)
@@ -541,7 +541,7 @@ Across <b>{len(groups)} public dataset families</b> (<b>{tot_series} series</b>,
 <b>{avg_def:.2f} bits/sample</b> (<b>{64.0 / avg_def:.1f}×</b> smaller than raw <code>float64</code>,
 <b>{avg_raw / avg_def:.1f}×</b> smaller than raw zstd), recovers decimal, rational, and calibrated-ADC grids
 bit-exact, and decodes at <b>2.5–5.0 GB/s</b> on a single core. Every block group passed
-<code>fluxcode.verify.encode_group</code> with <b>0 errors</b>.</p>
+<code>signewton.codec.verify.encode_group</code> with <b>0 errors</b>.</p>
 <p class='muted'>For timestamp axis compression on these same real-world clocks, see <a href='time.html'>Timestamps</a>.
 For idealized and extreme synthetic stress tests (pure sines, square waves, chirps, impulses), see
 <a href='codecs.html'>Synthetic &amp; edge-case codec comparison</a> under <a href='experiments.html'>Experiments</a>.

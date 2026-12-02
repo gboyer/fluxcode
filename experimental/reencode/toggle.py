@@ -7,8 +7,8 @@ import sys
 
 import numpy as np
 
-import fluxcode
-from fluxcode import Params
+import signewton.codec
+from signewton.codec import Params
 from common import bound
 
 N, SP, CYCLES = 200, 1000, 200
@@ -16,7 +16,7 @@ N, SP, CYCLES = 200, 1000, 200
 
 def run(x0, p, tol, perturb):
     ticks0 = np.arange(N, dtype=np.int64) * SP
-    g = fluxcode.encode_blocks(x0, [N], p, times=ticks0, time_unit="ms", absolute_tolerance=tol).payload
+    g = signewton.codec.encode_blocks(x0, [N], p, times=ticks0, time_unit="ms", absolute_tolerance=tol).payload
     b0 = bound(x0, p, tol)
     hist = []
     prev = None
@@ -24,11 +24,11 @@ def run(x0, p, tol, perturb):
     for c in range(CYCLES):
         vals, ts = perturb(c)
         if c % 2 == 0:
-            g = fluxcode.upsert(g, vals, ts, p, block_sizing=4 * N, time_unit="ms", absolute_tolerance=tol).payload
+            g = signewton.codec.upsert(g, vals, ts, p, block_sizing=4 * N, time_unit="ms", absolute_tolerance=tol).payload
         else:
-            g = fluxcode.upsert(g, [], np.array([], np.int64), p, block_sizing=4 * N, time_unit="ms",
+            g = signewton.codec.upsert(g, [], np.array([], np.int64), p, block_sizing=4 * N, time_unit="ms",
                                 delete_ranges=np.stack([ts, ts + 1], 1), absolute_tolerance=tol).payload
-        d = fluxcode.decode_group(g)
+        d = signewton.codec.decode_group(g)
         cur = d.values[np.searchsorted(d.times.view(np.int64), ticks0)]
         hist.append(np.max(np.abs(cur - x0)) / b0)
         if prev is not None and not np.array_equal(prev, cur):

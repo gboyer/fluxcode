@@ -1,5 +1,5 @@
 [package]
-name = "fluxcode-core-fuzz"
+name = "signewton-codec-fuzz"
 version = "0.0.0"
 edition = "2021"
 publish = false
@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-fluxcode_core = { path = "../crates/fluxcode-core" }
+signewton_codec = { path = "../crates/signewton-codec" }
 zstd-safe = { version = "7", default-features = false, features = ["std"] }
 
 [[bin]]

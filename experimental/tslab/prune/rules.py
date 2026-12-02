@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""How many points to keep, from a fluxprune._api.Ranking's error curve e[k] (relative RMSE of keeping k).
+"""How many points to keep, from a signewton.prune._api.Ranking's error curve e[k] (relative RMSE of keeping k).
 
 Every rule is a function of the curve only, so all of them run on the same ranking:
 
@@ -12,7 +12,7 @@ Every rule is a function of the curve only, so all of them run on the same ranki
 - marginal_rmse(lam): the k that minimises e + lam * k: the allocation with the least mean RMSE over
                     blocks for a total number of points.
 - amortized(theta): the first k where e[k] / (points added beyond the required) < theta: Ranking.count(), by
-                    default above the noise floor (√(e² - σ²), σ from fluxprune's noise kernel).
+                    default above the noise floor (√(e² - σ²), σ from signewton.prune's noise kernel).
 - noisy(rule, ...):  the same rule with eps raised to the block's noise level, estimated from the curve:
                     keeping the best half of white noise's points leaves 0.29 of its sigma (noise()).
 - knee(alpha, eps): the first k where doubling the points improves the error by less than a factor

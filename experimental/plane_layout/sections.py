@@ -28,10 +28,10 @@ import zstandard
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fluxcode
+import signewton.codec
 from _series import planes
 from _signals import CLOCKS, MINUTE, clock_minute, minute
-from fluxcode import _format, _group
+from signewton.codec import _format, _group
 from layouts import field_streams
 
 ZC = zstandard.ZstdCompressor(level=3, write_checksum=False, write_content_size=True)
@@ -41,7 +41,7 @@ Z = lambda *parts: len(ZC.compress(b"".join(bytes(p) for p in parts)))
 
 def body(x, mode, times=None):
     with planes(mode, flush=False):
-        groups, *_ = fluxcode.encode(x, times=times, time_unit=None if times is None else "ns")
+        groups, *_ = signewton.codec.encode(x, times=times, time_unit=None if times is None else "ns")
     (group,) = groups
     return _group.decompress(group)
 

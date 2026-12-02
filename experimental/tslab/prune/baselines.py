@@ -20,8 +20,8 @@ and `exact_rmse`: the relative time-weighted RMSE of any subset, by brute force.
 import heapq
 
 import numpy as np
-from fluxprune._guard import _worst
-from fluxprune._rank import chord_errors
+from signewton.prune._guard import _worst
+from signewton.prune._rank import chord_errors
 from numba import njit
 
 from tslab.common.historian import swinging_door
@@ -211,7 +211,7 @@ def _optimal_with(tau, y, k, req):
 
 
 # ---------------------------------------------------------------------------
-# The max_error pass's alternatives, against fluxprune's farthest reach (fluxprune._guard.max_error_kernel)
+# The max_error pass's alternatives, against fluxprune's farthest reach (signewton.prune._guard.max_error_kernel)
 # ---------------------------------------------------------------------------
 
 @njit(cache=True)

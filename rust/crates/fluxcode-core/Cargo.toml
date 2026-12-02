@@ -1,9 +1,0 @@
-[package]
-name = "fluxcode_core"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-publish = false
-
-[dependencies]
-zstd-safe = { version = "7", default-features = false, features = ["std"] }

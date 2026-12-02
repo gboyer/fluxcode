@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""Tests for the pure-Python reference decoder (``fluxcode._reference_decoder``).
+"""Tests for the pure-Python reference decoder (``signewton.codec._reference_decoder``).
 
 Verifies bit-for-bit agreement with the production decoder across all 27 golden cases,
 every wire-format feature, 120 randomized differential cases, and every §7 validation
@@ -15,9 +15,9 @@ import numpy as np
 import pytest
 import zstandard
 
-import fluxcode
-from fluxcode import DecodedGroup, Params
-from fluxcode._reference_decoder import decode_group as ref_decode_group
+import signewton.codec
+from signewton.codec import DecodedGroup, Params
+from signewton.codec._reference_decoder import decode_group as ref_decode_group
 from tests.test_golden import CASES
 
 _ZSTD_COMPRESS = zstandard.ZstdCompressor()
@@ -45,7 +45,7 @@ def _assert_bit_identical(actual: DecodedGroup, expected: DecodedGroup) -> None:
 
 def _check_payload(payload: bytes) -> DecodedGroup:
     """Decodes ``payload`` with both production and reference decoders and compares."""
-    prod = fluxcode.decode_group(payload)
+    prod = signewton.codec.decode_group(payload)
     ref = ref_decode_group(payload)
     _assert_bit_identical(ref, prod)
     return ref
@@ -129,7 +129,7 @@ def test_grid_families_and_extremes() -> None:
     for case in cases:
         values, params = case[0], case[1]
         tol = case[2] if len(case) > 2 else 0.0
-        enc = fluxcode.encode_group(
+        enc = signewton.codec.encode_group(
             values, params, block_len=64, absolute_tolerance=tol
         )
         _check_payload(enc.payload)
@@ -146,16 +146,16 @@ def test_exceptions_escapes_and_repeats() -> None:
     x[256:320] = np.nan  # all-NaN block
     x[320:384] = np.inf  # all-+inf block
     x[400] = rng.uniform(1e5, 2e5)
-    enc = fluxcode.encode_group(x, Params(), block_len=64)
+    enc = signewton.codec.encode_group(x, Params(), block_len=64)
     _check_payload(enc.payload)
 
 
 def test_empty_and_short_blocks_and_efforts() -> None:
     rng = np.random.default_rng(303)
     # Empty group (0 blocks), untimed and timed
-    enc_empty = fluxcode.encode_blocks(np.empty(0), [], Params())
+    enc_empty = signewton.codec.encode_blocks(np.empty(0), [], Params())
     _check_payload(enc_empty.payload)
-    enc_empty_t = fluxcode.encode_blocks(
+    enc_empty_t = signewton.codec.encode_blocks(
         np.empty(0), [], Params(), times=np.empty(0, dtype="datetime64[ms]")
     )
     _check_payload(enc_empty_t.payload)
@@ -165,13 +165,15 @@ def test_empty_and_short_blocks_and_efforts() -> None:
     values = rng.normal(10.0, 2.0, sum(sizes))
     seen_layouts: set[bool] = set()
     for effort in range(1, 10):
-        enc = fluxcode.encode_blocks(values, sizes, Params(), effort=effort)
+        enc = signewton.codec.encode_blocks(values, sizes, Params(), effort=effort)
         seen_layouts.add(bool(enc.payload[1] & 0x01))
         _check_payload(enc.payload)
     # Also force both bit-plane and byte-plane layouts directly via a wider signal
     wide_sig = rng.uniform(-1000.0, 1000.0, 512)
     for effort in (1, 9):
-        enc = fluxcode.encode_group(wide_sig, Params(), block_len=128, effort=effort)
+        enc = signewton.codec.encode_group(
+            wide_sig, Params(), block_len=128, effort=effort
+        )
         seen_layouts.add(bool(enc.payload[1] & 0x01))
         _check_payload(enc.payload)
     assert seen_layouts == {False, True}
@@ -185,7 +187,9 @@ def test_all_time_units_and_group_time_step(unit: str) -> None:
     ticks = (1_700_000_000_000 + np.arange(n, dtype=np.int64) * 1000).view(
         f"datetime64[{unit}]"
     )
-    enc = fluxcode.encode_blocks(vals, [0, 1, 2, 61, 0, 64], Params(), times=ticks)
+    enc = signewton.codec.encode_blocks(
+        vals, [0, 1, 2, 61, 0, 64], Params(), times=ticks
+    )
     if unit == "ns":
         assert enc.payload[1] & 0x10  # group_time_step flag set
     _check_payload(enc.payload)
@@ -206,7 +210,7 @@ def test_irregular_wide_constant_and_rounded_times() -> None:
     blocks_t = [b_const, b_one, b_irreg32, b_wide]
     sizes = [len(b) for b in blocks_t]
     ticks = np.concatenate(blocks_t).view("datetime64[ns]")
-    enc = fluxcode.encode_blocks(
+    enc = signewton.codec.encode_blocks(
         rng.normal(size=sum(sizes)), sizes, Params(), times=ticks
     )
     _check_payload(enc.payload)
@@ -215,7 +219,9 @@ def test_irregular_wide_constant_and_rounded_times() -> None:
     huge_t = np.array([-(1 << 62), int64_max - 10], dtype=np.int64).view(
         "datetime64[s]"
     )
-    enc_huge = fluxcode.encode_blocks(np.array([1.0, 2.0]), [2], Params(), times=huge_t)
+    enc_huge = signewton.codec.encode_blocks(
+        np.array([1.0, 2.0]), [2], Params(), times=huge_t
+    )
     _check_payload(enc_huge.payload)
 
     # Lossy time_error rounding
@@ -224,7 +230,7 @@ def test_irregular_wide_constant_and_rounded_times() -> None:
         + np.arange(300, dtype=np.int64) * 1000
         + rng.integers(-30, 31, 300)
     ).view("datetime64[us]")
-    enc_rounded = fluxcode.encode_group(
+    enc_rounded = signewton.codec.encode_group(
         rng.normal(size=300), Params(time_error=0.1), block_len=100, times=jittered
     )
     _check_payload(enc_rounded.payload)
@@ -341,7 +347,7 @@ def test_randomized_differential_120_cases() -> None:
                 deltas[0] = 0
                 base = int(rng.integers(-1_000_000, 1_000_000))
                 times = (base + np.cumsum(deltas)).view(f"datetime64[{unit}]")
-            enc = fluxcode.encode_blocks(
+            enc = signewton.codec.encode_blocks(
                 vals,
                 sizes,
                 params,
@@ -350,7 +356,7 @@ def test_randomized_differential_120_cases() -> None:
                 effort=effort,
             )
         else:
-            enc = fluxcode.encode_blocks(
+            enc = signewton.codec.encode_blocks(
                 vals, sizes, params, absolute_tolerance=abs_tol, effort=effort
             )
 
@@ -358,7 +364,7 @@ def test_randomized_differential_120_cases() -> None:
 
         # Exercise update splicing on every 5th non-empty case
         if num_blocks >= 2 and case_idx % 5 == 0 and not timed:
-            updated = fluxcode.update(
+            updated = signewton.codec.update(
                 enc.payload, {0: np.array([1.25, 2.5, np.nan, np.inf])}, params
             )
             _check_payload(updated.payload)
@@ -370,14 +376,14 @@ def test_randomized_differential_120_cases() -> None:
 
 
 def _make_base_untimed() -> bytes:
-    return fluxcode.encode_group(
+    return signewton.codec.encode_group(
         np.linspace(0.0, 10.0, 16), Params(), block_len=8
     ).payload
 
 
 def _make_base_timed() -> bytes:
     ticks = (1_000_000 + np.arange(16, dtype=np.int64) * 1000).view("datetime64[ns]")
-    return fluxcode.encode_group(
+    return signewton.codec.encode_group(
         np.linspace(0.0, 10.0, 16), Params(), block_len=8, times=ticks
     ).payload
 
@@ -471,7 +477,7 @@ def test_reject_body_size_and_escape_errors() -> None:
         ref_decode_group(_repack(bytes(hdr), bytes(body) + b"\x00" * 8))
 
     # Repeat-escape (11b) before first escape (10b)
-    esc_enc = fluxcode.encode_group(
+    esc_enc = signewton.codec.encode_group(
         np.array([1.0, 2.0, np.inf, 3.0, 4.0, 5.0, 6.0, 7.0]), Params(), block_len=8
     ).payload
     ehdr, ebody = _unpack_raw(esc_enc)
@@ -486,7 +492,7 @@ def test_reject_body_size_and_escape_errors() -> None:
 def test_reject_per_block_metadata_errors() -> None:
     # 1-block untimed binary group (8 samples): offsets
     # flags=0, size=1..2, exp=3..4, scale=5..8, anchor=9..16
-    base = fluxcode.encode_group(
+    base = signewton.codec.encode_group(
         np.linspace(0.0, 7.0, 8), Params(grids="binary"), block_len=8
     ).payload
     hdr, body = _unpack_raw(base)
@@ -562,7 +568,7 @@ def test_reject_per_block_metadata_errors() -> None:
             ref_decode_group(_repack(bytes(hdr), b))
 
     # Empty block with non-zero metadata
-    empty_blk = fluxcode.encode_blocks(np.empty(0), [0], Params()).payload
+    empty_blk = signewton.codec.encode_blocks(np.empty(0), [0], Params()).payload
     ehdr, ebody = _unpack_raw(empty_blk)
     for byte_pos in (0, 3, 5, 9):
         b = bytearray(ebody)
@@ -592,7 +598,9 @@ def test_reject_time_errors() -> None:
 
     # Build a clean 2-block timed group WITHOUT group_time_step (step = 1)
     ticks = (1_000 + np.arange(16, dtype=np.int64)).view("datetime64[ns]")
-    t2 = fluxcode.encode_group(np.zeros(16), Params(), block_len=8, times=ticks).payload
+    t2 = signewton.codec.encode_group(
+        np.zeros(16), Params(), block_len=8, times=ticks
+    ).payload
     thdr, tbody = _unpack_raw(t2)
     assert not (thdr[1] & 0x10)
     # 2 blocks: time_starts at 34..49, time_steps at 50..65, time_refs at 66..81
@@ -632,7 +640,7 @@ def test_reject_time_errors() -> None:
         ref_decode_group(_repack(bytes(thdr), b))
 
     # 1-sample block with non-zero step or ref
-    one_t = fluxcode.encode_blocks(
+    one_t = signewton.codec.encode_blocks(
         np.array([1.0]), [1], Params(), times=np.array([100], dtype="datetime64[ns]")
     ).payload
     ohdr, obody = _unpack_raw(one_t)
@@ -647,7 +655,7 @@ def test_reject_time_errors() -> None:
     irreg_ticks = np.array(
         [100, 101, 102, 102 + (1 << 35), 103 + (1 << 35)], dtype=np.int64
     ).view("datetime64[ns]")
-    wide_enc = fluxcode.encode_blocks(
+    wide_enc = signewton.codec.encode_blocks(
         np.zeros(5), [5], Params(), times=irreg_ticks
     ).payload
     whdr, wbody = _unpack_raw(wide_enc)

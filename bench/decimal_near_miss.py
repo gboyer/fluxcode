@@ -17,7 +17,7 @@ import time
 
 import numpy as np
 
-from fluxcode import Params, encode_group
+from signewton.codec import Params, encode_group
 from tests._signals import minute
 
 BLOCK = 1000

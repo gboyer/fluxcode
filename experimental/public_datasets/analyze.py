@@ -27,12 +27,16 @@ os.environ.setdefault("NUMBA_NUM_THREADS", "1")
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bench"))
 import _fresh_numba_cache  # noqa: E402, F401
-import fluxcode  # noqa: E402
+import signewton.codec  # noqa: E402
 import numpy as np  # noqa: E402
 import zstandard as zstd  # noqa: E402
-from fluxcode import Params, verify  # noqa: E402
+from signewton.codec import Params, verify  # noqa: E402
 
-DATA_DIR = Path(os.environ.get("FLUXCODE_DATA_DIR") or (Path(__file__).resolve().parent / "data"))
+DATA_DIR = Path(
+    os.environ.get("SIGNEWTON_DATA_DIR")
+    or os.environ.get("FLUXCODE_DATA_DIR")
+    or (Path(__file__).resolve().parent / "data")
+)
 
 
 @dataclass
@@ -513,10 +517,10 @@ def eval_fluxcode(
     block_len: int = 1000,
     blocks_per_group: int = 60,
     run_verify: bool = False,
-    effort: int = fluxcode.DEFAULT_EFFORT,
+    effort: int = signewton.codec.DEFAULT_EFFORT,
 ) -> dict[str, float | bool | int]:
     t0 = time.perf_counter()
-    encoded = fluxcode.encode(
+    encoded = signewton.codec.encode(
         x, params, block_len=block_len, blocks_per_group=blocks_per_group, times=times,
         effort=effort,
     )
@@ -526,7 +530,7 @@ def eval_fluxcode(
     maxs = [g.block_max for g in encoded.groups]
 
     t0 = time.perf_counter()
-    decoded = [fluxcode.decode_group(g) for g in groups]
+    decoded = [signewton.codec.decode_group(g) for g in groups]
     td = time.perf_counter() - t0
 
     y = np.concatenate([d.values for d in decoded])
@@ -571,7 +575,7 @@ def eval_fluxcode(
             if g_idx in (0, len(groups) - 1):
                 xg = x[pos : pos + n_g]
                 tg = times[pos : pos + n_g] if times is not None else None
-                res = fluxcode.encode_group(xg, params, block_len=block_len, times=tg)
+                res = signewton.codec.encode_group(xg, params, block_len=block_len, times=tg)
                 errs = verify.encode_group(res, xg, params, block_len=block_len, times=tg)
                 verify_errs += len(errs)
             pos += n_g
@@ -590,7 +594,7 @@ def eval_fluxcode(
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--verify", action="store_true", help="Run fluxcode.verify on first & last block group of each series.")
+    ap.add_argument("--verify", action="store_true", help="Run signewton.codec.verify on first & last block group of each series.")
     ap.add_argument("--out", type=Path, default=None, help="Optional path to write Markdown report.")
     ap.add_argument("--json", type=Path, default=None, help="Optional path to write structured JSON results.")
     args = ap.parse_args()
@@ -640,9 +644,9 @@ def main() -> None:
 
     # (params, effort): effort is an encode argument, not a Params field.
     configs = {
-        "default": (Params(), fluxcode.DEFAULT_EFFORT),
-        "nf0": (Params(noise_floor_sigma=0), fluxcode.DEFAULT_EFFORT),
-        "bin_nf0": (Params(noise_floor_sigma=0, grids="binary"), fluxcode.DEFAULT_EFFORT),
+        "default": (Params(), signewton.codec.DEFAULT_EFFORT),
+        "nf0": (Params(noise_floor_sigma=0), signewton.codec.DEFAULT_EFFORT),
+        "bin_nf0": (Params(noise_floor_sigma=0, grids="binary"), signewton.codec.DEFAULT_EFFORT),
         "eff1": (Params(), 1),
         "eff5": (Params(), 5),
     }
@@ -800,7 +804,7 @@ def main() -> None:
             for f in verify_failures:
                 emit(f"- {f}")
         else:
-            emit("## Verification: ALL PASSED (`fluxcode.verify.encode_group` returned 0 errors on all tested groups, including timestamped & `time_error` runs)\n")
+            emit("## Verification: ALL PASSED (`signewton.codec.verify.encode_group` returned 0 errors on all tested groups, including timestamped & `time_error` runs)\n")
 
     if args.out is not None:
         args.out.write_text("\n".join(lines) + "\n", encoding="utf-8")

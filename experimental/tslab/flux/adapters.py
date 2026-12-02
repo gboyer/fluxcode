@@ -8,10 +8,10 @@ decodes from its own bytes (header, per-block anchors, zstd frame); errors are %
 
 import time
 
-import fluxcode
+import signewton.codec
 import numpy as np
 import zstandard
-from fluxcode import Params, _format, _reference_decoder
+from signewton.codec import Params, _format, _reference_decoder
 
 from tslab.common.datasets import DISCRETE, load, load_discrete
 
@@ -23,7 +23,7 @@ class FluxCodec:
     Params.effort decides) -> zstd; with f, the step
     is at most f * sigma on blocks that look like white noise. `params` overrides bits / noise_f."""
 
-    def __init__(self, bits=16, noise_f=None, params=None, effort=fluxcode.DEFAULT_EFFORT):
+    def __init__(self, bits=16, noise_f=None, params=None, effort=signewton.codec.DEFAULT_EFFORT):
         self.params = params or Params(max_quantize_bits=bits, noise_floor_sigma=noise_f or 0)
         self.effort = effort
         self.name = f"fluxcode-{bits}" + (f"-f{noise_f:g}" if noise_f else "")
@@ -31,7 +31,7 @@ class FluxCodec:
                       + (f", noise floor f = {noise_f:g}" if noise_f else ""))
 
     def group(self, X):
-        return fluxcode.encode_group(
+        return signewton.codec.encode_group(
             np.ascontiguousarray(X).ravel(),
             self.params,
             block_len=X.shape[1],
@@ -58,7 +58,7 @@ class FluxCodec:
         return group, infos
 
     def decode_group(self, data, nb, n):
-        return fluxcode.decode_group(data).values.reshape(nb, n)
+        return signewton.codec.decode_group(data).values.reshape(nb, n)
 
 
 FLUX_CODECS = [FluxCodec(b) for b in (10, 12, 16)] + [FluxCodec(16, f) for f in (0.01, 0.03, 0.1, 0.25, 0.5, 1.0)]

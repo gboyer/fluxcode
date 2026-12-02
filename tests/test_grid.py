@@ -6,9 +6,9 @@ ties to even, and e the finest step whose snapped grid fits (ENCODER §5.1, §5.
 import numpy as np
 import pytest
 
-import fluxcode
-from fluxcode import Params
-from fluxcode._format import BLOCK_FLAG_DECIMAL
+import signewton.codec
+from signewton.codec import Params
+from signewton.codec._format import BLOCK_FLAG_DECIMAL
 from tests._series import group_rows, min_exponent_for_span, snapped_exponent_for_range
 
 RAW = Params(noise_floor_sigma=0, grids="binary")
@@ -19,7 +19,7 @@ DBL_MAX = float(np.finfo(np.float64).max)
 
 def encode_block(x, params=RAW):
     """(group, e, anchor) of x as one block."""
-    group = fluxcode.encode_blocks(x, [len(x)], params).payload
+    group = signewton.codec.encode_blocks(x, [len(x)], params).payload
     rows = group_rows(group)
     return (
         group,
@@ -29,7 +29,7 @@ def encode_block(x, params=RAW):
 
 
 def decode(group):
-    return fluxcode.decode_group(group).values
+    return signewton.codec.decode_group(group).values
 
 
 @pytest.mark.parametrize("e", [-20, -10, -3, 0, 5])
@@ -207,9 +207,11 @@ def test_straddling_updates_keep_a_bounded_error():
         10, "ms"
     )  # 100 samples per one-second block
     x = np.cumsum(rng.normal(size=1000))
-    sizing = fluxcode.TimeBlockSizing(preferred_durations=(SECOND,), preferred_size=100)
-    group = fluxcode.encode_blocks(
-        x, fluxcode.time_block_sizes(t, sizing), RAW, times=t
+    sizing = signewton.codec.TimeBlockSizing(
+        preferred_durations=(SECOND,), preferred_size=100
+    )
+    group = signewton.codec.encode_blocks(
+        x, signewton.codec.time_block_sizes(t, sizing), RAW, times=t
     ).payload
     lo, hi = (
         START + 5 * SECOND + np.timedelta64(500, "ms"),
@@ -223,7 +225,7 @@ def test_straddling_updates_keep_a_bounded_error():
     for _ in range(200):
         center, spread = x[kept].mean(), np.ptp(x[kept])
         new = center + rng.uniform(-2, 2) * spread * rng.uniform(0.5, 2, replaced.sum())
-        group = fluxcode.upsert(
+        group = signewton.codec.upsert(
             group,
             new,
             t[replaced],

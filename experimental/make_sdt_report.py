@@ -21,7 +21,7 @@ import html
 from pathlib import Path
 
 import _fresh_numba_cache  # noqa: E402, F401  (before fluxcode: a cache keyed on its sources)
-import fluxcode
+import signewton.codec
 import matplotlib
 
 matplotlib.use("Agg")
@@ -29,8 +29,8 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker
 import numpy as np
 import zstandard
-from fluxcode import Params
-from fluxcode.verify import NOISE_FLOOR_MIN_SAMPLES as NOISE_MIN_LEN
+from signewton.codec import Params
+from signewton.codec.verify import NOISE_FLOOR_MIN_SAMPLES as NOISE_MIN_LEN
 
 from tslab.classic.gorilla import Gorilla
 from tslab.common.historian import (
@@ -60,18 +60,18 @@ OFF = Params(noise_floor_sigma=0)
 def time_blocks(minutes):
     # Fixed epoch-aligned windows (the retired encode_time_blocks): one preferred duration, so
     # time_block_sizes buckets by it (epoch-aligned, so midnight-aligned); empty windows get no block.
-    sizing = fluxcode.TimeBlockSizing(preferred_durations=(np.timedelta64(minutes, "m"),))
+    sizing = signewton.codec.TimeBlockSizing(preferred_durations=(np.timedelta64(minutes, "m"),))
 
     def encode(values, ticks, params):
         times = ticks.view("datetime64[ns]")
-        sizes = fluxcode.time_block_sizes(times, sizing)
-        return fluxcode.encode_blocks(values, sizes, params, times=times).payload
+        sizes = signewton.codec.time_block_sizes(times, sizing)
+        return signewton.codec.encode_blocks(values, sizes, params, times=times).payload
     return encode
 
 
 def point_blocks(size):
     def encode(values, ticks, params):
-        return fluxcode.encode_group(values, params, block_len=size, times=ticks.view("datetime64[ns]")).payload
+        return signewton.codec.encode_group(values, params, block_len=size, times=ticks.view("datetime64[ns]")).payload
     return encode
 
 
@@ -109,13 +109,13 @@ def flux_measure(scans, idx, ticks, params, encode=ENCODE):
     depend on the floor); floored blocks are those that decode differently with it off."""
     values = scans[idx]
     group = encode(values, ticks, params)
-    decoded = fluxcode.decode_group(group)
+    decoded = signewton.codec.decode_group(group)
     assert np.array_equal(decoded.times.view(np.int64), ticks)
     off = dataclasses.replace(params, noise_floor_sigma=0)
     off_group = encode(values, ticks, off)
-    time_bytes = len(off_group) - len(fluxcode.encode_blocks(values, decoded.block_sizes, off).payload)
+    time_bytes = len(off_group) - len(signewton.codec.encode_blocks(values, decoded.block_sizes, off).payload)
     ends = np.cumsum(decoded.block_sizes)
-    differs = np.add.reduceat(decoded.values != fluxcode.decode_group(off_group).values, ends - decoded.block_sizes)
+    differs = np.add.reduceat(decoded.values != signewton.codec.decode_group(off_group).values, ends - decoded.block_sizes)
     trend = interp(idx, decoded.values, DAY_S)
     return {"bytes": len(group), "value_bytes": len(group) - time_bytes, "point_err": np.abs(decoded.values - values).max(),
             "exact": np.count_nonzero(decoded.values == values), "trend_err": np.abs(trend - scans).max(),
@@ -144,8 +144,8 @@ def every_scan(scans, budgets):
     ticks = (DAY_START_NS + np.arange(DAY_S, dtype=np.int64) * SECOND_NS).view("datetime64[ns]")
 
     def run(params):
-        group = fluxcode.encode_group(scans, params, block_len=1000, times=ticks).payload
-        return len(group), np.abs(fluxcode.decode_group(group).values - scans).max()
+        group = signewton.codec.encode_group(scans, params, block_len=1000, times=ticks).payload
+        return len(group), np.abs(signewton.codec.decode_group(group).values - scans).max()
 
     sweep = [(*run(Params(min_quantize_bits=1, max_quantize_bits=bits, noise_floor_sigma=0)), bits)
              for bits in range(1, 17)]
@@ -157,8 +157,8 @@ def resampled(read_back, idx, values):
     max error against that read-back."""
     series = read_back(idx, values, DAY_S)
     ticks = (DAY_START_NS + np.arange(DAY_S, dtype=np.int64) * SECOND_NS).view("datetime64[ns]")
-    group = fluxcode.encode_group(series, DEFAULT, block_len=1000, times=ticks).payload
-    return len(group), np.abs(fluxcode.decode_group(group).values - series).max()
+    group = signewton.codec.encode_group(series, DEFAULT, block_len=1000, times=ticks).payload
+    return len(group), np.abs(signewton.codec.decode_group(group).values - series).max()
 
 
 READ_BACKS = (("interpolated", interp), ("held", hold))
@@ -357,7 +357,7 @@ errors only, no timings). The simulator lives in <a href="../tslab/common/histor
                         f"<td>{r['n'] / DAYS:,.0f}</td><td>{DAY_S * DAYS / r['n']:,.1f}</td>"
                         f"<td>{max(r['sdt_trend_err']) / dev:.2f}</td><td>{np.mean(r['sdt_trend_rms']) / dev:.2f}</td></tr>")
     tags_tbl.append("</table><p class='muted'>Points per day is the mean across all days. Trend vs scans shows the worst "
-                    "daily max error and mean RMS error in CompDevs, measured before applying fluxcode.</p>")
+                    "daily max error and mean RMS error in CompDevs, measured before applying signewton.codec.</p>")
     h.append(f"""<h2 id="tags">The tags</h2>
 <p>Each tag is scanned once per second for a day, then passed through an exception filter (ExcDev = CompDev / 2, the
 standard rule, also reporting the scan just before each exception) and swinging-door compression (CompMax = 8 h).
@@ -406,7 +406,7 @@ fluxcode encodes one block group per tag-day using {LAYOUT} (<a href="#layout">l
     h.append(f"""<h2 id="accuracy">Accuracy against the scans</h2>
 <p>Downstream consumers see the reconstructed trend—straight lines connecting the decoded points—compared against the
 original 1 s scans. The table reports worst-case errors in CompDevs over the {days}, showing the historian's own SDT
-error alongside the combined error after fluxcode.</p>"""
+error alongside the combined error after signewton.codec.</p>"""
              + "".join(acc_tbl))
 
     h.append(noise_floor_section(results))
@@ -602,7 +602,7 @@ points/day) only take a few hundred bytes per day under any coder, so block over
 keep storage management simple, and that overhead only affects tags that are already tiny.</li>
 <li><b>Scan-aligned timestamps are cheap.</b> Because every interval is a whole number of scans, timestamps add only
 {span(times)} bytes per point on dense tags. Millisecond-resolution device timestamps add {span(source)} bytes per point.</li>
-<li><b>Negligible error added to SDT.</b> At default settings, the trend reconstructed from fluxcode-decoded points has
+<li><b>Negligible error added to SDT.</b> At default settings, the trend reconstructed from signewton.codec-decoded points has
 essentially the same worst-case error as the raw historian archive (<a href="#accuracy">accuracy</a>), which is already
 around 2 CompDevs from swinging door itself.</li>
 <li><b>SDT is not always smaller than storing every scan.</b> At matched max error, encoding every 1 s scan directly

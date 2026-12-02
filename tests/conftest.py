@@ -9,6 +9,6 @@ import tempfile
 # numba's cache=True checks only the timestamp of the file defining a function, not the constants
 # and helpers it uses from other modules, so a warm cache can keep testing stale code. Must be set
 # before numba is imported.
-_cache_dir = tempfile.mkdtemp(prefix="fluxprune-numba-")
+_cache_dir = tempfile.mkdtemp(prefix="signewton-prune-numba-")
 os.environ["NUMBA_CACHE_DIR"] = _cache_dir
 atexit.register(shutil.rmtree, _cache_dir, ignore_errors=True)

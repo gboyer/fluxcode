@@ -16,20 +16,20 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fluxcode
+import signewton.codec
 from _series import planes
 from _signals import DISCRETE, KINDS, discrete_minute, minute
 from corpus import configs, draw_signal
-from fluxcode import Params
+from signewton.codec import Params
 
 COLUMNS = {"effort 4": None, "effort 5": (3,), "zstd 7 alone": (7,), "zstd 9 alone": (9,), "3 and 7": (3, 7), "3 and 9": (3, 9)}
 
 
 def size(x, params, levels):
     if levels is None:
-        return len(fluxcode.encode(x, params)[0][0])
+        return len(signewton.codec.encode(x, params)[0][0])
     with planes("best", zstd_levels=levels):
-        return len(fluxcode.encode(x, params)[0][0])
+        return len(signewton.codec.encode(x, params)[0][0])
 
 
 if __name__ == "__main__":

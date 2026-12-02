@@ -10,8 +10,8 @@
 
 #![no_main]
 
-use fluxcode_core::decoder::decode_group;
-use fluxcode_core::format::{parse_header, GROUP_FLAG_SERIES, HEADER_BYTES, SERIES_HEADER_BYTES};
+use signewton_codec::decoder::decode_group;
+use signewton_codec::format::{parse_header, GROUP_FLAG_SERIES, HEADER_BYTES, SERIES_HEADER_BYTES};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

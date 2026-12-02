@@ -21,8 +21,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-import fluxcode
-from fluxcode import Params
+import signewton.codec
+from signewton.codec import Params
 from tests._series import decode_series, encode_series
 from tests._signals import HIDDEN_GRIDS, KINDS, MINUTE, discrete_minute, minute
 
@@ -118,7 +118,7 @@ def main():
                 lambda x=x, p=p, eff=eff: encode_series(x, p, effort=eff), a.reps
             )
             td, ys = best(
-                lambda groups=groups: fluxcode.decode(groups), a.reps
+                lambda groups=groups: signewton.codec.decode(groups), a.reps
             )  # one DecodedGroup per block group, as rows are read
             err = (
                 np.abs(np.concatenate([decoded.values for decoded in ys]) - x)
@@ -160,7 +160,7 @@ def main():
                 )
                 td, _ = best(
                     lambda: list(
-                        pool.map(lambda e: fluxcode.decode(e), encoded.values())
+                        pool.map(lambda e: signewton.codec.decode(e), encoded.values())
                     ),
                     a.reps,
                 )

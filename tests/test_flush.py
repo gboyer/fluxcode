@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 import zstandard
 
-import fluxcode
-from fluxcode import Params, _compress, _format
-from fluxcode._types import MAX_EFFORT, MIN_EFFORT
+import signewton.codec
+from signewton.codec import Params, _compress, _format
+from signewton.codec._types import MAX_EFFORT, MIN_EFFORT
 from tests._series import decompress_body
 from tests._signals import minute
 
@@ -26,7 +26,7 @@ def test_every_effort_has_settings():
     assert sorted(_compress.EFFORTS) == list(EFFORTS)
     for bad in (0, MAX_EFFORT + 1, 5.0, True, "5"):
         with pytest.raises(ValueError, match="effort"):
-            fluxcode.encode_group(
+            signewton.codec.encode_group(
                 [1.0, 2.0],
                 block_len=2,
                 effort=bad,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
@@ -39,7 +39,7 @@ def test_efforts_decode_the_same(kind):
     x[123] = np.nan  # a flagged block too
     reference = None
     for effort in EFFORTS:
-        (group,) = fluxcode.encode(
+        (group,) = signewton.codec.encode(
             x, block_len=1000, blocks_per_group=60, effort=effort
         ).payloads
         frame = group[_format.HEADER_BYTES :]
@@ -47,14 +47,14 @@ def test_efforts_decode_the_same(kind):
         assert zstandard.ZstdDecompressor().decompress(frame) == bytes(
             body_of(group)
         )  # one shot, no section lengths
-        values = fluxcode.decode_group(group).values
+        values = signewton.codec.decode_group(group).values
         if reference is None:
             reference = values
         np.testing.assert_array_equal(values, reference)
 
 
 def test_large_group_is_smaller_flushed():
-    (group,) = fluxcode.encode(
+    (group,) = signewton.codec.encode(
         minute("random-walk", 3), block_len=1000, blocks_per_group=60, effort=5
     ).payloads
     assert len(group) - _format.HEADER_BYTES < len(
@@ -70,7 +70,7 @@ def test_heuristic_choice():
         ("chirp", False, 0.25),
         ("noisy-sine", True, 0.25),
     ):
-        (group,) = fluxcode.encode(
+        (group,) = signewton.codec.encode(
             minute(kind, 5),
             Params(noise_floor_sigma=floor),
             block_len=1000,
@@ -92,7 +92,7 @@ def test_higher_efforts_are_never_larger(kind):
         x = minute(kind, seed)
         sizes = [
             len(
-                fluxcode.encode(
+                signewton.codec.encode(
                     x, block_len=1000, blocks_per_group=60, effort=effort
                 ).payloads[0]
             )
@@ -107,7 +107,7 @@ def test_efforts_trade_size():
     def size(effort):
         return sum(
             len(
-                fluxcode.encode(
+                signewton.codec.encode(
                     minute(kind, 6),
                     block_len=1000,
                     blocks_per_group=60,

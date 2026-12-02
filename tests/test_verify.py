@@ -8,10 +8,10 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-import fluxcode
-from fluxcode import Params, verify
+import signewton.codec
+from signewton.codec import Params, verify
 
-SIZING = fluxcode.TimeBlockSizing(
+SIZING = signewton.codec.TimeBlockSizing(
     preferred_durations=(np.timedelta64(500, "ms"),), preferred_size=500
 )
 """Time blocks of 500 ms, over the 5 s of ticks below."""
@@ -39,27 +39,31 @@ def checks(violations):
 def test_every_call_passes(series):
     x, t = series
     params = Params(time_error=0.05)
-    result = fluxcode.encode_group(x, block_len=1000)
+    result = signewton.codec.encode_group(x, block_len=1000)
     assert verify.encode_group(result, x, block_len=1000) == []
     assert verify.fixed_point(result.payload) == []
-    result = fluxcode.encode_group(x, params, times=t, time_unit="ns", block_len=1000)
+    result = signewton.codec.encode_group(
+        x, params, times=t, time_unit="ns", block_len=1000
+    )
     assert (
         verify.encode_group(result, x, params, times=t, time_unit="ns", block_len=1000)
         == []
     )
-    result = fluxcode.encode_blocks(x, [1000, 0, 7, 3993])
+    result = signewton.codec.encode_blocks(x, [1000, 0, 7, 3993])
     assert verify.encode_blocks(result, x, [1000, 0, 7, 3993]) == []
-    series_result = fluxcode.encode(x, block_len=100, blocks_per_group=7)
+    series_result = signewton.codec.encode(x, block_len=100, blocks_per_group=7)
     assert verify.encode(series_result, x, block_len=100, blocks_per_group=7) == []
-    timed_sizes = fluxcode.time_block_sizes(t, SIZING, time_unit="ns")
-    timed = fluxcode.encode_blocks(x, timed_sizes, params, times=t, time_unit="ns")
+    timed_sizes = signewton.codec.time_block_sizes(t, SIZING, time_unit="ns")
+    timed = signewton.codec.encode_blocks(
+        x, timed_sizes, params, times=t, time_unit="ns"
+    )
     assert (
         verify.encode_blocks(timed, x, timed_sizes, params, times=t, time_unit="ns")
         == []
     )
     assert verify.fixed_point(timed.payload, params) == []
     ranges = (int(t[100]), int(t[300]))
-    upserted = fluxcode.upsert(
+    upserted = signewton.codec.upsert(
         timed.payload,
         x[:10] + 1,
         t[:10] + 1,
@@ -79,14 +83,14 @@ def test_every_call_passes(series):
         )
         == []
     )
-    group = fluxcode.encode_group(x, block_len=1000).payload
+    group = signewton.codec.encode_group(x, block_len=1000).payload
     blocks = {1: x[:300], 7: x[:5]}
-    assert verify.update(fluxcode.update(group, blocks), group, blocks) == []
+    assert verify.update(signewton.codec.update(group, blocks), group, blocks) == []
 
 
 def test_wrong_statistics(series):
     x, _ = series
-    result = fluxcode.encode_group(x, block_len=1000)
+    result = signewton.codec.encode_group(x, block_len=1000)
     assert checks(
         verify.encode_group(
             replace(result, block_min=result.block_min - 1), x, block_len=1000
@@ -108,7 +112,7 @@ def test_wrong_statistics(series):
 
 def test_values_off_their_grid(series):
     x, _ = series
-    moved = fluxcode.encode_group(x + 0.01, block_len=1000)
+    moved = signewton.codec.encode_group(x + 0.01, block_len=1000)
     found = checks(
         verify.encode_group(
             replace(
@@ -128,7 +132,7 @@ def test_values_off_their_grid(series):
 
 def test_coarser_than_the_params(series):
     x, _ = series
-    coarse = fluxcode.encode_group(
+    coarse = signewton.codec.encode_group(
         x, Params(min_quantize_bits=1, max_quantize_bits=3), block_len=1000
     )
     assert {"range_bound", "fine_bound"} <= checks(
@@ -142,7 +146,7 @@ def test_decimals_changed():
     off = Params(noise_floor_sigma=0)
     assert (
         verify.encode_group(
-            fluxcode.encode_group(x, off, block_len=1000),
+            signewton.codec.encode_group(x, off, block_len=1000),
             x,
             off,
             decimals=2,
@@ -151,7 +155,7 @@ def test_decimals_changed():
         == []
     )
     # Stored on a power-of-two grid (encoded at 8 bits, checked as 16, where cents are exact)
-    coarse = fluxcode.encode_group(
+    coarse = signewton.codec.encode_group(
         x, Params(noise_floor_sigma=0, max_quantize_bits=8), block_len=1000
     )
     assert "decimal" in checks(
@@ -159,8 +163,10 @@ def test_decimals_changed():
     )
     # Where exactness isn't guaranteed, not checked: cents noisier than 1/f steps under the noise floor
     noisy = np.round(100 + 0.1 * rng.normal(size=1000), 2)
-    result = fluxcode.encode_group(noisy, block_len=1000)
-    assert not np.array_equal(fluxcode.decode_group(result.payload).values, noisy)
+    result = signewton.codec.encode_group(noisy, block_len=1000)
+    assert not np.array_equal(
+        signewton.codec.decode_group(result.payload).values, noisy
+    )
     assert verify.encode_group(result, noisy, decimals=2, block_len=1000) == []
     # ... nor samples that aren't decimals of the places given
     assert verify.encode_group(
@@ -171,13 +177,13 @@ def test_decimals_changed():
 def test_lost_non_finite_values(series):
     x, _ = series
     finite = np.nan_to_num(x, nan=0.0, neginf=0.0)
-    result = fluxcode.encode_group(finite, block_len=1000)
+    result = signewton.codec.encode_group(finite, block_len=1000)
     assert "nonfinite" in checks(verify.encode_group(result, x, block_len=1000))
 
 
 def test_wrong_layout(series):
     x, _ = series
-    result = fluxcode.encode_group(x, block_len=500)
+    result = signewton.codec.encode_group(x, block_len=500)
     assert checks(verify.encode_group(result, x, block_len=1000)) == {"layout"}
     assert checks(
         verify.encode_group(replace(result, payload=b"junk"), x, block_len=1000)
@@ -186,12 +192,14 @@ def test_wrong_layout(series):
 
 def test_times(series):
     x, t = series
-    shifted = fluxcode.encode_group(x, times=t + 1, time_unit="ns", block_len=1000)
+    shifted = signewton.codec.encode_group(
+        x, times=t + 1, time_unit="ns", block_len=1000
+    )
     assert checks(
         verify.encode_group(shifted, x, times=t, time_unit="ns", block_len=1000)
     ) == {"times"}
     # Rounded much further than time_error allows (to 0.5 of an interval)
-    rough = fluxcode.encode_group(
+    rough = signewton.codec.encode_group(
         x, Params(time_error=0.5), times=t, time_unit="ns", block_len=1000
     )
     assert checks(
@@ -203,12 +211,12 @@ def test_times(series):
 
 def test_update_touching_other_blocks(series):
     x, _ = series
-    group = fluxcode.encode_group(x, block_len=1000).payload
+    group = signewton.codec.encode_group(x, block_len=1000).payload
     blocks = {1: x[:300]}
-    result = fluxcode.update(group, blocks)
+    result = signewton.codec.update(group, blocks)
     # Every block re-encoded coarser: the untouched ones changed
-    decoded = fluxcode.decode_group(result.payload)
-    coarser = fluxcode.encode_blocks(
+    decoded = signewton.codec.decode_group(result.payload)
+    coarser = signewton.codec.encode_blocks(
         decoded.values, decoded.block_sizes, Params(max_quantize_bits=8)
     ).payload
     assert "untouched" in checks(
@@ -221,11 +229,14 @@ def test_update_touching_other_blocks(series):
 
 def test_upsert_losing_a_sample(series):
     x, t = series
-    timed = fluxcode.encode_blocks(
-        x, fluxcode.time_block_sizes(t, SIZING, time_unit="ns"), times=t, time_unit="ns"
+    timed = signewton.codec.encode_blocks(
+        x,
+        signewton.codec.time_block_sizes(t, SIZING, time_unit="ns"),
+        times=t,
+        time_unit="ns",
     )
     new_values, new_ticks = x[:10] + 1, t[:10] + 1
-    dropped = fluxcode.upsert(
+    dropped = signewton.codec.upsert(
         timed.payload,
         new_values[:-1],
         new_ticks[:-1],
@@ -247,16 +258,21 @@ def test_upsert_losing_a_sample(series):
 def test_kept_samples_moved(series):
     """A kept sample that moves on a grid holding its point is a step away: past the step bound."""
     x, t = series
-    timed = fluxcode.encode_blocks(
-        x, fluxcode.time_block_sizes(t, SIZING, time_unit="ns"), times=t, time_unit="ns"
+    timed = signewton.codec.encode_blocks(
+        x,
+        signewton.codec.time_block_sizes(t, SIZING, time_unit="ns"),
+        times=t,
+        time_unit="ns",
     )
-    result = fluxcode.upsert(
+    result = signewton.codec.upsert(
         timed.payload, x[:1] + 1, t[:1] + 1, block_sizing=SIZING, time_unit="ns"
     )
-    decoded = fluxcode.decode_group(result.payload)
+    decoded = signewton.codec.decode_group(result.payload)
     nudged = decoded.values.copy()
     nudged[200] += 0.01
-    forged = fluxcode.encode_blocks(nudged, decoded.block_sizes, times=decoded.times)
+    forged = signewton.codec.encode_blocks(
+        nudged, decoded.block_sizes, times=decoded.times
+    )
     found = verify.upsert(
         replace(result, payload=forged.payload),
         timed.payload,
@@ -275,7 +291,7 @@ def test_fixed_point_skips_a_target(series):
     params = Params(target_bits_per_sample=6.0)
     assert (
         verify.fixed_point(
-            fluxcode.encode_group(x, params, block_len=1000).payload, params
+            signewton.codec.encode_group(x, params, block_len=1000).payload, params
         )
         == []
     )
@@ -283,7 +299,7 @@ def test_fixed_point_skips_a_target(series):
 
 def test_violation_reads(series):
     x, _ = series
-    result = fluxcode.encode_group(x, block_len=1000)
+    result = signewton.codec.encode_group(x, block_len=1000)
     (violation, *_) = verify.encode_group(
         replace(result, block_min=result.block_min - 1), x, block_len=1000
     )
@@ -313,11 +329,13 @@ def tagged():
         )
     )
     series = {
-        "slow": fluxcode.SeriesInput(np.cumsum(rng.normal(size=10_800)), slow_t),
-        "burst": fluxcode.SeriesInput(np.round(rng.normal(size=2_400), 2), burst_t),
-        "event": fluxcode.SeriesInput(rng.normal(size=350) * 1e3, event_t),
+        "slow": signewton.codec.SeriesInput(np.cumsum(rng.normal(size=10_800)), slow_t),
+        "burst": signewton.codec.SeriesInput(
+            np.round(rng.normal(size=2_400), 2), burst_t
+        ),
+        "event": signewton.codec.SeriesInput(rng.normal(size=350) * 1e3, event_t),
     }
-    return series, fluxcode.encode_tagged(series, order="input")
+    return series, signewton.codec.encode_tagged(series, order="input")
 
 
 def test_tagged_default_time_sizing(tagged):
@@ -326,14 +344,14 @@ def test_tagged_default_time_sizing(tagged):
     series, result = tagged
     assert verify.encode_tagged(result, series, order="input") == []
     for order in ("shape", "tag"):
-        other = fluxcode.encode_tagged(series, order=order)
+        other = signewton.codec.encode_tagged(series, order=order)
         assert verify.encode_tagged(other, series, order=order) == []
     # Encoded with one sizing, checked against another.
     assert checks(
         verify.encode_tagged(
             result,
             series,
-            block_sizing=fluxcode.TimeBlockSizing(preferred_size=50),
+            block_sizing=signewton.codec.TimeBlockSizing(preferred_size=50),
             order="input",
         )
     ) == {"layout"}
@@ -357,7 +375,9 @@ def test_tagged_wrong_layout(tagged):
     assert checks(verify.encode_tagged(result, series, order="tag")) == {"layout"}
     # Times given in a coarser unit than stored.
     coarse = {
-        tag: fluxcode.SeriesInput(item.values, item.times.astype("datetime64[s]"))
+        tag: signewton.codec.SeriesInput(
+            item.values, item.times.astype("datetime64[s]")
+        )
         for tag, item in series.items()
     }
     assert found(result, of=coarse) == {"layout"}
@@ -393,7 +413,10 @@ def test_tagged_values_moved(tagged):
     series, result = tagged
     values = np.array(series["burst"].values, dtype=np.float64)
     values[5] += 1.0
-    moved = {**series, "burst": fluxcode.SeriesInput(values, series["burst"].times)}
+    moved = {
+        **series,
+        "burst": signewton.codec.SeriesInput(values, series["burst"].times),
+    }
     violations = verify.encode_tagged(result, moved, order="input")
     assert (
         {"range_bound", "step_bound", "stats"} >= checks(violations) >= {"step_bound"}
@@ -407,9 +430,9 @@ def test_reference_time_sizing_matches_rust(seed):
     """verify's NumPy time sizing against Rust's on adversarial clocks: duplicate ticks over
     max_block_len (fallback halving and splitting), pre-epoch ticks, durations that don't
     divide each other, and log-ratio ties."""
-    from fluxcode._verify_times import ref_ticks_to_block_sizes
+    from signewton.codec._verify_times import ref_ticks_to_block_sizes
 
-    units: dict[fluxcode.TimeUnit, int] = {"s": 1, "ms": 2, "us": 3, "ns": 4}
+    units: dict[signewton.codec.TimeUnit, int] = {"s": 1, "ms": 2, "us": 3, "ns": 4}
     rng = np.random.default_rng([seed, 2026])
     for case in range(400):
         n = int(rng.integers(1, 400))
@@ -437,12 +460,12 @@ def test_reference_time_sizing_matches_rust(seed):
                 [1, 2, 3, 5, 7, 10, 64, 100, 1000, 4096, 10**6], int(rng.integers(1, 5))
             )
         ]
-        sizing = fluxcode.TimeBlockSizing(
+        sizing = signewton.codec.TimeBlockSizing(
             preferred_size=int(rng.integers(1, 300)),
             preferred_durations=durations,
             max_block_len=int(rng.integers(1, 200)),
         )
-        got = fluxcode.time_block_sizes(ticks, sizing, time_unit=unit)
+        got = signewton.codec.time_block_sizes(ticks, sizing, time_unit=unit)
         want = ref_ticks_to_block_sizes(ticks, units[unit], sizing)
         assert np.array_equal(got, want), (seed, case, sizing)
         assert int(got.sum()) == n and int(got.min()) >= 1
@@ -459,8 +482,8 @@ def test_16_bit_bound_is_the_index_budget():
     params = Params(
         min_quantize_bits=15, max_quantize_bits=16, noise_floor_sigma=0, grids="binary"
     )
-    result = fluxcode.encode_blocks(x, [43], params)
-    error = np.abs(fluxcode.decode_group(result.payload).values - x).max()
+    result = signewton.codec.encode_blocks(x, [43], params)
+    error = np.abs(signewton.codec.decode_group(result.payload).values - x).max()
     span = 16383.99 - 0.12
     assert span / 65535.5 < error <= span / 65535
     assert verify.encode_blocks(result, x, [43], params) == []

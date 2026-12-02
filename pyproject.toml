@@ -1,5 +1,5 @@
 [project]
-name = "fluxcode"
+name = "signewton"
 version = "0.1.0"
 description = "Bounded-error compression of float64 time series with exact binary, decimal, and rational grid detection, per-block delta order, and bit-shuffled zstd"
 readme = "README.md"
@@ -9,9 +9,9 @@ authors = [{ name = "Garry Boyer" }]
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.24",
-    "numba>=0.59",  # used by fluxprune
+    "numba>=0.59",  # used by signewton.prune
     "zstandard>=0.22",
-    "fluxcode-rs>=0.1",
+    "signewton-rs>=0.1",
 ]
 keywords = ["compression", "time series", "float64", "quantization", "lossy", "zstd"]
 classifiers = [
@@ -31,7 +31,7 @@ classifiers = [
 ]
 
 [tool.uv.sources]
-fluxcode-rs = { path = "rust" }  # until it is on PyPI: `uv sync` builds it (needs a Rust toolchain)
+signewton-rs = { path = "rust" }  # until it is on PyPI: `uv sync` builds it (needs a Rust toolchain)
 
 [project.urls]
 Homepage = "https://github.com/gboyer/fluxcode"
@@ -69,10 +69,10 @@ exclude = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["fluxcode", "fluxprune"]
+packages = ["signewton"]
 
 [tool.hatch.build.targets.sdist]
-only-include = ["fluxcode", "fluxprune", "tests", "bench", "docs", "rust", "README.md", "LICENSE", "pyproject.toml"]
+only-include = ["signewton", "tests", "bench", "docs", "rust", "README.md", "LICENSE", "pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -83,7 +83,7 @@ markers = [
 
 [tool.ruff]
 line-length = 88
-extend-exclude = ["experimental", "fluxprune", "docs/design/api-plan.md"]
+extend-exclude = ["experimental", "signewton/prune", "docs/design/api-plan.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "C4", "PIE", "SIM", "RUF100", "RUF021", "RUF043"]
@@ -94,7 +94,7 @@ select = ["E", "F", "W", "I", "B", "UP", "C4", "PIE", "SIM", "RUF100", "RUF021",
 
 [tool.ruff.lint.flake8-bugbear]
 # Params is a frozen dataclass, so a Params() default argument is safe to share.
-extend-immutable-calls = ["fluxcode.Params", "fluxcode._api.Params"]
+extend-immutable-calls = ["signewton.codec.Params", "signewton.codec._api.Params"]
 
 [tool.mypy]
 strict = true

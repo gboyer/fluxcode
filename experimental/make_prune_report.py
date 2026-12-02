@@ -35,10 +35,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
 import html
 
 import _fresh_numba_cache  # noqa: E402, F401  (before numba kernels: a cache keyed on the sources)
-import fluxprune
+import signewton.prune
 import matplotlib
-from fluxprune._api import rank
-from fluxprune._guard import max_error_kernel
+from signewton.prune._api import rank
+from signewton.prune._guard import max_error_kernel
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -180,14 +180,14 @@ def plot_sweep(sw):
 
 def quality(items):
     """RMSE and max error of each method at each k, per block (fluxprune refined is the reference)."""
-    methods = ["fluxprune", "bottom-up (nested)", "top-down", "Visvalingam-Whyatt", "Visvalingam-Whyatt + refine",
+    methods = ["signewton.prune", "bottom-up (nested)", "top-down", "Visvalingam-Whyatt", "Visvalingam-Whyatt + refine",
                "swinging door", "LTTB", "min/max buckets", "uniform"]
     out = {k: {m: {"rmse": [], "max": [], "name": []} for m in methods} for k in QUALITY_KS}
     for it in items:
         t, x, r = it["t"], it["x"], it["r"]
         for k in QUALITY_KS:
             vw = B.visvalingam_whyatt(t, x, k, r.required)
-            picks = {"fluxprune": r.refine(r.top(k), PASSES), "bottom-up (nested)": r.top(k),
+            picks = {"signewton.prune": r.refine(r.top(k), PASSES), "bottom-up (nested)": r.top(k),
                      "top-down": B.top_down(t, x, k, r.required), "Visvalingam-Whyatt": vw,
                      "Visvalingam-Whyatt + refine": r.refine(vw, PASSES), "swinging door": B.sdt(t, x, k),
                      "LTTB": B.lttb(t, x, k), "min/max buckets": B.minmax(t, x, k), "uniform": B.uniform(t, x, k)}
@@ -201,7 +201,7 @@ def quality(items):
 
 def optimality(items):
     """On whole 1 h blocks: each greedy method's RMSE over the optimum's (same required points)."""
-    out = {k: {"fluxprune": [], "bottom-up (nested)": [], "top-down": []} for k in QUALITY_KS}
+    out = {k: {"signewton.prune": [], "bottom-up (nested)": [], "top-down": []} for k in QUALITY_KS}
     for it in items:
         t, x, r = it["t"], it["x"], it["r"]
         if x.max() == x.min():
@@ -210,7 +210,7 @@ def optimality(items):
             best = B.exact_rmse(t, x, B.optimal_with(t, x, k, r.required))
             if best < 1e-9:
                 continue
-            for m, keep in (("fluxprune", r.refine(r.top(k), PASSES)), ("bottom-up (nested)", r.top(k)),
+            for m, keep in (("signewton.prune", r.refine(r.top(k), PASSES)), ("bottom-up (nested)", r.top(k)),
                             ("top-down", B.top_down(t, x, k, r.required))):
                 out[k][m].append(B.exact_rmse(t, x, keep) / best)
     return out
@@ -393,7 +393,7 @@ def noise_study():
                 d["n"].append(len(xa))
                 d["e_in"].append(np.sqrt(np.mean((np.interp(tsf, taf, xa) - xs) ** 2)) / span)
                 for floor, kk, ee in ((True, "k", "e"), (False, "k_off", "e_off")):
-                    p = fluxprune.prune(taf, xa, noise_floor=floor)
+                    p = signewton.prune.prune(taf, xa, noise_floor=floor)
                     if floor:
                         d["sigma"].append(p.noise)
                     d[kk].append(len(p))
@@ -403,7 +403,7 @@ def noise_study():
     for day in range(DAYS):
         for t, x in blocks("white-noise", day, 1):
             for floor in zero:
-                p = fluxprune.prune(t, x, noise_floor=floor)
+                p = signewton.prune.prune(t, x, noise_floor=floor)
                 zero[floor].append(float(np.sqrt(np.mean(np.interp(t, p.times, p.values) ** 2))))
     per["white-noise"]["zero"] = zero
     sweep_k = {}
@@ -434,7 +434,7 @@ def pyrometer_study(settings):
             cb = centers[(centers >= t[0] + 5) & (centers <= t[-1] - 5)]
             spike = tb - tb.min() > SPIKE_AT
             for label, kw in settings.items():
-                p = fluxprune.prune(t, xb, **kw)
+                p = signewton.prune.prune(t, xb, **kw)
                 line = np.interp(t, p.times, p.values)
                 d = pyro[label]
                 kept = np.isin(t, p.times)
@@ -511,7 +511,7 @@ def tuning_study():
                 if span <= 0:
                     continue
                 for label, kw in every.items():
-                    p = fluxprune.prune(t, x, **tuning_kwargs(kw, sig))
+                    p = signewton.prune.prune(t, x, **tuning_kwargs(kw, sig))
                     d = out[label].setdefault(sig, {"k": [], "capped": [], "rmse": [], "max": []})
                     d["k"].append(len(p))
                     d["capped"].append(not (p.rmse_met and p.max_error_met))
@@ -525,7 +525,7 @@ def tuning_study():
             for m in white:
                 with warnings.catch_warnings():  # max_error = σ: below the noise on purpose
                     warnings.simplefilter("ignore")
-                    white[m].append(len(fluxprune.prune(t, x, error_per_point=COARSE, max_error=float(m))))
+                    white[m].append(len(signewton.prune.prune(t, x, error_per_point=COARSE, max_error=float(m))))
     pyro = pyrometer_study({label: tuning_kwargs(kw, "pyrometer") for label, kw in every.items()})
     return out, sigma, white, pyro
 
@@ -549,7 +549,7 @@ def plot_tuning(group):
         minutes = (t - t[0]) / 6e10
         for col, (ax, (label, kw)) in enumerate(zip(row, settings.items())):
             kw = tuning_kwargs(kw, sig)
-            p = fluxprune.prune(t, x, **kw)
+            p = signewton.prune.prune(t, x, **kw)
             pm = (p.times - t[0]) / 6e10
             ax.plot(minutes, x, color=SCANS, lw=0.6, label="1 s scans")
             ax.plot(pm, p.values, "-o", color=C[0], lw=1.0, ms=2, label="kept points")
@@ -695,7 +695,7 @@ def plot_pyrometer():
         xb = x[3600 * hour:3600 * (hour + 1)]
         window = (t >= 600) & (t < 1800) if col else np.ones(3600, bool)
         for ax, (label, kw) in zip(axes[:, col], settings):
-            p = fluxprune.prune(t, xb, **kw)
+            p = signewton.prune.prune(t, xb, **kw)
             ax.plot(t[window] / 60, xb[window], color=SCANS, lw=0.6, label="1 s scans")
             ax.plot(p.times / 60, p.values, "-o", color=C[0], lw=1.0, ms=2.5, label="kept points")
             if col:
@@ -727,7 +727,7 @@ def noise_section(noise):
             "to the range, so the RMSE pass keeps spending points just to trace it. With the noise floor enabled (the "
             "default), the stopping criterion uses √(e² − σ²) instead of e—an estimate of the error against the true "
             "signal beneath the noise. σ is estimated by <code>fluxcode</code>'s shared Rust noise-floor estimator "
-            "(<code>fluxcode_rs.estimate_noise</code> via <code>fluxprune/_noise.py</code>): 12th-order differences "
+            "(<code>signewton_rs.estimate_noise</code> via <code>fluxprune/_noise.py</code>): 12th-order differences "
             "with whiteness gating and lower-subband fallback on regular cadences, or normalized second divided "
             "differences on irregular cadences. No smoothing "
             "is applied and the point ranking stays unchanged; only the stopping point moves. The table shows, across "
@@ -800,8 +800,8 @@ def intervals_study():
         for day in range(DAYS):
             for t, x in blocks(name, day, 24):
                 kw = {"error_per_point": WEEK_THETA * 7, "max_points": WEEK_POINTS // 7}
-                a = fluxprune.prune(t, x, **kw)
-                b = fluxprune.prune(t, x, include_regular_intervals=HOUR_NS, **kw)
+                a = signewton.prune.prune(t, x, **kw)
+                b = signewton.prune.prune(t, x, include_regular_intervals=HOUR_NS, **kw)
                 r = rank(t, x, HOUR_NS)
                 d["plain"].append(len(a))
                 d["hourly"].append(len(b))
@@ -926,10 +926,10 @@ def timings():
             t = (np.arange(n, dtype=np.int64) * 1_000_000_000).view("datetime64[ns]")
             tol = 0.01 * np.ptp(x)
             calls = {"rank": lambda: rank(t, x),
-                     "prune": lambda: fluxprune.prune(t, x),
-                     "max_error": lambda: fluxprune.prune(t, x, max_error=tol),
-                     "refit": lambda: fluxprune.prune(t, x, refit=True),
-                     "hourly": lambda: fluxprune.prune(t, x, include_regular_intervals=HOUR)}
+                     "prune": lambda: signewton.prune.prune(t, x),
+                     "max_error": lambda: signewton.prune.prune(t, x, max_error=tol),
+                     "refit": lambda: signewton.prune.prune(t, x, refit=True),
+                     "hourly": lambda: signewton.prune.prune(t, x, include_regular_intervals=HOUR)}
             best = {}
             for key, call in calls.items():
                 call()
@@ -1074,7 +1074,7 @@ def table(head, rows, title=None):
 
 
 def shade(ratio):
-    """Cell class for an error ratio against fluxprune."""
+    """Cell class for an error ratio against signewton.prune."""
     return "" if ratio < 1.05 else "r1" if ratio < 1.25 else "r2" if ratio < 1.6 else "r3" if ratio < 2.5 else "r4"
 
 
@@ -1134,7 +1134,7 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
 
     # quality
     body = ("<p>Each method selects the same number of points per 1 h block (every 4th hour of day 0, giving 6 blocks "
-            "per signal), and cells report the geometric mean of each method's RMSE relative to refined fluxprune. "
+            "per signal), and cells report the geometric mean of each method's RMSE relative to refined signewton.prune. "
             "Both fluxprune and top-down include the required endpoints and extrema within k. For swinging door, "
             "CompDev is binary-searched to land at or just above k points. LTTB and min/max buckets are standard "
             "plotting downsamplers, while Visvalingam-Whyatt (cartographic line simplification) removes points "
@@ -1147,7 +1147,7 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
             for name in names:
                 d = qual[k][m]
                 sel = np.array(d["name"]) == name
-                ref = np.array(qual[k]["fluxprune"]["rmse"])[sel]
+                ref = np.array(qual[k]["signewton.prune"]["rmse"])[sel]
                 mine = np.array(d["rmse"])[sel]
                 ok = ref > 1e-12
                 if not ok.any():
@@ -1155,11 +1155,11 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
                     continue
                 ratio = gmean(mine[ok] / ref[ok])
                 cells.append((shade(ratio), f"{ratio:.2f}"))
-            all_ref = np.array(qual[k]["fluxprune"]["rmse"])
+            all_ref = np.array(qual[k]["signewton.prune"]["rmse"])
             mine = np.array(qual[k][m]["rmse"])
             ok = all_ref > 1e-12
             cells.append(f"<b>{gmean(mine[ok] / all_ref[ok]):.2f}</b>")
-            mx_ref = np.array(qual[k]["fluxprune"]["max"])
+            mx_ref = np.array(qual[k]["signewton.prune"]["max"])
             cells.append(f"{gmean(np.array(qual[k][m]['max'])[ok] / mx_ref[ok]):.2f}")
             rows.append(cells)
         body += f"<h3>{k} points per hour</h3>" + table(["method", *names, "all (RMSE)", "all (max error)"], rows)

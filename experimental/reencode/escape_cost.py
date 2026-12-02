@@ -12,8 +12,8 @@ import time
 import numpy as np
 
 sys.path.insert(0, "experimental/value")
-import fluxcode  # noqa: E402
-from fluxcode import Params  # noqa: E402
+import signewton.codec  # noqa: E402
+from signewton.codec import Params  # noqa: E402
 from corpus import corpus  # noqa: E402
 
 label = sys.argv[1]
@@ -39,9 +39,9 @@ def timed(fn):
     return best, out
 
 
-tc, rc = timed(lambda: [fluxcode.encode(x, Params(), block_len=bl, blocks_per_group=bpg) for _s, _n, x, bl, bpg in data])
-ts, rs = timed(lambda: fluxcode.encode(stress, Params(), block_len=1000, blocks_per_group=60))
-dec = np.concatenate([fluxcode.decode_group(g.payload).values for g in rs.groups])
+tc, rc = timed(lambda: [signewton.codec.encode(x, Params(), block_len=bl, blocks_per_group=bpg) for _s, _n, x, bl, bpg in data])
+ts, rs = timed(lambda: signewton.codec.encode(stress, Params(), block_len=1000, blocks_per_group=60))
+dec = np.concatenate([signewton.codec.decode_group(g.payload).values for g in rs.groups])
 if len(sys.argv) > 2:
     np.save(f"{sys.argv[2]}/stress_{label}.npy", dec)
 cb = sum(len(g.payload) for r in rc for g in r.groups)

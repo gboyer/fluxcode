@@ -10,8 +10,8 @@ floor off), and what the target then delivers.
 import numpy as np
 
 # isort: split
-import fluxcode
-from fluxcode import Params, _reference_decoder
+import signewton.codec
+from signewton.codec import Params, _reference_decoder
 from tests._series import decode_series, encode_series
 from tests._signals import DISCRETE, KINDS, discrete_minute, minute
 
@@ -55,7 +55,7 @@ def _unpack_group_residuals(payload: bytes, block_len: int) -> np.ndarray:
 
 
 def estimate_and_actual(x, params):
-    payload = fluxcode.encode_group(x, params, block_len=1000, effort=2).payload
+    payload = signewton.codec.encode_group(x, params, block_len=1000, effort=2).payload
     residuals = _unpack_group_residuals(payload, 1000)
     est = float(np.mean([_estimate_residual_bits(r) for r in residuals]))
     return est, 8 * len(payload) / x.size

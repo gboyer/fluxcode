@@ -30,7 +30,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from fluxcode import DEFAULT_EFFORT, Params
+from signewton.codec import DEFAULT_EFFORT, Params
 from matplotlib.lines import Line2D
 
 from tslab.classic import (
@@ -441,7 +441,7 @@ def plot_scatter(results, curves):
     ax.set(xlabel="bits / sample (median over the 12 kinds)", ylabel="median RMSE (% of block range, log)",
            title="Size vs error, all codecs (unlabeled points: see the summary matrix)")
     ax.grid(alpha=0.3, lw=0.4, which="both")
-    ax.legend(handles=[h for h in family_handles() if h.get_label() != "fluxcode"] + curve_handles(),
+    ax.legend(handles=[h for h in family_handles() if h.get_label() != "signewton.codec"] + curve_handles(),
               loc="upper right", fontsize=9)
     return save_fig(fig, OUT, "scatter", "Bits per sample vs RMSE, all codecs")
 
@@ -475,7 +475,7 @@ def plot_rd(results, curves):
         ax.set_ylabel("median RMSE (% FS, log)", fontsize=8)
     for ax in axes[-1]:
         ax.set_xlabel("bits / sample", fontsize=8)
-    handles = [h for h in family_handles() if h.get_label() != "fluxcode"] + curve_handles() + [Line2D([], [], ls="", label=ZERO_NOTE)]
+    handles = [h for h in family_handles() if h.get_label() != "signewton.codec"] + curve_handles() + [Line2D([], [], ls="", label=ZERO_NOTE)]
     fig.legend(handles=handles, loc="outside lower center", ncol=4, fontsize=9, frameon=False)
     return save_fig(fig, OUT, "rd", "Bits per sample vs RMSE per signal kind")
 
@@ -604,7 +604,7 @@ def fluxcode_section():
         ax.grid(alpha=0.3, lw=0.4, which="both")
         ax.legend(fontsize=8)
     fig.tight_layout()
-    img = save_fig(fig, OUT, 'fluxcode', 'fluxcode B sweep')
+    img = save_fig(fig, OUT, 'signewton.codec', 'fluxcode B sweep')
 
     h = ["<h3 id='fluxcode-sweep'>fluxcode B sweep: power-of-two vs decimal detection, order 1 vs orders 0–3 (B = 9..16)</h3>"
          "<p>This sweep tests the <code>fluxcode</code> package (format specified in <code>docs/SPEC.md</code>) across "

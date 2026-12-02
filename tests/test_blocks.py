@@ -9,9 +9,13 @@ import numpy as np
 import pytest
 import zstandard
 
-import fluxcode
-from fluxcode import Params, _format
-from fluxcode._format import BLOCK_FLAG_ORDER, BLOCK_FLAG_SAMPLE_CODES, SHORT_BLOCK_LEN
+import signewton.codec
+from signewton.codec import Params, _format
+from signewton.codec._format import (
+    BLOCK_FLAG_ORDER,
+    BLOCK_FLAG_SAMPLE_CODES,
+    SHORT_BLOCK_LEN,
+)
 from tests._series import decompress_body, group_rows, snapped_exponent_for_range
 from tests._signals import minute
 
@@ -20,7 +24,7 @@ SIZES = [1000, 0, 1, 2, 7, 8, 9, 0, 255, 4096, 0]
 
 def times_of(group):
     """The decoded ticks of a block group with a time axis."""
-    times = fluxcode.decode_group(group).times
+    times = signewton.codec.decode_group(group).times
     assert times is not None
     return times.view(np.int64)
 
@@ -31,9 +35,9 @@ def offsets(sizes):
 
 def test_encode_blocks_round_trip():
     x = minute("random-walk", 1)[: sum(SIZES)]
-    enc = fluxcode.encode_blocks(x, SIZES)
+    enc = signewton.codec.encode_blocks(x, SIZES)
     group, lo, hi, mean = enc.payload, enc.block_min, enc.block_max, enc.block_mean
-    dec = fluxcode.decode_group(group)
+    dec = signewton.codec.decode_group(group)
     values, times, sizes = dec.values, dec.times, dec.block_sizes
     assert times is None and sizes.tolist() == SIZES
     off = offsets(SIZES)
@@ -49,13 +53,15 @@ def test_encode_blocks_round_trip():
         ) / (2**6 - 0.5)
     # Each block is encoded on its own: the same block encodes the same in any company
     rows = group_rows(group)
-    alone = group_rows(fluxcode.encode_blocks(x[off[9] : off[10]], [4096]).payload)
+    alone = group_rows(
+        signewton.codec.encode_blocks(x[off[9] : off[10]], [4096]).payload
+    )
     np.testing.assert_array_equal(rows.residuals[off[9] : off[10]], alone.residuals)
     assert rows.grid_exponents[9] == alone.grid_exponents[0]
 
 
 def test_empty_blocks_store_nothing():
-    group = fluxcode.encode_blocks(np.arange(5.0), [0, 5, 0])
+    group = signewton.codec.encode_blocks(np.arange(5.0), [0, 5, 0])
     rows = group_rows(group.payload)
     assert rows.block_flags.tolist()[::2] == [0, 0] and rows.grid_exponents.tolist()[
         ::2
@@ -66,10 +72,10 @@ def test_empty_blocks_store_nothing():
 @pytest.mark.parametrize("sizes", [[], [0], [0, 0, 0]])
 def test_groups_without_samples(sizes):
     for times in (None, np.zeros(0, "datetime64[ms]")):
-        enc = fluxcode.encode_blocks(np.zeros(0), sizes, times=times)
+        enc = signewton.codec.encode_blocks(np.zeros(0), sizes, times=times)
         group, lo = enc.payload, enc.block_min
         assert lo.shape == (len(sizes),) and np.isnan(lo).all()
-        dec = fluxcode.decode_group(group)
+        dec = signewton.codec.decode_group(group)
         values, decoded_times, decoded_sizes = dec.values, dec.times, dec.block_sizes
         assert values.shape == (0,) and decoded_sizes.tolist() == sizes
         assert (decoded_times is None) == (times is None)
@@ -92,12 +98,12 @@ def test_short_blocks_skip_the_analysis(size, decimal):
     )
     x[size // 2] = np.nan
     params = Params(diff_orders={2}, noise_floor_sigma=1.0, target_bits_per_sample=6.0)
-    group = fluxcode.encode_blocks(x, [size], params).payload
+    group = signewton.codec.encode_blocks(x, [size], params).payload
     rows = group_rows(group)
     flags = int(rows.block_flags[0])
     assert flags & BLOCK_FLAG_ORDER == 0 and flags & BLOCK_FLAG_SAMPLE_CODES
     finite = x[np.isfinite(x)]
-    y = fluxcode.decode_group(group).values
+    y = signewton.codec.decode_group(group).values
     np.testing.assert_array_equal(np.isnan(y), np.isnan(x))
     on_grid = decimal and finite.size > 1 and finite.max() > finite.min()
     assert bool(flags & _format.BLOCK_FLAG_DECIMAL) == on_grid
@@ -124,9 +130,11 @@ def test_short_blocks_skip_the_analysis(size, decimal):
 
 def test_short_blocks_honour_decimal_detection_off():
     x = np.array([1.23, 3.5, 2.71])
-    rows = group_rows(fluxcode.encode_blocks(x, [3], Params(grids="binary")).payload)
+    rows = group_rows(
+        signewton.codec.encode_blocks(x, [3], Params(grids="binary")).payload
+    )
     assert not rows.block_flags[0] & _format.BLOCK_FLAG_DECIMAL
-    rows = group_rows(fluxcode.encode_blocks(x, [3]).payload)
+    rows = group_rows(signewton.codec.encode_blocks(x, [3]).payload)
     assert (
         rows.block_flags[0] & _format.BLOCK_FLAG_DECIMAL
         and rows.grid_exponents[0] == -2
@@ -135,7 +143,9 @@ def test_short_blocks_honour_decimal_detection_off():
 
 def test_short_blocks_take_a_coarser_exact_binary_grid():
     """Short blocks choose their grid as longer ones do (§5.3): 0.25 steps on 2^-2, not 0.01."""
-    rows = group_rows(fluxcode.encode_blocks(np.array([1.25, 3.5, 2.75]), [3]).payload)
+    rows = group_rows(
+        signewton.codec.encode_blocks(np.array([1.25, 3.5, 2.75]), [3]).payload
+    )
     assert (
         not rows.block_flags[0] & _format.BLOCK_FLAG_DECIMAL
         and rows.grid_exponents[0] == -2
@@ -145,12 +155,12 @@ def test_short_blocks_take_a_coarser_exact_binary_grid():
 def test_target_weights_blocks_by_size():
     """The target budget covers the analyzed samples: short and empty blocks don't count."""
     x = minute("chirp", 2)
-    base = fluxcode.encode_group(
+    base = signewton.codec.encode_group(
         x, Params(noise_floor_sigma=0, target_bits_per_sample=6.0), block_len=1000
     ).payload
     sizes = [1000] * 60
     padded = np.concatenate([x, np.zeros(5)])
-    mixed = fluxcode.encode_blocks(
+    mixed = signewton.codec.encode_blocks(
         padded, sizes + [5, 0], Params(noise_floor_sigma=0, target_bits_per_sample=6.0)
     )
     np.testing.assert_array_equal(
@@ -171,7 +181,7 @@ def test_target_weights_blocks_by_size():
 )
 def test_bad_block_sizes(x, sizes, msg):
     with pytest.raises(ValueError, match=msg):
-        fluxcode.encode_blocks(x, sizes)
+        signewton.codec.encode_blocks(x, sizes)
 
 
 def test_times_in_tiny_and_empty_blocks():
@@ -179,7 +189,7 @@ def test_times_in_tiny_and_empty_blocks():
     whose one delta exceeds int64 maximum."""
     sizes = [0, 0, 1, 2, 0, 3, 1, 2]
     ticks = np.array([-50, -40, -40, -10, 0, 7, 9, 10**18, 2**62 + 10**18], np.int64)
-    group = fluxcode.encode_blocks(
+    group = signewton.codec.encode_blocks(
         np.arange(9.0), sizes, times=ticks, time_unit="s"
     ).payload
     np.testing.assert_array_equal(times_of(group), ticks)
@@ -187,7 +197,9 @@ def test_times_in_tiny_and_empty_blocks():
     assert rows is not None
     assert rows.steps.tolist() == [0, 0, 0, 0, 0, 1, 0, 2**62]
     huge = np.array([np.iinfo(np.int64).min + 1, np.iinfo(np.int64).max])
-    group = fluxcode.encode_blocks(np.zeros(2), [2], times=huge, time_unit="ns").payload
+    group = signewton.codec.encode_blocks(
+        np.zeros(2), [2], times=huge, time_unit="ns"
+    ).payload
     np.testing.assert_array_equal(times_of(group), huge)
     tc = group_rows(group).time_columns
     assert tc is not None and tc.steps[0] == 1 and tc.refs[0] == 2**64 - 2
@@ -211,10 +223,10 @@ def test_single_sample_blocks_must_be_canonical():
             irregular, [5, 9], steps, refs, np.zeros(2), sizes=[1, 1]
         )
         with pytest.raises(ValueError, match="block 1: a single sample"):
-            fluxcode.decode_group(corrupt)
+            signewton.codec.decode_group(corrupt)
         # Every parse checks it, including an update that carries the block without expanding it
         with pytest.raises(ValueError, match="block 1: a single sample"):
-            fluxcode.update(corrupt, {2: [1.0]}, times={2: [20]})
+            signewton.codec.update(corrupt, {2: [1.0]}, times={2: [20]})
 
 
 def test_noise_floor_needs_128_samples():
@@ -222,7 +234,9 @@ def test_noise_floor_needs_128_samples():
     the finest step. From 128 white noise gates as before."""
     rng = np.random.default_rng(4)
     noise = rng.normal(size=2 * 127 + 256)
-    group = fluxcode.encode_blocks(noise, [127, 127, 256], Params(grids="binary"))
+    group = signewton.codec.encode_blocks(
+        noise, [127, 127, 256], Params(grids="binary")
+    )
     rows = group_rows(group.payload)
     fine = [
         snapped_exponent_for_range(lo, hi, 16)
@@ -233,7 +247,7 @@ def test_noise_floor_needs_128_samples():
     ] > fine[2]
     # And 128-sample white-noise blocks gate on almost every block
     blocks = rng.normal(size=20 * 128)
-    group128 = fluxcode.encode_blocks(blocks, [128] * 20, Params(grids="binary"))
+    group128 = signewton.codec.encode_blocks(blocks, [128] * 20, Params(grids="binary"))
     rows128 = group_rows(group128.payload)
     fine128 = [
         snapped_exponent_for_range(lo, hi, 16)
@@ -244,7 +258,7 @@ def test_noise_floor_needs_128_samples():
 
 def test_empty_block_time_columns_must_be_zero():
     """Writers store 0 in an empty block's time_start, time_step and time_ref; decoders check."""
-    group = fluxcode.encode_blocks(
+    group = signewton.codec.encode_blocks(
         np.zeros(16),
         [8, 0, 8],
         times=np.r_[np.arange(8), 100 + np.arange(8)],
@@ -261,27 +275,27 @@ def test_empty_block_time_columns_must_be_zero():
         with pytest.raises(
             ValueError, match="block 1: empty block with nonzero time columns"
         ):
-            fluxcode.decode_group(bad_group)
+            signewton.codec.decode_group(bad_group)
 
 
 # Time-based upserts
 
 START = np.datetime64("2026-03-01T12:00", "ms")
 MINUTE = np.timedelta64(1, "m")
-MINUTE_SIZING = fluxcode.TimeBlockSizing(
+MINUTE_SIZING = signewton.codec.TimeBlockSizing(
     preferred_durations=(MINUTE,), preferred_size=60
 )
 
 
 def encode_hour(x, t, params=Params()):
     """encode_blocks of an hour in epoch-aligned one-minute blocks."""
-    sizes = fluxcode.time_block_sizes(t, MINUTE_SIZING)
-    return fluxcode.encode_blocks(x, sizes, params, times=t)
+    sizes = signewton.codec.time_block_sizes(t, MINUTE_SIZING)
+    return signewton.codec.encode_blocks(x, sizes, params, times=t)
 
 
 def update_hour(group, x, t, ranges, time_unit=None):
     """upsert into a block group made by encode_hour."""
-    return fluxcode.upsert(
+    return signewton.codec.upsert(
         group,
         x,
         t,
@@ -350,7 +364,7 @@ def test_upsert_matches_from_scratch(ranges):
     upd = update_hour(group, x_new, t_new, ranges)
     group2, indices, lo = upd.payload, upd.indices, upd.block_min
     xx, tt = expected_after(x, t, x_new, t_new, ranges)
-    dec = fluxcode.decode_group(group2)
+    dec = signewton.codec.decode_group(group2)
     np.testing.assert_array_equal(dec.times, tt)
     np.testing.assert_array_equal(
         dec.values, xx
@@ -390,8 +404,8 @@ def test_upsert_carries_other_blocks_untouched():
         assert before.time_columns.starts[b] == after.time_columns.starts[b]
     # The straddling block keeps its samples before the range, re-encoded on its own grid
     old_times, new_times = (
-        fluxcode.decode_group(group).times,
-        fluxcode.decode_group(group2).times,
+        signewton.codec.decode_group(group).times,
+        signewton.codec.decode_group(group2).times,
     )
     assert old_times is not None and new_times is not None
     kept = (old_times >= START + 30 * MINUTE) & (old_times < ranges[0][0])
@@ -407,7 +421,7 @@ def test_upsert_discards_only():
     upd = update_hour(group, [], np.zeros(0, "datetime64[ms]"), ranges)
     group2 = upd.payload
     _, tt = expected_after(x, t, np.zeros(0), t[:0], ranges)
-    np.testing.assert_array_equal(fluxcode.decode_group(group2).times, tt)
+    np.testing.assert_array_equal(signewton.codec.decode_group(group2).times, tt)
     # Ranges over gaps or past the end change nothing
     nothing = update_hour(group2, [], np.zeros(0, np.int64), minutes(6, 9))
     assert nothing.payload == group2 and nothing.indices.shape == (0,)
@@ -471,7 +485,7 @@ def test_upsert_errors():
         update_hour(group, x_new, t_new, [(START, START, START)])
     with pytest.raises(ValueError, match="no time axis"):
         update_hour(
-            fluxcode.encode_group(x, block_len=1000).payload,
+            signewton.codec.encode_group(x, block_len=1000).payload,
             x_new,
             t_new,
             minutes(30, 31),
@@ -520,7 +534,7 @@ def test_upsert_replaces_equal_times():
     xx = np.concatenate([x[~drop], x_new])[order]
     assert group2 == encode_hour(xx, tt[order]).payload
     # Every time a new sample has replaced the old one: no extra samples at those times
-    times2 = fluxcode.decode_group(group2).times
+    times2 = signewton.codec.decode_group(group2).times
     assert times2 is not None
     assert np.isin(times2, t[pick]).sum() == len(pick)
     # Upserting the same samples again changes the bytes of no block's data
@@ -535,7 +549,7 @@ def test_upsert_keeps_duplicate_new_times():
         [stamp, stamp, stamp, START + 59 * MINUTE + np.timedelta64(5, "ms")]
     )
     x_new = np.array([1.0, 2.0, 3.0, 4.0])
-    dec = fluxcode.decode_group(update_hour(group, x_new, t_new, None).payload)
+    dec = signewton.codec.decode_group(update_hour(group, x_new, t_new, None).payload)
     values, times = dec.values, dec.times
     assert times is not None
     assert values[times == stamp].tolist() == [
@@ -548,7 +562,7 @@ def test_upsert_keeps_duplicate_new_times():
     group = encode_hour(
         np.array([1.0, 2.0, 3.0]), np.array([START, START, START + MINUTE])
     ).payload
-    dec = fluxcode.decode_group(
+    dec = signewton.codec.decode_group(
         update_hour(group, np.array([9.0]), np.array([START]), None).payload
     )
     values, times = dec.values, dec.times
@@ -561,7 +575,7 @@ def test_upsert_delete_then_upsert_anywhere():
     group = encode_hour(x, t).payload
     ranges = [minutes(30, 32)]
     x_new, t_new = new_data([minutes(31, 34)])  # half inside the range, half outside
-    dec = fluxcode.decode_group(update_hour(group, x_new, t_new, ranges).payload)
+    dec = signewton.codec.decode_group(update_hour(group, x_new, t_new, ranges).payload)
     values, times = dec.values, dec.times
     inside = (t >= ranges[0][0]) & (t < ranges[0][1])
     drop = inside | np.isin(t, t_new)
@@ -591,13 +605,13 @@ def test_upsert_nothing_to_do():
 def test_upsert_ranges_past_int64_blocks():
     """A delete range near int64 maximum misses a group near int64 minimum."""
     int64 = np.iinfo(np.int64)
-    group = fluxcode.encode_group(
+    group = signewton.codec.encode_group(
         np.arange(3.0),
         block_len=10,
         times=np.arange(3, dtype=np.int64) + int64.min + 1,
         time_unit="ns",
     ).payload
-    result = fluxcode.upsert(
+    result = signewton.codec.upsert(
         group,
         [],
         np.zeros(0, np.int64),

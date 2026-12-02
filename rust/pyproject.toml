@@ -3,14 +3,14 @@ requires = ["maturin>=1.7,<2"]
 build-backend = "maturin"
 
 [project]
-name = "fluxcode-rs"
+name = "signewton-rs"
 version = "0.1.0"
-description = "Rust codec core and Python bindings for fluxcode"
+description = "Rust codec core and Python bindings for signewton"
 license = "MIT"
 requires-python = ">=3.10"  # abi3-py310: one wheel per platform
 dependencies = ["numpy>=1.24"]
 
 [tool.maturin]
-manifest-path = "crates/fluxcode-py/Cargo.toml"
-module-name = "fluxcode_rs"
-include = [{ path = "fluxcode_rs.pyi", format = "sdist" }]
+manifest-path = "crates/signewton-py/Cargo.toml"
+module-name = "signewton_rs"
+include = [{ path = "signewton_rs.pyi", format = "sdist" }]

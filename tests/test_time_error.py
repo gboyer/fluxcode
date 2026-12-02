@@ -7,9 +7,9 @@ and none more than time_error mean intervals; in order, onto the clock's own gri
 import numpy as np
 import pytest
 
-import fluxcode
-from fluxcode import Params, verify
-from fluxcode._format import BLOCK_FLAG_IRREGULAR_TIME
+import signewton.codec
+from signewton.codec import Params, verify
+from signewton.codec._format import BLOCK_FLAG_IRREGULAR_TIME
 from tests._series import group_rows
 
 MS = 1_000_000  # ns
@@ -26,13 +26,13 @@ def jittered(num_samples, period=MS, jitter=0.01, seed=0, start=START):
 
 
 def _decoded_ticks(group):
-    times = fluxcode.decode_group(group).times
+    times = signewton.codec.decode_group(group).times
     assert times is not None
     return times.view(np.int64)
 
 
 def encoded_ticks(values, ticks, time_error, block_len=1000, **kwargs):
-    group = fluxcode.encode_group(
+    group = signewton.codec.encode_group(
         values,
         Params(noise_floor_sigma=0, time_error=time_error),
         block_len=block_len,
@@ -85,7 +85,7 @@ def test_times_move_by_at_most_the_time_error(jitter, time_error, period):
     group, decoded = encoded_ticks(np.zeros(ticks.size), ticks, time_error)
     assert (np.diff(decoded) >= 0).all()
     assert_keeps_to_the_time_error(
-        ticks, decoded, fluxcode.decode_group(group).block_sizes, time_error
+        ticks, decoded, signewton.codec.decode_group(group).block_sizes, time_error
     )
 
 
@@ -137,7 +137,7 @@ def rate_change():
 def test_blocks_with_different_quanta_stay_in_order():
     ticks, sizes = rate_change()
     params = Params(noise_floor_sigma=0, time_error=0.05)
-    group = fluxcode.encode_blocks(
+    group = signewton.codec.encode_blocks(
         np.zeros(ticks.size), sizes, params, times=ticks.view("datetime64[ns]")
     ).payload
     decoded = _decoded_ticks(group)
@@ -151,7 +151,7 @@ def test_blocks_with_different_quanta_stay_in_order():
 def test_bulk_encode_keeps_block_groups_in_order():
     ticks, _ = rate_change()
     params = Params(noise_floor_sigma=0, time_error=0.05)
-    groups = fluxcode.encode(
+    groups = signewton.codec.encode(
         np.zeros(ticks.size),
         params,
         block_len=200,
@@ -166,18 +166,18 @@ def test_update_resending_a_block_is_clamped_to_its_stored_neighbour():
     ticks, sizes = rate_change()
     params = Params(noise_floor_sigma=0, time_error=0.05)
     values = np.arange(ticks.size, dtype=np.float64)
-    group = fluxcode.encode_blocks(
+    group = signewton.codec.encode_blocks(
         values, sizes, params, times=ticks.view("datetime64[ns]")
     ).payload
-    fresh = fluxcode.decode_group(group)
-    updated = fluxcode.update(
+    fresh = signewton.codec.decode_group(group)
+    updated = signewton.codec.update(
         group, {1: values[200:]}, params, times={1: ticks[200:].view("datetime64[ns]")}
     ).payload
-    decoded = fluxcode.decode_group(updated)
+    decoded = signewton.codec.decode_group(updated)
     np.testing.assert_array_equal(decoded.times, fresh.times)
     np.testing.assert_array_equal(decoded.values, fresh.values)
     # And the other way: block 0 again, ending above the stored block 1's start
-    updated = fluxcode.update(
+    updated = signewton.codec.update(
         group, {0: values[:200]}, params, times={0: ticks[:200].view("datetime64[ns]")}
     ).payload
     decoded = _decoded_ticks(updated)
@@ -187,14 +187,14 @@ def test_update_resending_a_block_is_clamped_to_its_stored_neighbour():
 def test_update_still_rejects_a_real_overlap():
     ticks, sizes = rate_change()
     params = Params(noise_floor_sigma=0, time_error=0.05)
-    group = fluxcode.encode_blocks(
+    group = signewton.codec.encode_blocks(
         np.zeros(ticks.size), sizes, params, times=ticks.view("datetime64[ns]")
     ).payload
     earlier = (
         ticks[200:] - 200_000
     )  # 200 us before block 0's last time: more than either block's move
     with pytest.raises(ValueError, match="non-decreasing"):
-        fluxcode.update(
+        signewton.codec.update(
             group, {1: np.zeros(200)}, params, times={1: earlier.view("datetime64[ns]")}
         )
 
@@ -209,7 +209,7 @@ def test_bulk_encode_rejects_a_decrease_between_block_groups_it_doesnt_round():
     )  # on a 1 s grid: nothing to round
     ticks[20:] -= 21 * SECOND  # the second block group starts before the first ends
     with pytest.raises(ValueError, match="non-decreasing"):
-        fluxcode.encode(
+        signewton.codec.encode(
             np.zeros(40),
             Params(time_error=0.05),
             block_len=20,
@@ -232,7 +232,7 @@ def test_the_block_with_the_larger_quantum_gives_way():
     to the fast block's first time, rather than the fast block's first scans raised to it."""
     ticks, sizes = slow_then_fast()
     params = Params(noise_floor_sigma=0, time_error=0.05)
-    group = fluxcode.encode_blocks(
+    group = signewton.codec.encode_blocks(
         np.zeros(ticks.size), sizes, params, times=ticks.view("datetime64[ns]")
     ).payload
     decoded = _decoded_ticks(group)
@@ -247,11 +247,11 @@ def test_update_resends_a_fast_block_after_a_regular_stored_one():
     ticks, sizes = slow_then_fast()
     params = Params(noise_floor_sigma=0, time_error=0.05)
     values = np.arange(ticks.size, dtype=np.float64)
-    group = fluxcode.encode_blocks(
+    group = signewton.codec.encode_blocks(
         values, sizes, params, times=ticks.view("datetime64[ns]")
     ).payload
     for block, part in [(1, np.s_[20:]), (0, np.s_[:20])]:
-        updated = fluxcode.update(
+        updated = signewton.codec.update(
             group,
             {block: values[part]},
             params,
@@ -316,7 +316,7 @@ def test_a_non_decimal_clock_goes_onto_its_own_lattice(hz, jitter, time_error):
     assert irregular_blocks(group) == 0
     assert (np.diff(decoded) >= 0).all()
     assert_keeps_to_the_time_error(
-        ticks, decoded, fluxcode.decode_group(group).block_sizes, time_error
+        ticks, decoded, signewton.codec.decode_group(group).block_sizes, time_error
     )
     if jitter:
         exact, _ = encoded_ticks(np.zeros(ticks.size), ticks, 0)
@@ -338,12 +338,12 @@ def test_update_keeps_the_stored_phase():
     ticks = jittered(10_000, jitter=0.01, seed=13, start=START + 25_000)
     params = Params(noise_floor_sigma=0, time_error=0.05)
     values = np.arange(ticks.size, dtype=np.float64)
-    group = fluxcode.encode_group(
+    group = signewton.codec.encode_group(
         values, params, times=ticks.view("datetime64[ns]"), block_len=1000
     ).payload
     for block in (1, 5, 9):
         part = np.s_[block * 1000 : (block + 1) * 1000]
-        updated = fluxcode.update(
+        updated = signewton.codec.update(
             group,
             {block: values[part]},
             params,
@@ -355,7 +355,7 @@ def test_update_keeps_the_stored_phase():
 def test_upsert_stores_new_times_exactly():
     """upsert rejects time_error > 0 when inserting samples and stores new times exactly."""
     ticks = jittered(2000, jitter=0.01, seed=4)
-    group = fluxcode.encode_group(
+    group = signewton.codec.encode_group(
         np.arange(ticks.size, dtype=np.float64),
         Params(noise_floor_sigma=0, time_error=0.05),
         times=ticks.view("datetime64[ns]"),
@@ -363,13 +363,13 @@ def test_upsert_stores_new_times_exactly():
     ).payload
     new_ticks = np.array([START + 123_457, START + 555_555], dtype=np.int64)
     with pytest.raises(ValueError, match="time_error must be 0"):
-        fluxcode.upsert(
+        signewton.codec.upsert(
             group,
             np.array([10.0, 20.0]),
             new_ticks.view("datetime64[ns]"),
             Params(noise_floor_sigma=0, time_error=0.05),
         )
-    updated = fluxcode.upsert(
+    updated = signewton.codec.upsert(
         group,
         np.array([10.0, 20.0]),
         new_ticks.view("datetime64[ns]"),
@@ -389,7 +389,7 @@ def us_times(group):
 def us_group(blocks, time_error=0.05):
     ticks = np.concatenate(blocks).astype(np.int64)
     params = Params(noise_floor_sigma=0, time_error=time_error)
-    group = fluxcode.encode_blocks(
+    group = signewton.codec.encode_blocks(
         np.zeros(ticks.size),
         [len(b) for b in blocks],
         params,
@@ -443,11 +443,11 @@ def test_a_slow_block_after_a_fast_regular_one_still_rounds():
     slow = 19 + 60 * np.arange(1, 21) + rng.integers(-2, 3, 20)
     ticks = np.concatenate([fast, slow])
     params = Params(noise_floor_sigma=0, time_error=0.05)
-    group = fluxcode.encode_blocks(
+    group = signewton.codec.encode_blocks(
         np.zeros(40), [20, 20], params, times=ticks.view("datetime64[s]")
     ).payload
     decoded = _decoded_ticks(group)
-    alone = fluxcode.encode_blocks(
+    alone = signewton.codec.encode_blocks(
         np.zeros(20), [20], params, times=slow.view("datetime64[s]")
     ).payload
     np.testing.assert_array_equal(decoded[20:], _decoded_ticks(alone))
@@ -496,7 +496,7 @@ def test_multi_rate_blocks_keep_to_the_time_error(seed):
         block_len = int(rng.choice([16, 20, 50]))
         ticks = multi_rate_blocks(rng, block_len)
         params = Params(noise_floor_sigma=0, time_error=time_error)
-        group = fluxcode.encode_group(
+        group = signewton.codec.encode_group(
             np.zeros(ticks.size),
             params,
             block_len=block_len,
@@ -505,5 +505,5 @@ def test_multi_rate_blocks_keep_to_the_time_error(seed):
         decoded = us_times(group)
         assert (np.diff(decoded) >= 0).all()
         assert_keeps_to_the_time_error(
-            ticks, decoded, fluxcode.decode_group(group).block_sizes, time_error
+            ticks, decoded, signewton.codec.decode_group(group).block_sizes, time_error
         )

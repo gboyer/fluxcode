@@ -338,14 +338,14 @@ def main() -> None:
 
     intro = f"""<p>Storing hundreds or thousands of sensors as separate compressed blobs adds per-series headers,
 zstd frame overhead, and decode setup cost—especially for sparse status, alarm, and setpoint tags.
-<code>fluxcode.encode_tagged(...)</code> packs tens to thousands of tagged series into a single self-describing block
+<code>signewton.codec.encode_tagged(...)</code> packs tens to thousands of tagged series into a single self-describing block
 group, cutting storage by <b>5–6%</b> on 300 dense plant tags and <b>71%</b> on 1,000 sparse tags while decoding
 <b>{p1h_speed:.2f}–{sp_speed:.2f}× faster</b> with lazy per-tag lookup via <code>.series()</code>.</p>
-<pre><code>enc = fluxcode.encode_tagged({{
-    "PLANT1.U3.TI-101A.PV": fluxcode.SeriesInput(temp, times=t_temp),
-    "PLANT1.U3.PIC-204B.SP": fluxcode.SeriesInput(press, times=t_press),
+<pre><code>enc = signewton.codec.encode_tagged({{
+    "PLANT1.U3.TI-101A.PV": signewton.codec.SeriesInput(temp, times=t_temp),
+    "PLANT1.U3.PIC-204B.SP": signewton.codec.SeriesInput(press, times=t_press),
 }})
-temp_view = fluxcode.decode_group(enc.payload).series()["PLANT1.U3.TI-101A.PV"]</code></pre>
+temp_view = signewton.codec.decode_group(enc.payload).series()["PLANT1.U3.TI-101A.PV"]</code></pre>
 <p class='muted'>You can also tag a single series with <code>tag=...</code> on <code>encode_group</code>,
 <code>encode_blocks</code>, and <code>encode_time_blocks</code>. Measured with the Rust codec
 (<code>fluxcode-rs</code> release build) on Apple M3 (AC power) from

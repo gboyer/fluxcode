@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 import zstandard
 
-import fluxcode
-from fluxcode import _format, _group, verify
-from fluxcode._reference_decoder import decode_group as ref_decode_group
+import signewton.codec
+from signewton.codec import _format, _group, verify
+from signewton.codec._reference_decoder import decode_group as ref_decode_group
 
 NS = 1_000_000_000
 T0 = 1_790_035_200 * NS
@@ -49,7 +49,7 @@ def _plant(num_series: int = 12, seed: int = 0):
 
 def _inputs(series, sizes, times, tolerances=None):
     return {
-        tag: fluxcode.SeriesInput(
+        tag: signewton.codec.SeriesInput(
             series[tag],
             times[tag],
             sizes[tag],
@@ -65,8 +65,8 @@ def _check(series, sizes, times, decoded, tolerances=None):
     assert set(split) == set(series)
     for tag, part in split.items():
         tol = 0.0 if tolerances is None else tolerances[tag]
-        alone = fluxcode.decode_group(
-            fluxcode.encode_blocks(
+        alone = signewton.codec.decode_group(
+            signewton.codec.encode_blocks(
                 series[tag],
                 sizes[tag],
                 times=None if times is None else times[tag],
@@ -82,18 +82,18 @@ def _check(series, sizes, times, decoded, tolerances=None):
 @pytest.mark.parametrize("order", ["shape", "tag", "input"])
 def test_round_trip_rust_and_reference(order):
     series, sizes, times = _plant()
-    enc = fluxcode.encode_tagged(_inputs(series, sizes, times), order=order)
+    enc = signewton.codec.encode_tagged(_inputs(series, sizes, times), order=order)
     if order == "input":
         assert enc.tags == tuple(series)
     assert enc.tags is not None and enc.series_block_counts is not None
     if order == "tag":
         assert list(enc.tags) == sorted(series, key=str.encode)
-    for decode in (fluxcode.decode_group, ref_decode_group):
+    for decode in (signewton.codec.decode_group, ref_decode_group):
         dec = decode(enc.payload)
         assert dec.tags == enc.tags and dec.series_block_counts is not None
         assert dec.series_block_counts.tolist() == enc.series_block_counts.tolist()
         _check(series, sizes, times, dec)
-    rust, ref = fluxcode.decode_group(enc.payload), ref_decode_group(enc.payload)
+    rust, ref = signewton.codec.decode_group(enc.payload), ref_decode_group(enc.payload)
     np.testing.assert_array_equal(rust.values, ref.values)
     np.testing.assert_array_equal(rust.times, ref.times)
 
@@ -105,14 +105,16 @@ def test_per_series_absolute_tolerance():
     temp = 20.0 + 0.5 * np.sin(np.arange(1000) / 40.0) + rng.normal(0, 0.005, 1000)
     press = 1000.0 + 50.0 * np.sin(np.arange(1000) / 30.0) + rng.normal(0, 0.5, 1000)
     inputs = {
-        "TI-101": fluxcode.SeriesInput(temp, t, [1000], absolute_tolerance=0.2),
-        "PI-202": fluxcode.SeriesInput(press, t, [1000], absolute_tolerance=10.0),
-        "EXACT": fluxcode.SeriesInput(
+        "TI-101": signewton.codec.SeriesInput(temp, t, [1000], absolute_tolerance=0.2),
+        "PI-202": signewton.codec.SeriesInput(
+            press, t, [1000], absolute_tolerance=10.0
+        ),
+        "EXACT": signewton.codec.SeriesInput(
             np.round(temp, 2), t, [1000], absolute_tolerance=0.0
         ),
     }
-    params = fluxcode.Params(noise_floor_sigma=0.0)
-    enc = fluxcode.encode_tagged(inputs, params, order="input")
+    params = signewton.codec.Params(noise_floor_sigma=0.0)
+    enc = signewton.codec.encode_tagged(inputs, params, order="input")
     assert verify.encode_tagged(enc, inputs, params, order="input") == []
     assert (
         verify.fixed_point(
@@ -122,14 +124,14 @@ def test_per_series_absolute_tolerance():
         )
         == []
     )
-    split = fluxcode.decode_group(enc.payload).series()
+    split = signewton.codec.decode_group(enc.payload).series()
     assert np.abs(split["TI-101"].values - temp).max() <= 0.2 + 1e-12
     assert np.abs(split["PI-202"].values - press).max() <= 10.0 + 1e-12
     np.testing.assert_array_equal(split["EXACT"].values, np.round(temp, 2))
     # Matches standalone encoding with each series' own tolerance
     for tag, item in inputs.items():
-        alone = fluxcode.decode_group(
-            fluxcode.encode_blocks(
+        alone = signewton.codec.decode_group(
+            signewton.codec.encode_blocks(
                 item.values,
                 [1000],
                 params,
@@ -143,45 +145,45 @@ def test_per_series_absolute_tolerance():
 def test_single_tagged_series_keeps_its_tag_and_updates():
     x = np.round(np.random.default_rng(1).normal(20, 1, 500), 1)
     t = (T0 + np.arange(500) * NS).view("datetime64[ns]")
-    enc = fluxcode.encode_group(x, block_len=100, times=t, tag="TI-123A")
+    enc = signewton.codec.encode_group(x, block_len=100, times=t, tag="TI-123A")
     assert enc.tags == ("TI-123A",)
-    dec = fluxcode.decode_group(enc.payload)
+    dec = signewton.codec.decode_group(enc.payload)
     assert dec.tags == ("TI-123A",) and ref_decode_group(enc.payload).tags == dec.tags
     np.testing.assert_array_equal(dec.values, x)
     # encode_blocks with tag= also produces a 1-series tagged group
-    enc_blk = fluxcode.encode_blocks(x, [200, 300], times=t, tag="TI-123B")
+    enc_blk = signewton.codec.encode_blocks(x, [200, 300], times=t, tag="TI-123B")
     assert enc_blk.tags == ("TI-123B",)
-    assert fluxcode.decode_group(enc_blk.payload).tags == ("TI-123B",)
+    assert signewton.codec.decode_group(enc_blk.payload).tags == ("TI-123B",)
     # untagged encoding is unchanged: 8-byte header, no tag
-    plain = fluxcode.encode_group(x, block_len=100, times=t)
-    assert fluxcode.decode_group(plain.payload).tags is None
+    plain = signewton.codec.encode_group(x, block_len=100, times=t)
+    assert signewton.codec.decode_group(plain.payload).tags is None
     # an update keeps the tag, and appending a block updates the block count
     t_new = (T0 + np.arange(500, 600) * NS).view("datetime64[ns]")
-    upd = fluxcode.update(enc.payload, {5: x[:100]}, times={5: t_new})
-    dec2 = fluxcode.decode_group(upd.payload)
+    upd = signewton.codec.update(enc.payload, {5: x[:100]}, times={5: t_new})
+    dec2 = signewton.codec.decode_group(upd.payload)
     assert dec2.tags == ("TI-123A",) and dec2.series_block_counts is not None
     assert dec2.series_block_counts.tolist() == [6]
     np.testing.assert_array_equal(ref_decode_group(upd.payload).values, dec2.values)
     # no-op update keeps the tag
-    noop = fluxcode.update(enc.payload, {}, times={})
-    assert fluxcode.decode_group(noop.payload).tags == ("TI-123A",)
+    noop = signewton.codec.update(enc.payload, {}, times={})
+    assert signewton.codec.decode_group(noop.payload).tags == ("TI-123A",)
 
 
 def test_tagged_upsert_preserves_tag():
     start = np.datetime64("2026-09-22T00:00:00", "ns")
-    sizing = fluxcode.TimeBlockSizing(
+    sizing = signewton.codec.TimeBlockSizing(
         preferred_durations=(np.timedelta64(60, "s"),), preferred_size=60
     )
     t = start + np.arange(180, dtype=np.int64) * np.timedelta64(1, "s")
     x = np.round(np.sin(np.arange(180) * 0.1) * 10.0, 2)
 
-    enc = fluxcode.encode_blocks(
-        x, fluxcode.time_block_sizes(t, sizing), times=t, tag="FIC-101.PV"
+    enc = signewton.codec.encode_blocks(
+        x, signewton.codec.time_block_sizes(t, sizing), times=t, tag="FIC-101.PV"
     )
     assert enc.tags == ("FIC-101.PV",)
     assert enc.series_block_counts is not None
     assert enc.series_block_counts.tolist() == [3]
-    for decode in (fluxcode.decode_group, ref_decode_group):
+    for decode in (signewton.codec.decode_group, ref_decode_group):
         dec = decode(enc.payload)
         assert dec.tags == ("FIC-101.PV",)
         np.testing.assert_array_equal(dec.values, x)
@@ -190,34 +192,34 @@ def test_tagged_upsert_preserves_tag():
     # upsert preserves the tag (both real update and no-op)
     t_up = start + np.array([65, 250], dtype=np.int64) * np.timedelta64(1, "s")
     x_up = np.array([42.5, 99.0])
-    upd = fluxcode.upsert(enc.payload, x_up, t_up, block_sizing=sizing)
-    dec_u = fluxcode.decode_group(upd.payload)
+    upd = signewton.codec.upsert(enc.payload, x_up, t_up, block_sizing=sizing)
+    dec_u = signewton.codec.decode_group(upd.payload)
     assert dec_u.tags == ("FIC-101.PV",)
     assert dec_u.series_block_counts is not None
     assert dec_u.series_block_counts.tolist() == [dec_u.block_sizes.shape[0]]
     np.testing.assert_array_equal(ref_decode_group(upd.payload).values, dec_u.values)
 
-    noop = fluxcode.upsert(
+    noop = signewton.codec.upsert(
         enc.payload,
         [],
         np.empty(0, "datetime64[ns]"),
         block_sizing=sizing,
     )
-    assert fluxcode.decode_group(noop.payload).tags == ("FIC-101.PV",)
+    assert signewton.codec.decode_group(noop.payload).tags == ("FIC-101.PV",)
 
 
 def test_update_of_several_series_is_rejected():
     series, sizes, times = _plant(3)
-    enc = fluxcode.encode_tagged(_inputs(series, sizes, times))
+    enc = signewton.codec.encode_tagged(_inputs(series, sizes, times))
     with pytest.raises(ValueError, match="several series"):
-        fluxcode.update(
+        signewton.codec.update(
             enc.payload, {0: np.zeros(3)}, times={0: np.zeros(3, "<M8[ns]")}
         )
     # Even a no-op update on multi-series must be rejected
     with pytest.raises(ValueError, match="several series"):
-        fluxcode.update(enc.payload, {}, times={})
+        signewton.codec.update(enc.payload, {}, times={})
     with pytest.raises(ValueError, match="several series"):
-        fluxcode.upsert(enc.payload, [], np.empty(0, "datetime64[ns]"))
+        signewton.codec.upsert(enc.payload, [], np.empty(0, "datetime64[ns]"))
 
 
 def test_zero_block_series_between_nonempty():
@@ -228,11 +230,11 @@ def test_zero_block_series_between_nonempty():
     series = {"A": np.arange(10.0), "EMPTY": np.empty(0), "C": np.arange(8.0) * 2.0}
     sizes = {"A": [4, 6], "EMPTY": [], "C": [8]}
     times = {"A": t_a, "EMPTY": t_b, "C": t_c}
-    enc = fluxcode.encode_tagged(_inputs(series, sizes, times), order="input")
+    enc = signewton.codec.encode_tagged(_inputs(series, sizes, times), order="input")
     assert enc.tags == ("A", "EMPTY", "C")
     assert enc.series_block_counts is not None
     assert enc.series_block_counts.tolist() == [2, 0, 1]
-    for decode in (fluxcode.decode_group, ref_decode_group):
+    for decode in (signewton.codec.decode_group, ref_decode_group):
         dec = decode(enc.payload)
         _check(series, sizes, times, dec)
         empty = dec.series()["EMPTY"]
@@ -249,9 +251,9 @@ def test_group_time_step_with_empty_leading_blocks_at_series_boundary():
     series = {"A": np.arange(10.0), "B": np.arange(12.0)}
     sizes = {"A": [0, 5, 0, 5], "B": [0, 0, 6, 6]}
     times = {"A": t_a, "B": t_b}
-    enc = fluxcode.encode_tagged(_inputs(series, sizes, times), order="input")
+    enc = signewton.codec.encode_tagged(_inputs(series, sizes, times), order="input")
     assert _format.unpack_header(enc.payload).group_time_step
-    for decode in (fluxcode.decode_group, ref_decode_group):
+    for decode in (signewton.codec.decode_group, ref_decode_group):
         dec = decode(enc.payload)
         _check(series, sizes, times, dec)
 
@@ -259,8 +261,8 @@ def test_group_time_step_with_empty_leading_blocks_at_series_boundary():
 def test_lazy_series_view_mapping_semantics():
     """DecodedGroup.series() returns a lazy Mapping with full Mapping operations."""
     series, sizes, times = _plant(5, seed=7)
-    enc = fluxcode.encode_tagged(_inputs(series, sizes, times), order="input")
-    dec = fluxcode.decode_group(enc.payload)
+    enc = signewton.codec.encode_tagged(_inputs(series, sizes, times), order="input")
+    dec = signewton.codec.decode_group(enc.payload)
     ref = ref_decode_group(enc.payload)
 
     view = dec.series()
@@ -292,8 +294,8 @@ def test_lazy_series_view_mapping_semantics():
     assert view != other
 
     # Untagged group raises ValueError
-    plain = fluxcode.decode_group(
-        fluxcode.encode_group(np.arange(10.0), block_len=10).payload
+    plain = signewton.codec.decode_group(
+        signewton.codec.encode_group(np.arange(10.0), block_len=10).payload
     )
     with pytest.raises(ValueError, match="untagged"):
         plain.series()
@@ -303,12 +305,12 @@ def test_limits_num_blocks_and_num_series_rejected():
     empty_t = np.empty(0, dtype="datetime64[s]")
     # num_blocks > 65535
     with pytest.raises(ValueError, match="65535"):
-        fluxcode.encode_tagged(
+        signewton.codec.encode_tagged(
             {
-                "A": fluxcode.SeriesInput(
+                "A": signewton.codec.SeriesInput(
                     np.empty(0), empty_t, np.zeros(40_000, np.int64)
                 ),
-                "B": fluxcode.SeriesInput(
+                "B": signewton.codec.SeriesInput(
                     np.empty(0), empty_t, np.zeros(30_000, np.int64)
                 ),
             },
@@ -321,14 +323,14 @@ def test_limits_num_blocks_and_num_series_rejected():
             tags,
             [np.empty(0, np.float64)] * n,
             [np.empty(0, np.int64)] * n,
-            fluxcode.Params(),
+            signewton.codec.Params(),
             None,
             0,
             "input",
         )
     # 0 series
     with pytest.raises(ValueError, match="1 to 65535"):
-        fluxcode.encode_tagged({})
+        signewton.codec.encode_tagged({})
 
 
 @pytest.mark.parametrize(
@@ -348,7 +350,7 @@ def test_bad_tags_are_rejected(tags, msg):
                 tags,
                 [np.zeros(2)] * 2,
                 [np.array([2])] * 2,
-                fluxcode.Params(),
+                signewton.codec.Params(),
                 None,
                 0,
                 "input",
@@ -356,7 +358,9 @@ def test_bad_tags_are_rejected(tags, msg):
         return
     t2 = np.array([0, 1], dtype="datetime64[s]")
     with pytest.raises(ValueError, match=msg):
-        fluxcode.encode_tagged({tags[0]: fluxcode.SeriesInput(np.zeros(2), t2, [2])})
+        signewton.codec.encode_tagged(
+            {tags[0]: signewton.codec.SeriesInput(np.zeros(2), t2, [2])}
+        )
 
 
 def _rebuild(payload: bytes, edit) -> bytes:
@@ -370,10 +374,10 @@ def _rebuild(payload: bytes, edit) -> bytes:
 def test_corrupt_series_tables_are_rejected():
     t10 = np.arange(10, dtype=np.int64).view("datetime64[s]")
     t5 = np.arange(5, dtype=np.int64).view("datetime64[s]")
-    enc = fluxcode.encode_tagged(
+    enc = signewton.codec.encode_tagged(
         {
-            "A": fluxcode.SeriesInput(np.arange(10.0), t10, [10]),
-            "B": fluxcode.SeriesInput(np.arange(5.0), t5, [5]),
+            "A": signewton.codec.SeriesInput(np.arange(10.0), t10, [10]),
+            "B": signewton.codec.SeriesInput(np.arange(5.0), t5, [5]),
         },
         order="input",
     )
@@ -407,7 +411,7 @@ def test_corrupt_series_tables_are_rejected():
         (unterminated, "tag"),
     ]:
         bad = _rebuild(enc.payload, edit)
-        for decode in (fluxcode.decode_group, ref_decode_group):
+        for decode in (signewton.codec.decode_group, ref_decode_group):
             with pytest.raises(ValueError, match=msg):
                 decode(bad)
 
@@ -416,20 +420,20 @@ def test_corrupt_series_tables_are_rejected():
     bad_flags[1] |= _format.GROUP_FLAG_BYTE_PLANES
     with pytest.raises(ValueError, match="byte_planes"):
         _format.unpack_header(bytes(bad_flags))
-    for decode in (fluxcode.decode_group, ref_decode_group):
+    for decode in (signewton.codec.decode_group, ref_decode_group):
         with pytest.raises(ValueError, match="byte_planes"):
             decode(bytes(bad_flags))
 
     # num_series == 0 with bit 5 set
     no_series = bytearray(enc.payload)
     no_series[8:10] = b"\0\0"
-    for decode in (fluxcode.decode_group, ref_decode_group):
+    for decode in (signewton.codec.decode_group, ref_decode_group):
         with pytest.raises(ValueError, match="no series"):
             decode(bytes(no_series))
 
     # Truncated 9-byte header with bit 5 set
     short_hdr = enc.payload[:9]
-    for decode in (fluxcode.decode_group, ref_decode_group):
+    for decode in (signewton.codec.decode_group, ref_decode_group):
         with pytest.raises(ValueError, match="10-byte header"):
             decode(short_hdr)
 
@@ -441,8 +445,8 @@ def test_time_chain_restarts_per_series():
     series = {"A": np.ones(a.shape[0]), "B": np.zeros(b.shape[0])}
     times = {"A": a, "B": b}
     sizes = {"A": [50, 0, 50], "B": [b.shape[0]]}
-    enc = fluxcode.encode_tagged(_inputs(series, sizes, times), order="input")
-    for decode in (fluxcode.decode_group, ref_decode_group):
+    enc = signewton.codec.encode_tagged(_inputs(series, sizes, times), order="input")
+    for decode in (signewton.codec.decode_group, ref_decode_group):
         _check(series, sizes, times, decode(enc.payload))
 
 
@@ -474,14 +478,16 @@ def test_multi_series_escaped_values_match_separate_encode(order):
         tag: (T0 + np.arange(arr.shape[0]) * NS).view("datetime64[ns]")
         for tag, arr in series.items()
     }
-    params = fluxcode.Params(noise_floor_sigma=0.0)
-    enc = fluxcode.encode_tagged(_inputs(series, sizes, times), params, order=order)
-    for decode in (fluxcode.decode_group, ref_decode_group):
+    params = signewton.codec.Params(noise_floor_sigma=0.0)
+    enc = signewton.codec.encode_tagged(
+        _inputs(series, sizes, times), params, order=order
+    )
+    for decode in (signewton.codec.decode_group, ref_decode_group):
         dec = decode(enc.payload)
         split = dec.series()
         for tag, part in split.items():
-            alone = fluxcode.decode_group(
-                fluxcode.encode_blocks(
+            alone = signewton.codec.decode_group(
+                signewton.codec.encode_blocks(
                     series[tag], sizes[tag], params, times=times[tag]
                 ).payload
             )
@@ -504,16 +510,16 @@ def test_verify_tagged_single_and_multi_series():
     fixed_point on both 1-series and multi-series tagged groups."""
     x = np.round(np.random.default_rng(11).normal(20, 1, 500), 2)
     t = (T0 + np.arange(500) * NS).view("datetime64[ns]")
-    params = fluxcode.Params()
+    params = signewton.codec.Params()
 
-    eg = fluxcode.encode_group(x, params, block_len=100, times=t, tag="TI-101")
+    eg = signewton.codec.encode_group(x, params, block_len=100, times=t, tag="TI-101")
     assert (
         verify.encode_group(eg, x, params, block_len=100, times=t, tag="TI-101") == []
     )
     assert verify.encode_group(eg, x, params, block_len=100, times=t, tag="WRONG")
     assert verify.fixed_point(eg.payload, params) == []
 
-    eb = fluxcode.encode_blocks(x, [200, 300], params, times=t, tag="TI-102")
+    eb = signewton.codec.encode_blocks(x, [200, 300], params, times=t, tag="TI-102")
     assert verify.encode_blocks(eb, x, [200, 300], params, times=t, tag="TI-102") == []
     assert verify.fixed_point(eb.payload, params) == []
 
@@ -521,7 +527,7 @@ def test_verify_tagged_single_and_multi_series():
     series, sizes, times = _plant(num_series=8, seed=3)
     inputs = _inputs(series, sizes, times)
     for order in ("shape", "tag", "input"):
-        enc = fluxcode.encode_tagged(inputs, params, order=order)
+        enc = signewton.codec.encode_tagged(inputs, params, order=order)
         assert verify.encode_tagged(enc, inputs, params, order=order) == []
         assert verify.fixed_point(enc.payload, params) == []
 
@@ -533,14 +539,14 @@ def test_time_block_sizing_heterogeneous_and_burst_subdivision():
     t_1hz = np.datetime64("2026-01-01T00:00:00", "s") + np.arange(
         3600, dtype=np.int64
     ).astype("timedelta64[s]")
-    sizes_1hz = fluxcode.time_block_sizes(t_1hz)
+    sizes_1hz = signewton.codec.time_block_sizes(t_1hz)
     assert sizes_1hz.tolist() == [900, 900, 900, 900]
 
     # 100 Hz for 30s -> 3000 samples. 5s = 500 (ratio 0.5), 15s = 1500 (ratio 1.5) -> 15s (log(1.5) < log(2.0))!
     t_100hz = np.datetime64("2026-01-01T00:00:00", "ms") + (
         np.arange(3000, dtype=np.int64) * 10
     ).astype("timedelta64[ms]")
-    sizes_100hz = fluxcode.time_block_sizes(t_100hz)
+    sizes_100hz = signewton.codec.time_block_sizes(t_100hz)
     assert sizes_100hz.tolist() == [1500, 1500]
 
     # Burst exceeding max_block_len even at smallest preferred duration -> power-of-2 time subdivision!
@@ -549,28 +555,33 @@ def test_time_block_sizing_heterogeneous_and_burst_subdivision():
     t_burst = np.datetime64("2026-01-01T00:00:00", "ms") + (
         np.arange(200, dtype=np.int64) * 5
     ).astype("timedelta64[ms]")
-    sizing = fluxcode.TimeBlockSizing(
+    sizing = signewton.codec.TimeBlockSizing(
         preferred_size=40,
         preferred_durations=(np.timedelta64(1, "s"),),
         max_block_len=60,
     )
-    assert fluxcode.time_block_sizes(t_burst, sizing).tolist() == [50, 50, 50, 50]
+    assert signewton.codec.time_block_sizes(t_burst, sizing).tolist() == [
+        50,
+        50,
+        50,
+        50,
+    ]
 
     # Degenerate equal-timestamp burst > max_block_len -> chunk fallback
     t_dup = np.full(130, np.datetime64("2026-01-01T00:00:00", "ms"))
-    assert fluxcode.time_block_sizes(t_dup, sizing).tolist() == [60, 60, 10]
+    assert signewton.codec.time_block_sizes(t_dup, sizing).tolist() == [60, 60, 10]
 
     # encode_tagged with default TimeBlockSizing() (no block_sizes needed!)
-    enc = fluxcode.encode_tagged(
+    enc = signewton.codec.encode_tagged(
         {
-            "SLOW": fluxcode.SeriesInput(np.sin(np.arange(3600) * 0.01), t_1hz),
-            "EMPTY": fluxcode.SeriesInput(
+            "SLOW": signewton.codec.SeriesInput(np.sin(np.arange(3600) * 0.01), t_1hz),
+            "EMPTY": signewton.codec.SeriesInput(
                 np.empty(0), np.empty(0, dtype="datetime64[s]")
             ),
         },
         order="input",
     )
-    dec = fluxcode.decode_group(enc.payload).series()
+    dec = signewton.codec.decode_group(enc.payload).series()
     assert dec["SLOW"].block_sizes.tolist() == [900, 900, 900, 900]
     assert dec["EMPTY"].block_sizes.tolist() == []
 
@@ -579,10 +590,10 @@ def test_upsert_end_time_guard():
     start = np.datetime64("2026-01-01T00:00:00", "s")
     end = np.datetime64("2026-01-01T00:02:00", "s")
     t_ok = start + np.array([0, 59, 119], dtype="timedelta64[s]")
-    enc = fluxcode.encode_group([1.0, 2.0, 3.0], block_len=10, times=t_ok)
-    assert fluxcode.decode_group(enc.payload).values.size == 3
+    enc = signewton.codec.encode_group([1.0, 2.0, 3.0], block_len=10, times=t_ok)
+    assert signewton.codec.decode_group(enc.payload).values.size == 3
     with pytest.raises(ValueError, match="end_time"):
-        fluxcode.upsert(enc.payload, [4.0], [end], end_time=end)
+        signewton.codec.upsert(enc.payload, [4.0], [end], end_time=end)
 
 
 def test_mixed_series_layouts_all_efforts_and_ops():
@@ -619,22 +630,26 @@ def test_mixed_series_layouts_all_efforts_and_ops():
         tag: (T0 + np.arange(arr.shape[0]) * NS).view("datetime64[ns]")
         for tag, arr in series.items()
     }
-    params = fluxcode.Params(noise_floor_sigma=0.0)
+    params = signewton.codec.Params(noise_floor_sigma=0.0)
     inputs = _inputs(series, sizes, times)
 
     alone = {
-        tag: fluxcode.decode_group(
-            fluxcode.encode_blocks(arr, sizes[tag], params, times=times[tag]).payload
+        tag: signewton.codec.decode_group(
+            signewton.codec.encode_blocks(
+                arr, sizes[tag], params, times=times[tag]
+            ).payload
         )
         for tag, arr in series.items()
     }
 
     for effort in range(1, 10):
-        enc = fluxcode.encode_tagged(inputs, params, effort=effort, order="input")
+        enc = signewton.codec.encode_tagged(
+            inputs, params, effort=effort, order="input"
+        )
         # Header bit 0 must be 0 on tagged groups.
         assert not _format.unpack_header(enc.payload).byte_planes
         # Both Rust and pure-Python reference decoders must agree and match solo encodes.
-        dec_rs = fluxcode.decode_group(enc.payload)
+        dec_rs = signewton.codec.decode_group(enc.payload)
         dec_py = ref_decode_group(enc.payload)
         np.testing.assert_array_equal(dec_rs.values, dec_py.values)
         assert dec_rs.times is not None and dec_py.times is not None
@@ -661,12 +676,12 @@ def test_mixed_series_layouts_all_efforts_and_ops():
         # Effort 9 tries both mixed and uniform and keeps the smaller frame.
 
     # Lossless split_tagged (both keep_tag=False and keep_tag=True) on a mixed-plane group.
-    mixed = fluxcode.encode_tagged(inputs, params, effort=5, order="input")
+    mixed = signewton.codec.encode_tagged(inputs, params, effort=5, order="input")
     for keep_tag in (False, True):
-        parts = fluxcode.split_tagged(mixed.payload, keep_tag=keep_tag, effort=5)
+        parts = signewton.codec.split_tagged(mixed.payload, keep_tag=keep_tag, effort=5)
         assert set(parts) == set(series)
         for tag, blob in parts.items():
-            d_rs = fluxcode.decode_group(blob)
+            d_rs = signewton.codec.decode_group(blob)
             d_py = ref_decode_group(blob)
             np.testing.assert_array_equal(d_rs.values, alone[tag].values)
             np.testing.assert_array_equal(d_py.values, alone[tag].values)
@@ -679,14 +694,16 @@ def test_mixed_series_layouts_all_efforts_and_ops():
             tag: (T0 + (n + np.arange(arr.shape[0])) * NS).view("datetime64[ns]")
             for tag, arr in series.items()
         }
-        mixed_later = fluxcode.encode_tagged(
+        mixed_later = signewton.codec.encode_tagged(
             _inputs(series, sizes, later_times), params, effort=5, order="input"
         )
-        parts_later = fluxcode.split_tagged(
+        parts_later = signewton.codec.split_tagged(
             mixed_later.payload, keep_tag=keep_tag, effort=5
         )
-        wide_twice = fluxcode.concat([parts["WIDE"], parts_later["WIDE"]], effort=5)
-        d_cat = fluxcode.decode_group(wide_twice)
+        wide_twice = signewton.codec.concat(
+            [parts["WIDE"], parts_later["WIDE"]], effort=5
+        )
+        d_cat = signewton.codec.decode_group(wide_twice)
         np.testing.assert_array_equal(
             d_cat.values, np.concatenate([alone["WIDE"].values, alone["WIDE"].values])
         )
@@ -696,7 +713,7 @@ def test_small_tagged_groups_effort9_never_larger_than_4_or_5():
     """Small heterogeneous and near-identical tagged groups keep short planes unflushed
     at effort 5, and effort 9 is never larger than effort 4 or effort 5."""
     rng = np.random.default_rng(2026)
-    params = fluxcode.Params(noise_floor_sigma=0.0)
+    params = signewton.codec.Params(noise_floor_sigma=0.0)
     for seed in range(12):
         n = int(rng.integers(16, 120))
         t = (T0 + np.arange(n) * NS).view("datetime64[ns]")
@@ -713,15 +730,18 @@ def test_small_tagged_groups_effort9_never_larger_than_4_or_5():
                 "CONST": np.full(n, 3.14),
             }
         inputs = {
-            tag: fluxcode.SeriesInput(vals, t, [n]) for tag, vals in series.items()
+            tag: signewton.codec.SeriesInput(vals, t, [n])
+            for tag, vals in series.items()
         }
-        e4 = fluxcode.encode_tagged(inputs, params, effort=4).payload
-        e5 = fluxcode.encode_tagged(inputs, params, effort=5).payload
-        e9 = fluxcode.encode_tagged(inputs, params, effort=9).payload
+        e4 = signewton.codec.encode_tagged(inputs, params, effort=4).payload
+        e5 = signewton.codec.encode_tagged(inputs, params, effort=5).payload
+        e9 = signewton.codec.encode_tagged(inputs, params, effort=9).payload
         assert len(e9) <= len(e4), f"seed={seed}: e9={len(e9)} > e4={len(e4)}"
         assert len(e9) <= len(e5), f"seed={seed}: e9={len(e9)} > e5={len(e5)}"
         # All three decode identically in both decoders.
-        ref = fluxcode.decode_group(e4).values
+        ref = signewton.codec.decode_group(e4).values
         for blob in (e5, e9):
-            np.testing.assert_array_equal(fluxcode.decode_group(blob).values, ref)
+            np.testing.assert_array_equal(
+                signewton.codec.decode_group(blob).values, ref
+            )
             np.testing.assert_array_equal(ref_decode_group(blob).values, ref)

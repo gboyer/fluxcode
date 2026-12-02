@@ -4,7 +4,7 @@ Process: setpoint steps through a first-order lag (tau 60 s) + OU disturbance (t
 import sys
 import numpy as np
 import harness as H  # noqa: F401
-import fluxcode
+import signewton.codec
 
 def process(dt, n, seed=0):
     rng = np.random.default_rng(seed)
@@ -32,8 +32,8 @@ print("| rate | bits/sample | RMSE / sensor σ | RMSE / process step σ | max er
 print("|---|---|---|---|---|")
 for label, dt in [("1 kHz", 0.001), ("100 Hz", 0.01), ("10 Hz", 0.1), ("1 Hz", 1.0), ("0.1 Hz", 10.0), ("1/min", 60.0)]:
     x, clean = process(dt, 20_000)
-    g = fluxcode.encode_group(x, block_len=1000).group
-    y = fluxcode.decode_group(g).values
+    g = signewton.codec.encode_group(x, block_len=1000).group
+    y = signewton.codec.decode_group(g).values
     err = y - x
     innov = np.std(np.diff(clean))  # the process's own move per sample
     worst = max(np.abs(err[b:b + 1000]).max() / np.ptp(x[b:b + 1000]) for b in range(0, 20_000, 1000))

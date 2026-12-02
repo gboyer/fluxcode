@@ -24,10 +24,10 @@ from numba import njit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 
-import fluxcode
+import signewton.codec
 from _series import planes as forced_layout
 from _signals import KINDS, MINUTE, discrete_minute, minute
-from fluxcode import _format, _group
+from signewton.codec import _format, _group
 
 PB = 16  # probability bits
 M = 1 << PB
@@ -202,7 +202,7 @@ def best(f, reps):
 def bit_planes(x):
     """(groups' 16 x G planes) for a series, from real fluxcode block groups."""
     with forced_layout("bit", flush=False):
-        groups, *_ = fluxcode.encode(x)
+        groups, *_ = signewton.codec.encode(x)
     for u in groups:
         parsed = _group.decompress(u)
         nb = parsed.header.num_blocks

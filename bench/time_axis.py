@@ -12,8 +12,8 @@ import time
 
 import numpy as np
 
-import fluxcode
-from fluxcode import _format, _reference_decoder
+import signewton.codec
+from signewton.codec import _format, _reference_decoder
 from tests._signals import MINUTE, clock_minute, minute
 
 START_NS = 1_790_000_000_000_000_000  # 2026-09-21, in ns since 1970
@@ -96,11 +96,11 @@ def main():
         compare_time_errors([float(e) for e in args.time_error.split(",")], args.reps)
         return
     values = minute("sin-4.12hz", 1)
-    plain_group = fluxcode.encode_group(values, block_len=1000).payload
+    plain_group = signewton.codec.encode_group(values, block_len=1000).payload
     plain_encode = best(
-        lambda: fluxcode.encode_group(values, block_len=1000), args.reps
+        lambda: signewton.codec.encode_group(values, block_len=1000), args.reps
     )
-    plain_decode = best(lambda: fluxcode.decode_group(plain_group), args.reps)
+    plain_decode = best(lambda: signewton.codec.decode_group(plain_group), args.reps)
     print(
         f"values only: {len(plain_group)} bytes, encode {plain_encode:.0f} µs, decode {plain_decode:.0f} µs per block group\n"
     )
@@ -110,11 +110,15 @@ def main():
     print("|---|---|---|---|---|---|")
     for name, ticks in patterns(np.random.default_rng(0)):
         times = ticks.view("datetime64[ns]")
-        group = fluxcode.encode_group(values, times=times, block_len=1000).payload
-        decoded = fluxcode.decode_group(group)
+        group = signewton.codec.encode_group(
+            values, times=times, block_len=1000
+        ).payload
+        decoded = signewton.codec.decode_group(group)
         assert decoded.times is not None and np.array_equal(decoded.times, times)
         # The values mustn't depend on the time axis (fails on a stale numba cache: see README)
-        assert np.array_equal(decoded.values, fluxcode.decode_group(plain_group).values)
+        assert np.array_equal(
+            decoded.values, signewton.codec.decode_group(plain_group).values
+        )
         parsed = _reference_decoder.decode_detailed(group)
         num_irregular = int(
             np.count_nonzero(parsed.flags & _format.BLOCK_FLAG_IRREGULAR_TIME)
@@ -122,7 +126,7 @@ def main():
         extra_bytes = len(group) - len(plain_group)
         encode_time = (
             best(
-                lambda times=times: fluxcode.encode_group(
+                lambda times=times: signewton.codec.encode_group(
                     values, times=times, block_len=1000
                 ),
                 args.reps,
@@ -130,7 +134,7 @@ def main():
             - plain_encode
         )
         decode_time = (
-            best(lambda group=group: fluxcode.decode_group(group), args.reps)
+            best(lambda group=group: signewton.codec.decode_group(group), args.reps)
             - plain_decode
         )
         print(
@@ -143,9 +147,11 @@ def compare_time_errors(time_errors, reps):
     """Bytes, added encode/decode time and the largest change to a time (in median intervals) per
     pattern and time error."""
     values = minute("sin-4.12hz", 1)
-    plain_group = fluxcode.encode_group(values, block_len=1000).payload
-    plain_encode = best(lambda: fluxcode.encode_group(values, block_len=1000), reps)
-    plain_decode = best(lambda: fluxcode.decode_group(plain_group), reps)
+    plain_group = signewton.codec.encode_group(values, block_len=1000).payload
+    plain_encode = best(
+        lambda: signewton.codec.encode_group(values, block_len=1000), reps
+    )
+    plain_decode = best(lambda: signewton.codec.decode_group(plain_group), reps)
     plain_bytes = len(plain_group)
     errors = [0.0, *time_errors]
     print(
@@ -196,16 +202,16 @@ def compare_time_errors(time_errors, reps):
         median = float(np.median(np.diff(ticks)))
         cells = []
         for time_error in errors:
-            params = fluxcode.Params(time_error=time_error)
-            group = fluxcode.encode_group(
+            params = signewton.codec.Params(time_error=time_error)
+            group = signewton.codec.encode_group(
                 values, params, times=times, block_len=1000
             ).payload
-            decoded = fluxcode.decode_group(group)
+            decoded = signewton.codec.decode_group(group)
             assert decoded.times is not None
             moved = np.abs(decoded.times.view(np.int64) - ticks).max() / median
             encode_time = (
                 best(
-                    lambda params=params, times=times: fluxcode.encode_group(
+                    lambda params=params, times=times: signewton.codec.encode_group(
                         values, params, times=times, block_len=1000
                     ),
                     reps,
@@ -213,7 +219,7 @@ def compare_time_errors(time_errors, reps):
                 - plain_encode
             )
             decode_time = (
-                best(lambda group=group: fluxcode.decode_group(group), reps)
+                best(lambda group=group: signewton.codec.decode_group(group), reps)
                 - plain_decode
             )
             parsed = _reference_decoder.decode_detailed(group)

@@ -7,7 +7,7 @@ Huffman table. Ending a block at a field or plane boundary (the streaming API's 
 each plane its own table, and the result is still one ordinary frame that today's decoder reads
 unchanged. This checks that on real block group bodies: the compressed block group is rebuilt with a flush after
 the column fields and after each residual plane (bit planes) or byte plane (byte planes), the
-real decoder (`fluxcode.decode`) must return the same values, and the block group sizes are compared.
+real decoder (`signewton.codec.decode`) must return the same values, and the block group sizes are compared.
 
     uv run python plane_layout/flush_blocks.py
 """
@@ -21,10 +21,10 @@ import numpy as np
 import zstandard
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
-import fluxcode
+import signewton.codec
 from _series import planes
 from _signals import KINDS, minute
-from fluxcode import _format, _group
+from signewton.codec import _format, _group
 
 ZD = zstandard.ZstdDecompressor()
 
@@ -75,16 +75,16 @@ if __name__ == "__main__":
             groups = {}
             for mode in ("bit", "byte"):
                 with planes(mode, flush=False):
-                    groups[mode] = fluxcode.encode(x)[0][0]
-            ref = {m: fluxcode.decode([u])[0].values for m, u in groups.items()}
+                    groups[mode] = signewton.codec.encode(x)[0][0]
+            ref = {m: signewton.codec.decode([u])[0].values for m, u in groups.items()}
             row[0] += min(len(u) for u in groups.values())
             for j, every in enumerate(POLICIES.values()):
                 new = {m: reflush(u, every) for m, u in groups.items()}
                 for m in new:
                     assert zstandard.frame_content_size(new[m][_format.HEADER_BYTES:]) == len(_group.decompress(groups[m]).raw_body)
-                    assert np.array_equal(ref[m], fluxcode.decode([new[m]])[0].values, equal_nan=True), (name, m, every)
+                    assert np.array_equal(ref[m], signewton.codec.decode([new[m]])[0].values, equal_nan=True), (name, m, every)
                 row[1 + j] += min(len(u) for u in new.values())
         tot += row
         print(f"{name:26s} {row[0]:8.0f} " + " ".join(f"{row[1 + j]:12.0f} {row[1 + j] / row[0] - 1:+10.1%}" for j in range(len(cols))))
     print(f"{'TOTAL (size-weighted)':26s} {tot[0]:8.0f} " + " ".join(f"{tot[1 + j]:12.0f} {tot[1 + j] / tot[0] - 1:+10.1%}" for j in range(len(cols))))
-    print("every re-framed block group decodes to the same values through fluxcode.decode")
+    print("every re-framed block group decodes to the same values through signewton.codec.decode")

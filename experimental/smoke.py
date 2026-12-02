@@ -7,8 +7,9 @@ layout change in the package fails CI here instead of when the report is next re
     uv run --project experimental python experimental/smoke.py
 """
 
-import fluxcode
 import numpy as np
+import signewton.codec
+import signewton.prune
 
 import make_series_report
 import make_time_report
@@ -24,7 +25,7 @@ def main():
     assert len(infos) == 4 and all(0 <= i["order"] <= 3 for i in infos), infos
     assert infos[1]["decimal"] and infos[1]["param"] == -2, infos[1]
     assert all(-1074 <= i["param"] <= 1023 for i in infos), infos
-    assert np.abs(fluxcode.decode_group(group).values.reshape(4, 1000) - X).max() < 1e-3
+    assert np.abs(signewton.codec.decode_group(group).values.reshape(4, 1000) - X).max() < 1e-3
 
     qt = 0.01
     Xq = np.round(X / qt) * qt
@@ -34,27 +35,26 @@ def main():
     values = X.ravel()
     ticks = np.arange(values.size, dtype=np.int64) * 1_000_000
     ticks[2500:] += 7_000_000  # one gap: one irregular block
-    plain = fluxcode.encode_group(values, block_len=1000).payload
+    plain = signewton.codec.encode_group(values, block_len=1000).payload
     row = make_time_report.measure(values, ticks, plain, 0, (0.0, 0.0))
     assert row["irregular"].tolist() == [False, False, True, False], row
 
     t1000 = np.arange(1000, dtype=np.int64).view("datetime64[s]")
-    tagged = fluxcode.encode_tagged(
+    tagged = signewton.codec.encode_tagged(
         {
-            "S0": fluxcode.SeriesInput(X[0], t1000, block_sizes=[1000]),
-            "S1": fluxcode.SeriesInput(X[1], t1000, block_sizes=[1000]),
+            "S0": signewton.codec.SeriesInput(X[0], t1000, block_sizes=[1000]),
+            "S1": signewton.codec.SeriesInput(X[1], t1000, block_sizes=[1000]),
         },
     )
-    assert set(fluxcode.decode_group(tagged.payload).series()) == {"S0", "S1"}
+    assert set(signewton.codec.decode_group(tagged.payload).series()) == {"S0", "S1"}
     assert "0.0%" in make_series_report.fmt_pct(0.0)
     x = np.cumsum(rng.normal(size=200))
     t = np.arange(200) * 1_000_000_000
-    import fluxprune  # noqa: E402
-    from fluxprune._api import rank  # noqa: E402
+    from signewton.prune._api import rank  # noqa: E402
     r = rank(t, x)
     td = baselines.top_down(t, x, 20, r.required)
     assert len(td) == 20 and baselines.exact_rmse(t, x, td) > 0
-    p = fluxprune.prune(t, x, max_error=1.0, max_points=50)
+    p = signewton.prune.prune(t, x, max_error=1.0, max_points=50)
     assert len(p) <= 50 and len(baselines.visvalingam_whyatt(t, x, 20, r.required)) == 20
     from tslab.prune import rules  # noqa: E402
     assert all(r.min_points <= k <= r.n for k in (rules.rmse(r, 0.05), rules.geomean_noisy(r, 30, 0.01), rules.knee(r, 0.25)))

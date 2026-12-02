@@ -8,9 +8,9 @@ import sys
 
 import numpy as np
 
-import fluxcode
-from fluxcode import Params
-from fluxcode import _verify_decode as vd
+import signewton.codec
+from signewton.codec import Params
+from signewton.codec import _verify_decode as vd
 
 N, SP, CYCLES = 200, 1000, 150
 rng = np.random.default_rng(4)
@@ -22,7 +22,7 @@ for case in range(int(sys.argv[1]) if len(sys.argv) > 1 else 40):
     mb = int(rng.choice([4, 6, 8]))
     p = Params(noise_floor_sigma=0, min_quantize_bits=mb)
     t0 = np.arange(N, dtype=np.int64) * SP
-    g = fluxcode.encode_blocks(x0, [N], p, times=t0, time_unit="ms").payload
+    g = signewton.codec.encode_blocks(x0, [N], p, times=t0, time_unit="ms").payload
     e = vd.decode(g)
     used = set(t0.tolist())
     drift = []
@@ -33,7 +33,7 @@ for case in range(int(sys.argv[1]) if len(sys.argv) > 1 else 40):
         tt = np.array(sorted(set((rng.integers(0, N * SP, 3)).tolist()) - used), np.int64)
         used |= set(tt.tolist())
         base = rng.choice(x0, len(tt))
-        g = fluxcode.upsert(g, base + c * two_e * (cyc + 1) ** 0, tt, p, block_sizing=4 * N, time_unit="ms").payload
+        g = signewton.codec.upsert(g, base + c * two_e * (cyc + 1) ** 0, tt, p, block_sizing=4 * N, time_unit="ms").payload
         d = vd.decode(g)
         cur = d.values[np.searchsorted(d.ticks, t0)]
         drift.append(np.max(np.abs(cur - x0)) / two_e)

@@ -1,7 +1,7 @@
-# fluxcode performance report
+# signewton.codec performance report
 
 2026-09-24; every table rerun on 2026-10-01 (AC power, one run each, load average about 1.6),
-last after the int16 `grid_exponents` column. How fast fluxcode encodes and decodes a day of data
+last after the int16 `grid_exponents` column. How fast signewton.codec encodes and decodes a day of data
 from a sensor fleet (a synthetic day-scale stress test), where the time goes, and which inputs
 slow it down. Raw output: [bench/STRESS_RESULTS.md](../bench/STRESS_RESULTS.md);
 harness: [bench/stress.py](../bench/stress.py).
@@ -9,8 +9,8 @@ harness: [bench/stress.py](../bench/stress.py).
 > **Historical note:** The sections below through *Optimizations considered and not taken* record the
 > pre-Rust (Python/Numba) benchmarks from 2026-09-24 through 2026-11-01, before per-plane zstd
 > flushing became the default for efforts `3–8` and before the codec moved exclusively to Rust
-> (`fluxcode-core` + `fluxcode-rs`). Current Rust throughput numbers are in
-> [Full Rust backend (`fluxcode-rs`)](#full-rust-backend-fluxcode-rs) below.
+> (`signewton-codec` + `signewton-rs`). Current Rust throughput numbers are in
+> [Full Rust backend (`signewton-rs`)](#full-rust-backend-signewton-rs) below.
 
 **Since these tables, `Params.planes` became `Params.effort`** (TUNING.md, Effort). `planes="best"`
 below was the old pre-flush default (later effort 3–4 before per-plane flushing was enabled by
@@ -62,7 +62,7 @@ day, 1.5x the baseline. Performance is more than sufficient for this use case. W
   weights are a guess; `--data` takes any weighted list of the 25 kinds.
 - **Data reuse.** Generating 691 GB would take far longer than coding it, so each kind has a pool of
   32 distinct one-minute block groups (15 MB per kind, larger than the caches), cycled across tags.
-  fluxcode keeps no state between block groups, so the per-block-group work is what distinct data
+  signewton.codec keeps no state between block groups, so the per-block-group work is what distinct data
   would cost.
 - **NaN.** By default each tag gets 3 NaN minutes per day in 2 runs at random sample offsets, not
   aligned to blocks or block groups (0.35% of block groups touched). `--sprinkle` scatters isolated
@@ -232,7 +232,7 @@ for smaller inputs, which compress it in 348 µs instead of 148 (full details in
 ## Historical Python/Numba implementation notes
 
 The notes below document the original Python/Numba implementation (since replaced by
-`rust/crates/fluxcode-core/`, which preserves the same algorithmic structure and SIMD/vectorization
+`rust/crates/signewton-codec/`, which preserves the same algorithmic structure and SIMD/vectorization
 principles). None of these change the format.
 
 **Structure**
@@ -328,10 +328,10 @@ time (27.3 to 24.2 µs per block group, about 1.5% of encode), and also skipping
 of blocks whose residuals are all small (21.5 µs on smooth data, but 28.3 to 32.4 µs on a random
 walk). At most ~3% of encode, with a regression on noisy data. Not worth the code.
 
-## Full Rust backend (`fluxcode-rs`)
+## Full Rust backend (`signewton-rs`)
 
 2026-11-27, AC power, Apple M3 (MacBook Air, Mac15,13), Python 3.11.13, numpy 2.4.6. Head-to-head
-comparison of the Rust backend (`fluxcode_core` + `fluxcode_rs`, now the sole production backend)
+comparison of the Rust backend (`signewton_codec` + `signewton_rs`, now the sole production backend)
 against the former Python/Numba implementation (`FLUXCODE_RUST=0`, since removed) run back-to-back
 in the same session. Compressed sizes are identical across every workload.
 

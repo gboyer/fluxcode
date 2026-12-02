@@ -25,7 +25,7 @@ sys.path.insert(0, str(REPO / "bench"))
 import _fresh_numba_cache  # noqa: E402, F401
 import numpy as np  # noqa: E402
 import zstandard  # noqa: E402
-from fluxcode import Params  # noqa: E402
+from signewton.codec import Params  # noqa: E402
 from public_datasets import analyze  # noqa: E402
 
 from tslab.classic import (  # noqa: E402
@@ -91,7 +91,7 @@ class _BshufZstd:
 
 
 def build_codecs() -> list[tuple[str, Any]]:
-    """Representative competing codecs across classic, constant-width, entropy, lossless, and fluxcode."""
+    """Representative competing codecs across classic, constant-width, entropy, lossless, and signewton.codec."""
     return [
         ("lossless", _RawZstd()),
         ("lossless", _BshufZstd()),

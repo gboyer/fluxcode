@@ -5,8 +5,8 @@
 import numpy as np
 import pytest
 
-import fluxcode
-from fluxcode import Params, verify
+import signewton.codec
+from signewton.codec import Params, verify
 from tests._series import (
     decode_series,
     encode_series,
@@ -43,7 +43,7 @@ def test_invalid(kw):
 @pytest.mark.parametrize("bad_effort", [0, 10, True, 5.0, None])
 def test_invalid_effort(bad_effort):
     with pytest.raises(ValueError, match="effort"):
-        fluxcode.encode_group(
+        signewton.codec.encode_group(
             [1.0, 2.0],
             block_len=2,
             effort=bad_effort,  # type: ignore[arg-type]
@@ -53,13 +53,13 @@ def test_invalid_effort(bad_effort):
 @pytest.mark.parametrize("bad_tol", [-0.1, float("nan"), float("inf"), True])
 def test_invalid_absolute_tolerance(bad_tol):
     with pytest.raises(ValueError, match="absolute_tolerance"):
-        fluxcode.encode_group(
+        signewton.codec.encode_group(
             [1.0, 2.0],
             block_len=2,
             absolute_tolerance=bad_tol,  # type: ignore[arg-type]
         )
     with pytest.raises(ValueError, match="absolute_tolerance"):
-        fluxcode.SeriesInput(
+        signewton.codec.SeriesInput(
             [1.0, 2.0],
             np.array([0, 1], dtype="datetime64[s]"),
             absolute_tolerance=bad_tol,  # type: ignore[arg-type]
@@ -173,8 +173,10 @@ def test_absolute_tolerance_coarsens_and_is_fixed_point(grids):
     # 1) Moderate range: 0..100, absolute_tolerance=0.3 (step <= 0.6)
     x = 50.0 + 50.0 * np.sin(np.arange(2000) / 150.0) + rng.normal(0, 0.01, 2000)
     params = Params(noise_floor_sigma=0, grids=grids)
-    res = fluxcode.encode_group(x, params, block_len=1000, absolute_tolerance=0.3)
-    y = fluxcode.decode_group(res.payload).values
+    res = signewton.codec.encode_group(
+        x, params, block_len=1000, absolute_tolerance=0.3
+    )
+    y = signewton.codec.decode_group(res.payload).values
     assert np.abs(y - x).max() <= 0.3 + 1e-12
     assert (
         verify.encode_group(res, x, params, block_len=1000, absolute_tolerance=0.3)
@@ -185,10 +187,10 @@ def test_absolute_tolerance_coarsens_and_is_fixed_point(grids):
     # 2) Quiet block spanning 0.1 °C with absolute_tolerance=0.5: coarsens past min_quantize_bits (6)
     quiet = 20.0 + 0.1 * np.sin(np.arange(1000) / 80.0)
     p_quiet = Params(min_quantize_bits=6, noise_floor_sigma=0, grids=grids)
-    res_q = fluxcode.encode_group(
+    res_q = signewton.codec.encode_group(
         quiet, p_quiet, block_len=1000, absolute_tolerance=0.5
     )
-    y_q = fluxcode.decode_group(res_q.payload).values
+    y_q = signewton.codec.decode_group(res_q.payload).values
     assert np.abs(y_q - quiet).max() <= 0.5 + 1e-12
     assert np.unique(y_q).size <= 2  # NOT forced to 64 levels!
     assert (
@@ -202,10 +204,10 @@ def test_absolute_tolerance_coarsens_and_is_fixed_point(grids):
     # 3) Quiet block straddling a midpoint [20.45, 20.55] with absolute_tolerance=0.6 (scaled under rational)
     straddle = np.linspace(20.45, 20.55, 1000)
     p_straddle = Params(min_quantize_bits=6, noise_floor_sigma=0, grids=grids)
-    res_s = fluxcode.encode_group(
+    res_s = signewton.codec.encode_group(
         straddle, p_straddle, block_len=1000, absolute_tolerance=0.6
     )
-    y_s = fluxcode.decode_group(res_s.payload).values
+    y_s = signewton.codec.decode_group(res_s.payload).values
     assert np.abs(y_s - straddle).max() <= 0.6 + 1e-12
     assert (
         verify.encode_group(
@@ -217,9 +219,11 @@ def test_absolute_tolerance_coarsens_and_is_fixed_point(grids):
 
     # 4) Short block (<= 8 samples) honours absolute_tolerance
     short = np.array([10.0, 10.03, 10.07, 10.09])
-    res_short = fluxcode.encode_blocks(short, [4], p_quiet, absolute_tolerance=0.5)
+    res_short = signewton.codec.encode_blocks(
+        short, [4], p_quiet, absolute_tolerance=0.5
+    )
     assert (
-        np.abs(fluxcode.decode_group(res_short.payload).values - short).max()
+        np.abs(signewton.codec.decode_group(res_short.payload).values - short).max()
         <= 0.5 + 1e-12
     )
     assert (
@@ -233,7 +237,9 @@ def test_absolute_tolerance_huge_value_is_safe():
     """Huge absolute_tolerance (near DBL_MAX) does not overflow and remains a fixed point."""
     x = np.linspace(1.0, 2.0, 1000)
     params = Params(noise_floor_sigma=0)
-    res = fluxcode.encode_group(x, params, block_len=1000, absolute_tolerance=1e308)
+    res = signewton.codec.encode_group(
+        x, params, block_len=1000, absolute_tolerance=1e308
+    )
     assert (
         verify.encode_group(res, x, params, block_len=1000, absolute_tolerance=1e308)
         == []
@@ -247,7 +253,9 @@ def test_absolute_tolerance_scaled_grid_fixed_point_even_gcd():
     x = rng.normal(10.0, 0.02, 1000)
     for nf in (0.0, 0.25):
         params = Params(grids="rational", noise_floor_sigma=nf)
-        res = fluxcode.encode_group(x, params, block_len=1000, absolute_tolerance=0.05)
+        res = signewton.codec.encode_group(
+            x, params, block_len=1000, absolute_tolerance=0.05
+        )
         assert (
             verify.encode_group(res, x, params, block_len=1000, absolute_tolerance=0.05)
             == []
@@ -263,10 +271,10 @@ def test_constant_bulk_with_glitches_escapes_and_fixed_point():
         for grids in ("binary", "decimal", "rational"):
             for tol in (0.0, 0.05, 0.5):
                 params = Params(grids=grids)
-                res = fluxcode.encode_group(
+                res = signewton.codec.encode_group(
                     x, params, block_len=1000, absolute_tolerance=tol
                 )
-                y = fluxcode.decode_group(res.payload).values
+                y = signewton.codec.decode_group(res.payload).values
                 assert np.abs(y[:995] - bulk).max() <= max(0.01, tol) + 1e-12
                 assert (
                     verify.encode_group(

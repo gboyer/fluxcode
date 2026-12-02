@@ -22,8 +22,8 @@ import numpy as np
 import tests._fresh_numba_cache  # noqa: F401  (before fluxprune: a cache keyed on its sources)
 
 # isort: split
-import fluxprune
-from fluxprune._api import rank
+import signewton.prune
+from signewton.prune._api import rank
 
 SIZES = (3_600, 86_400, 1_000_000)
 
@@ -53,12 +53,12 @@ def calls(t, x):
     tol = 0.01 * np.ptp(x)
     return {
         "rank": lambda: rank(t, x),
-        "prune": lambda: fluxprune.prune(t, x),
-        "max_error": lambda: fluxprune.prune(t, x, max_error=tol),
-        "max_error + cap": lambda: fluxprune.prune(
+        "prune": lambda: signewton.prune.prune(t, x),
+        "max_error": lambda: signewton.prune.prune(t, x, max_error=tol),
+        "max_error + cap": lambda: signewton.prune.prune(
             t, x, max_error=tol, max_points=n // 100
         ),
-        "refit": lambda: fluxprune.prune(t, x, refit=True),
+        "refit": lambda: signewton.prune.prune(t, x, refit=True),
     }
 
 

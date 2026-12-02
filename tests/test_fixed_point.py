@@ -14,14 +14,14 @@ block's decisions instead (tests/test_upsert_hold.py).
 import numpy as np
 import pytest
 
-import fluxcode
-from fluxcode import Params, verify
+import signewton.codec
+from signewton.codec import Params, verify
 
 
 def moved_on_reencode(
     x: np.ndarray, params: Params, absolute_tolerance: float = 0.0
 ) -> list[verify.Violation]:
-    result = fluxcode.encode_blocks(
+    result = signewton.codec.encode_blocks(
         x, [x.shape[0]], params, absolute_tolerance=absolute_tolerance
     )
     # The first encode itself keeps every guarantee; only the fixed point breaks.

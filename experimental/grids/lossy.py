@@ -28,12 +28,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 import _fresh_numba_cache  # noqa: F401,E402  (before fluxcode)
 import numpy as np  # noqa: E402
 from _signals import minute  # noqa: E402
-from fluxcode import Params  # noqa: E402
-from fluxcode._compress import compress  # noqa: E402
-from fluxcode._encoder import NOISE_MIN_LEN, NOISE_RHO, pick_order, range_scale, residual  # noqa: E402
-from fluxcode._format import BLOCK_FLAG_DECIMAL, BLOCK_FLAG_ORDER  # noqa: E402
-from fluxcode._group import encode_rows  # noqa: E402
-from fluxcode._noise import noise  # noqa: E402
+from signewton.codec import Params  # noqa: E402
+from signewton.codec._compress import compress  # noqa: E402
+from signewton.codec._encoder import NOISE_MIN_LEN, NOISE_RHO, pick_order, range_scale, residual  # noqa: E402
+from signewton.codec._format import BLOCK_FLAG_DECIMAL, BLOCK_FLAG_ORDER  # noqa: E402
+from signewton.codec._group import encode_rows  # noqa: E402
+from signewton.codec._noise import noise  # noqa: E402
 
 from grids import BLOCK, EFFORT, MINUTE, SEEDS, SIZES  # noqa: E402
 

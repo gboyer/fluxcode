@@ -21,9 +21,9 @@ os.environ.setdefault("NUMBA_NUM_THREADS", "1")
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
-import fluxcode
+import signewton.codec
 from _series import planes
-from fluxcode import Params, _format, _group
+from signewton.codec import Params, _format, _group
 
 N = 60_000
 FS = 1000.0
@@ -113,9 +113,9 @@ def record(x, mx=16, nf=0.25):
     """(real bit-layout block group size, real byte-layout block group size, residuals) of one minute."""
     params = Params(max_quantize_bits=mx, noise_floor_sigma=nf)
     with planes("bit", flush=False):
-        (u_bit,), *_ = fluxcode.encode(x, params)
+        (u_bit,), *_ = signewton.codec.encode(x, params)
     with planes("byte", flush=False):
-        (u_byte,), *_ = fluxcode.encode(x, params)
+        (u_byte,), *_ = signewton.codec.encode(x, params)
     return len(u_bit), len(u_byte), residuals(u_byte)
 
 

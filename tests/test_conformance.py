@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 import zstandard
 
-import fluxcode
-from fluxcode import Params, _format
-from fluxcode._format import BLOCK_FLAG_DECIMAL, BLOCK_FLAG_ORDER
+import signewton.codec
+from signewton.codec import Params, _format
+from signewton.codec._format import BLOCK_FLAG_DECIMAL, BLOCK_FLAG_ORDER
 from tests._series import (
     compute_body_layout,
     decode_series,
@@ -200,7 +200,7 @@ def test_lengths_and_short_groups(n):
     last = x[(len(lo) - 1) * 1000 :]
     assert lo[-1] == last.min() and hi[-1] == last.max()
     assert np.isclose(mean[-1], last.mean())
-    assert fluxcode.decode_group(groups[-1]).values.shape == (
+    assert signewton.codec.decode_group(groups[-1]).values.shape == (
         n - (len(groups) - 1) * 60_000,
     )
 
@@ -399,14 +399,14 @@ def test_groups_are_self_describing(block_len, n_blocks, flagged):
         x[::block_len] = np.nan
     elif flagged:
         x[0] = np.inf
-    group = fluxcode.encode_group(x, block_len=block_len).payload
+    group = signewton.codec.encode_group(x, block_len=block_len).payload
     header = _format.unpack_header(group)  # byte_planes: the effort picks either
     assert (header.num_blocks, header.num_samples, header.time_unit) == (
         n_blocks,
         len(x),
         0,
     )
-    dec = fluxcode.decode_group(group)
+    dec = signewton.codec.decode_group(group)
     y, sizes = dec.values, dec.block_sizes
     assert y.shape == x.shape
     assert sizes.tolist() == [block_len] * (n_blocks - 1) + [block_len - block_len // 2]
@@ -456,7 +456,7 @@ def test_block_sizes_not_a_multiple_of_8(sizes):
         2**40
     )  # inside block 4, which then needs long time residuals
     params = Params(noise_floor_sigma=0)
-    group = fluxcode.encode_blocks(
+    group = signewton.codec.encode_blocks(
         x, sizes, params, times=ticks, time_unit="ns"
     ).payload
     rows = group_rows(group)
@@ -491,7 +491,7 @@ def test_block_sizes_not_a_multiple_of_8(sizes):
         dirty_body.tobytes()
     )
     assert group_rows(dirty_group).block_flags.tolist() == rows.block_flags.tolist()
-    decoded = fluxcode.decode_group(dirty_group)
+    decoded = signewton.codec.decode_group(dirty_group)
     np.testing.assert_array_equal(decoded.values, x)
     assert decoded.times is not None
     np.testing.assert_array_equal(decoded.times.view(np.int64), ticks)
@@ -518,7 +518,7 @@ def test_block_sizes_not_a_multiple_of_8(sizes):
         num_blocks, n, True, int(_format.TimeUnitCode.NANOSECONDS)
     ) + zstandard.ZstdCompressor().compress(byte_body.tobytes())
     for encoded in (group, byte_group):
-        decoded = fluxcode.decode_group(encoded)
+        decoded = signewton.codec.decode_group(encoded)
         np.testing.assert_array_equal(decoded.values, x)
         assert decoded.times is not None
     np.testing.assert_array_equal(decoded.times.view(np.int64), ticks)
@@ -526,7 +526,7 @@ def test_block_sizes_not_a_multiple_of_8(sizes):
     extra = rng.integers(-1000, 1000, 9).astype(float)
     extra_ticks = ticks[-1] + np.arange(1, 10)
     new_sizes = np.concatenate([sizes[:-1], [sizes[-1] + 4, 5]])
-    updated = fluxcode.update(
+    updated = signewton.codec.update(
         group,
         {
             num_blocks - 1: np.concatenate([x[offsets[-2] :], extra[:4]]),
@@ -540,7 +540,7 @@ def test_block_sizes_not_a_multiple_of_8(sizes):
     ).payload
     assert (
         updated
-        == fluxcode.encode_blocks(
+        == signewton.codec.encode_blocks(
             np.concatenate([x, extra]),
             new_sizes,
             params,
@@ -596,17 +596,17 @@ def _with_header(group, **fields):
     ],
 )
 def test_bad_headers_are_rejected(fields, msg):
-    group = fluxcode.encode_group(np.arange(2500.0), block_len=1000).payload
+    group = signewton.codec.encode_group(np.arange(2500.0), block_len=1000).payload
     with pytest.raises(ValueError, match=msg):
-        fluxcode.decode_group(_with_header(group, **fields))
+        signewton.codec.decode_group(_with_header(group, **fields))
     with pytest.raises(ValueError, match="shorter"):
-        fluxcode.decode_group(group[:7])
+        signewton.codec.decode_group(group[:7])
 
 
 def test_bad_block_sizes_are_rejected():
     """Block sizes that don't add up to the header's sample count, or an empty block with
     nonzero columns, are rejected."""
-    group = fluxcode.encode_blocks(np.arange(30.0), [10, 0, 20]).payload
+    group = signewton.codec.encode_blocks(np.arange(30.0), [10, 0, 20]).payload
     _, body = decompress_body(group)
     body = body.copy()
 
@@ -623,31 +623,35 @@ def test_bad_block_sizes_are_rejected():
             19,
         )  # block 0: 11 samples, block 2: 19 (same total, same plane bytes)
 
-    assert fluxcode.decode_group(rebuilt(resize)).block_sizes.tolist() == [11, 0, 19]
+    assert signewton.codec.decode_group(rebuilt(resize)).block_sizes.tolist() == [
+        11,
+        0,
+        19,
+    ]
 
     def overflow(b):
         b[3] = 12
 
     with pytest.raises(ValueError, match="add up"):
-        fluxcode.decode_group(rebuilt(overflow))
+        signewton.codec.decode_group(rebuilt(overflow))
 
     def flags(b):
         b[1] = 1  # the empty block's flags
 
     with pytest.raises(ValueError, match="block 1: block flags"):
-        fluxcode.decode_group(rebuilt(flags))
+        signewton.codec.decode_group(rebuilt(flags))
 
     def param(b):
         b[3 * 3 + 1] = 1  # byte 0 of the empty block's grid parameter
 
     with pytest.raises(ValueError, match="block 1: parameter"):
-        fluxcode.decode_group(rebuilt(param))
+        signewton.codec.decode_group(rebuilt(param))
 
     def anchor(b):
         b[9 * 3 + 1] = 1  # byte 0 of its anchor
 
     with pytest.raises(ValueError, match="block 1: anchor"):
-        fluxcode.decode_group(rebuilt(anchor))
+        signewton.codec.decode_group(rebuilt(anchor))
 
 
 def _periodic(n=60_000):
@@ -663,14 +667,14 @@ def test_best_planes_is_the_smaller_and_decodes_the_same(kind):
     x[123] = np.nan  # a flagged block too
     for bits in (10, 16):
         with planes("bit"):
-            bit_group = fluxcode.encode_group(
+            bit_group = signewton.codec.encode_group(
                 x, Params(max_quantize_bits=bits), block_len=1000, effort=4
             ).payload
         with planes("byte"):
-            byte_group = fluxcode.encode_group(
+            byte_group = signewton.codec.encode_group(
                 x, Params(max_quantize_bits=bits), block_len=1000, effort=4
             ).payload
-        best_group = fluxcode.encode_group(
+        best_group = signewton.codec.encode_group(
             x, Params(max_quantize_bits=bits), block_len=1000, effort=4
         ).payload
         assert (
@@ -680,19 +684,19 @@ def test_best_planes_is_the_smaller_and_decodes_the_same(kind):
         assert len(best_group) <= min(len(byte_group), len(bit_group))
         for group in (bit_group, byte_group):
             np.testing.assert_array_equal(
-                fluxcode.decode_group(group).values,
-                fluxcode.decode_group(best_group).values,
+                signewton.codec.decode_group(group).values,
+                signewton.codec.decode_group(best_group).values,
             )
 
 
 @pytest.mark.parametrize("effort", [1, 5, 9])
 def test_byte_planes_on_repeating_cycles(effort):
-    group = fluxcode.encode_group(
+    group = signewton.codec.encode_group(
         _periodic(), Params(max_quantize_bits=10), block_len=1000, effort=effort
     ).payload
     assert _format.unpack_header(group).byte_planes
     with planes("bit"):
-        bit_group = fluxcode.encode_group(
+        bit_group = signewton.codec.encode_group(
             _periodic(), Params(max_quantize_bits=10), block_len=1000, effort=effort
         ).payload
     assert len(group) < len(bit_group)
@@ -703,23 +707,23 @@ def test_byte_planes_on_repeating_cycles(effort):
 def test_update_byte_plane_group():
     params = Params(max_quantize_bits=10)
     x = _periodic()
-    group = fluxcode.encode_group(x, params, block_len=1000).payload
+    group = signewton.codec.encode_group(x, params, block_len=1000).payload
     new = 50 * np.cos(2 * np.pi * np.arange(1000) / 125)
     x2 = x.copy()
     x2[5000:6000] = new
     # Same params: byte-identical to encoding the edited series from scratch
     assert (
-        fluxcode.update(group, {5: new}, params).payload
-        == fluxcode.encode_group(x2, params, block_len=1000).payload
+        signewton.codec.update(group, {5: new}, params).payload
+        == signewton.codec.encode_group(x2, params, block_len=1000).payload
     )
     # Bit planes: untouched blocks are converted, and still decode identically
     with planes("bit"):
-        group2 = fluxcode.update(group, {5: new}, params).payload
+        group2 = signewton.codec.update(group, {5: new}, params).payload
     assert not _format.unpack_header(group2).byte_planes
     np.testing.assert_array_equal(
-        fluxcode.decode_group(group2).values,
-        fluxcode.decode_group(
-            fluxcode.encode_group(x2, params, block_len=1000).payload
+        signewton.codec.decode_group(group2).values,
+        signewton.codec.decode_group(
+            signewton.codec.encode_group(x2, params, block_len=1000).payload
         ).values,
     )
 
@@ -727,7 +731,9 @@ def test_update_byte_plane_group():
 def test_partial_last_block_is_trimmed():
     x = np.arange(2500.0)
     np.testing.assert_array_equal(
-        fluxcode.decode_group(fluxcode.encode_group(x, block_len=1000).payload).values,
+        signewton.codec.decode_group(
+            signewton.codec.encode_group(x, block_len=1000).payload
+        ).values,
         x,
     )
 
@@ -735,8 +741,8 @@ def test_partial_last_block_is_trimmed():
 def test_decode_many_independent_groups():
     """Block groups are separate rows of different sizes (e.g. a stream's partial hour, then the full one)."""
     xs = [np.arange(1500.0), np.arange(60_000.0) % 7, np.cumsum(np.ones(12_345))]
-    encs = [fluxcode.encode_group(x, block_len=1000) for x in xs]
-    ys = fluxcode.decode([e.payload for e in encs])
+    encs = [signewton.codec.encode_group(x, block_len=1000) for x in xs]
+    ys = signewton.codec.decode([e.payload for e in encs])
     for x, y in zip(xs, ys, strict=True):
         np.testing.assert_array_equal(y.values, x)
         assert y.times is None
@@ -744,21 +750,23 @@ def test_decode_many_independent_groups():
 
 def test_encode_blocks_per_group_beyond_the_block_limit():
     """blocks_per_group is a maximum: a larger one than a block group can hold is fine for a shorter series."""
-    payloads = fluxcode.encode(
+    payloads = signewton.codec.encode(
         np.arange(5000.0), blocks_per_group=100_000, block_len=1000
     ).payloads
     assert (
         len(payloads) == 1
-        and fluxcode.decode_group(payloads[0]).block_sizes.tolist() == [1000] * 5
+        and signewton.codec.decode_group(payloads[0]).block_sizes.tolist() == [1000] * 5
     )
 
 
 def test_encode_group_limit():
     with pytest.raises(ValueError, match="65535 blocks"):
-        fluxcode.encode_group(np.zeros(65_536), block_len=1)
+        signewton.codec.encode_group(np.zeros(65_536), block_len=1)
     with pytest.raises(ValueError, match="block_len"):
-        fluxcode.encode_group(np.zeros(10), block_len=0)
+        signewton.codec.encode_group(np.zeros(10), block_len=0)
     with pytest.raises(ValueError, match="block_len"):
-        fluxcode.encode_group(np.zeros(10), block_len=65_536)
+        signewton.codec.encode_group(np.zeros(10), block_len=65_536)
     with pytest.raises(ValueError, match=r"2\^26|67108864"):
-        fluxcode.encode_group(np.zeros(_format.MAX_GROUP_SAMPLES + 1), block_len=65_535)
+        signewton.codec.encode_group(
+            np.zeros(_format.MAX_GROUP_SAMPLES + 1), block_len=65_535
+        )

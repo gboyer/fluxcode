@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""Tests for the Rust production backend (``fluxcode_rs``): interface version, policy
+"""Tests for the Rust production backend (``signewton_rs``): interface version, policy
 constants, SIMD backend, thread safety, low-level argument validation, corrupt-frame
 handling, and bit-for-bit parity with the pure-Python reference decoder.
 """
@@ -8,15 +8,15 @@ handling, and bit-for-bit parity with the pure-Python reference decoder.
 import platform
 from concurrent.futures import ThreadPoolExecutor
 
-import fluxcode_rs
 import numpy as np
 import pytest
+import signewton_rs
 import zstandard
 
-import fluxcode
-from fluxcode import Params, _compress, _format, _reference_decoder, verify
-from fluxcode._reference_decoder import decode_group as ref_decode_group
-from fluxcode._types import MAX_EFFORT, MIN_EFFORT
+import signewton.codec
+from signewton.codec import Params, _compress, _format, _reference_decoder, verify
+from signewton.codec._reference_decoder import decode_group as ref_decode_group
+from signewton.codec._types import MAX_EFFORT, MIN_EFFORT
 from tests._signals import KINDS, discrete_minute, minute
 
 
@@ -32,7 +32,7 @@ def _timed_inputs():
 
 
 def _assert_matches_reference(payload: bytes, ctx: str = "") -> None:
-    rust_dec = fluxcode.decode_group(payload)
+    rust_dec = signewton.codec.decode_group(payload)
     ref_dec = ref_decode_group(payload)
     np.testing.assert_array_equal(
         np.isnan(rust_dec.values), np.isnan(ref_dec.values), err_msg=ctx
@@ -55,8 +55,8 @@ def _assert_matches_reference(payload: bytes, ctx: str = "") -> None:
 
 
 def test_interface_version_matches():
-    assert _compress._rust is fluxcode_rs
-    assert fluxcode_rs.INTERFACE_VERSION == _compress.RUST_INTERFACE_VERSION
+    assert _compress._rust is signewton_rs
+    assert signewton_rs.INTERFACE_VERSION == _compress.RUST_INTERFACE_VERSION
 
 
 def test_policy_constants_match():
@@ -69,14 +69,14 @@ def test_policy_constants_match():
         "BYTE_PLANES_MAX_SHARE": 0.01,
     }
     for name, value in expected.items():
-        assert getattr(fluxcode_rs, name) == value
+        assert getattr(signewton_rs, name) == value
         assert getattr(_compress, name) == value
     with pytest.raises(TypeError):
         _compress.EFFORTS[4] = _compress.EFFORTS[1]  # type: ignore[index]  # ty: ignore[invalid-assignment]
 
 
 def test_format_constants_match_reference_decoder():
-    """Wire-format constants in ``fluxcode._reference_decoder`` agree with ``_format``."""
+    """Wire-format constants in ``signewton.codec._reference_decoder`` agree with ``_format``."""
     ref = _reference_decoder
     assert ref._FORMAT_VERSION == _format.FORMAT_VERSION
     assert ref._HEADER.size == _format.HEADER_BYTES
@@ -115,7 +115,7 @@ def test_format_constants_match_reference_decoder():
 
 def test_bit_planes_use_the_vector_path_of_the_architecture():
     expected = {"arm64": "neon", "aarch64": "neon", "x86_64": "sse2", "AMD64": "sse2"}
-    assert fluxcode_rs.simd_path() == expected.get(platform.machine(), "scalar")
+    assert signewton_rs.simd_path() == expected.get(platform.machine(), "scalar")
 
 
 @pytest.mark.parametrize("effort", range(MIN_EFFORT, MAX_EFFORT + 1))
@@ -123,7 +123,7 @@ def test_all_efforts_match_reference_decoder(effort):
     params = Params()
     for kind in KINDS:
         x = minute(kind, 1)[:5000]
-        enc = fluxcode.encode_group(x, params, block_len=1000, effort=effort)
+        enc = signewton.codec.encode_group(x, params, block_len=1000, effort=effort)
         _assert_matches_reference(enc.payload, f"{kind} effort={effort}")
         assert verify.encode_group(enc, x, params, block_len=1000) == []
 
@@ -132,7 +132,7 @@ def test_threads_give_the_serial_groups():
     series = [minute("random-walk", 1 + i)[:30_000] for i in range(4)] * 4
     params = Params()
     serial = [
-        fluxcode.encode(
+        signewton.codec.encode(
             x, params, block_len=1000, blocks_per_group=60, effort=5
         ).payloads
         for x in series
@@ -141,7 +141,7 @@ def test_threads_give_the_serial_groups():
         parallel = list(
             pool.map(
                 lambda x: (
-                    fluxcode.encode(
+                    signewton.codec.encode(
                         x, params, block_len=1000, blocks_per_group=60, effort=5
                     ).payloads
                 ),
@@ -154,14 +154,16 @@ def test_threads_give_the_serial_groups():
 def test_rust_decode_threads_match_serial():
     """Concurrent Rust decode_group calls across threads match serial decoding."""
     payloads = [
-        fluxcode.encode_group(
+        signewton.codec.encode_group(
             minute("random-walk", 1 + i)[:10_000], block_len=1000
         ).payload
         for i in range(4)
     ] * 4
-    serial = [fluxcode.decode_group(p).values for p in payloads]
+    serial = [signewton.codec.decode_group(p).values for p in payloads]
     with ThreadPoolExecutor(8) as pool:
-        parallel = list(pool.map(lambda p: fluxcode.decode_group(p).values, payloads))
+        parallel = list(
+            pool.map(lambda p: signewton.codec.decode_group(p).values, payloads)
+        )
     for a, b in zip(parallel, serial, strict=True):
         np.testing.assert_array_equal(a, b)
 
@@ -172,18 +174,18 @@ def test_rust_decode_matches_reference_across_all_modes():
     """
     rng = np.random.default_rng(19)
     cases = [
-        fluxcode.encode_group(
+        signewton.codec.encode_group(
             minute("noisy-sine", 1)[:5000], block_len=1000, effort=5
         ).payload,
-        fluxcode.encode_group(
+        signewton.codec.encode_group(
             discrete_minute("sensor-0.1", 1)[:5000], block_len=1000, effort=1
         ).payload,
-        fluxcode.encode_blocks(
+        signewton.codec.encode_blocks(
             np.array([np.nan, np.inf, -np.inf, 1.5, 2.5, 3.5, -9999.0, 4.5, 5.5]),
             [4, 0, 5],
             effort=5,
         ).payload,
-        fluxcode.encode_group(
+        signewton.codec.encode_group(
             np.linspace(-1, 1, 2000) * np.finfo(np.float64).max,
             Params(noise_floor_sigma=0),
             block_len=1000,
@@ -192,12 +194,14 @@ def test_rust_decode_matches_reference_across_all_modes():
     ]
     for x, times in _timed_inputs():
         cases.append(
-            fluxcode.encode_group(x, block_len=500, times=times, effort=5).payload
+            signewton.codec.encode_group(
+                x, block_len=500, times=times, effort=5
+            ).payload
         )
     # group_time_step trailer case
     seconds = np.sort(rng.choice(3600 * 6, 30, replace=False))
     times_ns = np.datetime64("2026-01-01", "ns") + seconds.astype("timedelta64[s]")
-    gts_payload = fluxcode.encode_group(
+    gts_payload = signewton.codec.encode_group(
         rng.normal(size=30), block_len=5, times=times_ns, effort=5
     ).payload
     assert gts_payload[1] & _format.GROUP_FLAG_GROUP_TIME_STEP
@@ -209,20 +213,20 @@ def test_rust_decode_matches_reference_across_all_modes():
 
 def test_rust_decode_raises_zstd_error_on_corrupt_frame():
     """Corrupt zstd frames raise zstandard.ZstdError from both Rust and reference decoders."""
-    group = fluxcode.encode_group(np.arange(100.0), block_len=50).payload
+    group = signewton.codec.encode_group(np.arange(100.0), block_len=50).payload
     corrupt = group[: _format.HEADER_BYTES] + b"\xff\xfe\xfd\xfc\x00\x01\x02\x03"
     with pytest.raises(zstandard.ZstdError):
-        fluxcode.decode_group(corrupt)
+        signewton.codec.decode_group(corrupt)
     with pytest.raises(zstandard.ZstdError):
         ref_decode_group(corrupt)
 
-    empty = fluxcode.encode_blocks([], []).payload
+    empty = signewton.codec.encode_blocks([], []).payload
     corrupt_empty = empty[:-1] + bytes([empty[-1] ^ 0xFF])
     truncated_empty = empty[:-1]
     trailing_empty = empty + b"\x00\x01"
     for bad in (corrupt_empty, truncated_empty, trailing_empty):
         with pytest.raises(zstandard.ZstdError):
-            fluxcode.decode_group(bad)
+            signewton.codec.decode_group(bad)
         with pytest.raises(zstandard.ZstdError):
             ref_decode_group(bad)
 
@@ -231,12 +235,14 @@ def test_rust_updates_raise_zstd_error_on_corrupt_frame():
     """Corrupt zstd frames raise zstandard.ZstdError from Rust update / upsert paths."""
     start = np.datetime64("2026-01-01", "ms")
     times = start + np.arange(100, dtype=np.int64).astype("timedelta64[ms]")
-    group = fluxcode.encode_group(np.arange(100.0), block_len=50, times=times).payload
+    group = signewton.codec.encode_group(
+        np.arange(100.0), block_len=50, times=times
+    ).payload
     corrupt = group[: _format.HEADER_BYTES] + b"\xff\xfe\xfd\xfc\x00\x01\x02\x03"
     with pytest.raises(zstandard.ZstdError):
-        fluxcode.update(corrupt, {0: np.arange(10.0)}, times={0: times[:10]})
+        signewton.codec.update(corrupt, {0: np.arange(10.0)}, times={0: times[:10]})
     with pytest.raises(zstandard.ZstdError):
-        fluxcode.upsert(corrupt, np.arange(5.0), times[:5])
+        signewton.codec.upsert(corrupt, np.arange(5.0), times[:5])
 
 
 def test_dbl_max_pairs_and_reference_parity():
@@ -257,12 +263,14 @@ def test_dbl_max_pairs_and_reference_parity():
         ):
             for effort in (1, 5):
                 params = Params()
-                enc = fluxcode.encode_blocks(arr, [arr.size], params, effort=effort)
+                enc = signewton.codec.encode_blocks(
+                    arr, [arr.size], params, effort=effort
+                )
                 _assert_matches_reference(enc.payload, f"pair=({a}, {b}) e={effort}")
                 assert verify.encode_blocks(enc, arr, [arr.size], params) == []
 
 
 def test_load_rust_raises_on_version_mismatch(monkeypatch):
-    monkeypatch.setattr(fluxcode_rs, "INTERFACE_VERSION", -1)
+    monkeypatch.setattr(signewton_rs, "INTERFACE_VERSION", -1)
     with pytest.raises(ImportError, match="does not match"):
         _compress._load_rust()
