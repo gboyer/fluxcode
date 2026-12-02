@@ -231,7 +231,7 @@ def plot_real_clocks(ts_rows):
     ax.set_axisbelow(True)
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
-    ax.legend(frameon=False, loc="lower right", fontsize=9)
+    ax.legend(frameon=False, loc="upper right", fontsize=9)
     return save_fig(fig, OUT, "time-real-clocks", "Timestamp bits/sample added across real-world clocks")
 
 

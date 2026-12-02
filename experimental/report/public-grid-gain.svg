@@ -638,48 +638,48 @@ L 824.99976 412.398979
    </g>
    <g id="legend_1">
     <g id="patch_35">
-     <path d="M 546.570307 389.956323 
-L 563.570307 389.956323 
-L 563.570307 384.006323 
-L 546.570307 384.006323 
+     <path d="M 546.570307 31.467193 
+L 563.570307 31.467193 
+L 563.570307 25.517193 
+L 546.570307 25.517193 
 z
 " style="fill: #b8c0cc"/>
     </g>
     <g id="text_42">
-     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="570.370307" y="389.956323" transform="rotate(-0 570.370307 389.956323)">binary-only grid (grids='binary')</text>
+     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="570.370307" y="31.467193" transform="rotate(-0 570.370307 31.467193)">binary-only grid (grids='binary')</text>
     </g>
     <g id="patch_36">
-     <path d="M 546.570307 402.706987 
-L 563.570307 402.706987 
-L 563.570307 396.756987 
-L 546.570307 396.756987 
+     <path d="M 546.570307 44.217857 
+L 563.570307 44.217857 
+L 563.570307 38.267857 
+L 546.570307 38.267857 
 z
 " style="fill: #6a51a3"/>
     </g>
     <g id="text_43">
-     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="570.370307" y="402.706987" transform="rotate(-0 570.370307 402.706987)">decimal / rational grid</text>
+     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="570.370307" y="44.217857" transform="rotate(-0 570.370307 44.217857)">decimal / rational grid</text>
     </g>
     <g id="patch_37">
-     <path d="M 723.738197 389.956323 
-L 740.738197 389.956323 
-L 740.738197 384.006323 
-L 723.738197 384.006323 
+     <path d="M 723.738197 31.467193 
+L 740.738197 31.467193 
+L 740.738197 25.517193 
+L 723.738197 25.517193 
 z
 " style="fill: #eb6834"/>
     </g>
     <g id="text_44">
-     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="747.538197" y="389.956323" transform="rotate(-0 747.538197 389.956323)">scaled ADC step</text>
+     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="747.538197" y="31.467193" transform="rotate(-0 747.538197 31.467193)">scaled ADC step</text>
     </g>
     <g id="patch_38">
-     <path d="M 723.738197 402.706987 
-L 740.738197 402.706987 
-L 740.738197 396.756987 
-L 723.738197 396.756987 
+     <path d="M 723.738197 44.217857 
+L 740.738197 44.217857 
+L 740.738197 38.267857 
+L 723.738197 38.267857 
 z
 " style="fill: #1a9e77"/>
     </g>
     <g id="text_45">
-     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="747.538197" y="402.706987" transform="rotate(-0 747.538197 402.706987)">float32 recovery</text>
+     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="747.538197" y="44.217857" transform="rotate(-0 747.538197 44.217857)">float32 recovery</text>
     </g>
    </g>
   </g>

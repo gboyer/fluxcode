@@ -354,7 +354,7 @@ def plot_grid_gain(series_rows: list[dict[str, Any]]) -> str:
         Patch(facecolor=C_ADC, label="scaled ADC step"),
         Patch(facecolor=C_F32, label="float32 recovery"),
     ]
-    ax.legend(handles=legend_handles, frameon=False, ncol=2, loc="lower right", fontsize=8.5)
+    ax.legend(handles=legend_handles, frameon=False, ncol=2, loc="upper right", fontsize=8.5)
     return save_fig(fig, OUT, "public-grid-gain", "Bits per sample with rational/ADC/float32 grids vs binary-only grids")
 
 

@@ -497,37 +497,37 @@ L 788.99976 297.198979
    </g>
    <g id="legend_1">
     <g id="patch_32">
-     <path d="M 586.381635 259.935463 
-L 604.381635 259.935463 
-L 604.381635 253.635463 
-L 586.381635 253.635463 
+     <path d="M 586.381635 32.297115 
+L 604.381635 32.297115 
+L 604.381635 25.997115 
+L 586.381635 25.997115 
 z
 " style="fill: #2a78d6"/>
     </g>
     <g id="text_29">
-     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="611.581635" y="259.935463" transform="rotate(-0 611.581635 259.935463)">exact timestamps (default)</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="611.581635" y="32.297115" transform="rotate(-0 611.581635 32.297115)">exact timestamps (default)</text>
     </g>
     <g id="patch_33">
-     <path d="M 586.381635 273.436166 
-L 604.381635 273.436166 
-L 604.381635 267.136166 
-L 586.381635 267.136166 
+     <path d="M 586.381635 45.797818 
+L 604.381635 45.797818 
+L 604.381635 39.497818 
+L 586.381635 39.497818 
 z
 " style="fill: #eb6834"/>
     </g>
     <g id="text_30">
-     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="611.581635" y="273.436166" transform="rotate(-0 611.581635 273.436166)">time_error=0.05 (5%, recommended)</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="611.581635" y="45.797818" transform="rotate(-0 611.581635 45.797818)">time_error=0.05 (5%, recommended)</text>
     </g>
     <g id="patch_34">
-     <path d="M 586.381635 286.936869 
-L 604.381635 286.936869 
-L 604.381635 280.636869 
-L 586.381635 280.636869 
+     <path d="M 586.381635 59.298521 
+L 604.381635 59.298521 
+L 604.381635 52.998521 
+L 586.381635 52.998521 
 z
 " style="fill: #1a9e77"/>
     </g>
     <g id="text_31">
-     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="611.581635" y="286.936869" transform="rotate(-0 611.581635 286.936869)">time_error=0.15 (15%)</text>
+     <text style="font-size: 9px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="611.581635" y="59.298521" transform="rotate(-0 611.581635 59.298521)">time_error=0.15 (15%)</text>
     </g>
    </g>
   </g>
