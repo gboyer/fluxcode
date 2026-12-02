@@ -9,14 +9,14 @@ import matplotlib.pyplot as plt
 from tslab.report.order import assert_data
 
 plt.rcParams["svg.fonttype"] = "none"  # text stays text: smaller and crisper than PNG
-plt.rcParams["svg.hashsalt"] = "fluxcode"  # byte-deterministic SVG clip-path IDs
+plt.rcParams["svg.hashsalt"] = "signewton"  # byte-deterministic SVG clip-path IDs
 
 SITE_NAV = [
     ("overview", "Overview", "index.html"),
     ("benchmarks", "Benchmarks", "public.html"),
     ("time", "Timestamps", "time.html"),
     ("series", "Multi-Series", "series.html"),
-    ("prune", "Fluxprune", "prune.html"),
+    ("prune", "Prune", "prune.html"),
     ("spec", "Spec", "spec.html"),
     ("experiments", "Experiments", "experiments.html"),
 ]
@@ -86,7 +86,7 @@ def nav_bar(active=None):
         links.append(f"<a href='{href}'{cls}>{html.escape(label)}</a>")
     return (
         "<header class='site-header'>"
-        "<a class='brand' href='index.html'>fluxcode</a>"
+        "<a class='brand' href='index.html'>signewton</a>"
         f"<nav class='site-nav' aria-label='Site navigation'>{''.join(links)}</nav>"
         "</header>"
     )
