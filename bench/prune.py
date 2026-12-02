@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""fluxprune speed: rank, prune (the rmse pass, with max_error, with max_error and a cap, refit), per signal and
+"""signewton.prune speed: rank, prune (the rmse pass, with max_error, with max_error and a cap, refit), per signal and
 length, single thread, best of --reps. Writes bench/PRUNE_RESULTS.md.
 
     uv run python bench/prune.py [--reps 5]
@@ -19,7 +19,7 @@ os.environ.setdefault("NUMBA_NUM_THREADS", "1")
 
 import numpy as np
 
-import tests._fresh_numba_cache  # noqa: F401  (before fluxprune: a cache keyed on its sources)
+import tests._fresh_numba_cache  # noqa: F401  (before signewton.prune: a cache keyed on its sources)
 
 # isort: split
 import signewton.prune
@@ -103,7 +103,7 @@ def main():
         ).stdout
     source = "AC power" if "AC Power" in power else "power source unknown or battery"
     lines = [
-        f"# fluxprune speed (bench/prune.py, {time.strftime('%Y-%m-%d')}, {source})",
+        f"# signewton.prune speed (bench/prune.py, {time.strftime('%Y-%m-%d')}, {source})",
         "",
         (
             f"{platform.machine()}, {platform.system()} {platform.release()}, Python {platform.python_version()}, "

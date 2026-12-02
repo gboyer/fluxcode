@@ -348,7 +348,7 @@ group, cutting storage by <b>5–6%</b> on 300 dense plant tags and <b>71%</b> o
 temp_view = signewton.codec.decode_group(enc.payload).series()["PLANT1.U3.TI-101A.PV"]</code></pre>
 <p class='muted'>You can also tag a single series with <code>tag=...</code> on <code>encode_group</code>,
 <code>encode_blocks</code>, and <code>encode_time_blocks</code>. Measured with the Rust codec
-(<code>fluxcode-rs</code> release build) on Apple M3 (AC power) from
+(<code>signewton-rs</code> release build) on Apple M3 (AC power) from
 <a href='https://github.com/gboyer/fluxcode/blob/main/bench/MULTISERIES_RESULTS.md'><code>bench/MULTISERIES_RESULTS.md</code></a>.
 Design rationale in <a href='https://github.com/gboyer/fluxcode/blob/main/docs/design/multi-series.md'><code>docs/design/multi-series.md</code></a>.</p>"""
 

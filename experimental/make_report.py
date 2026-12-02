@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
-import _fresh_numba_cache  # noqa: E402, F401  (before fluxcode: a cache keyed on its sources)
+import _fresh_numba_cache  # noqa: E402, F401  (before signewton.codec: a cache keyed on its sources)
 from collections import Counter
 from pathlib import Path
 
@@ -89,7 +89,7 @@ def inner(codec):
 
 def check_bounds(codec, x, y, info):
     """The per-block guarantees: exact for gorilla, <= step/2, and exact min (and max) where the
-    codec promises it (fluxcode's power-of-two grid is absolute, so its min is within the bound)."""
+    codec promises it (signewton.codec's power-of-two grid is absolute, so its min is within the bound)."""
     c = inner(codec)
     fs, err, tol = x.max() - x.min(), np.abs(y - x).max(), 1 + 1e-9
     if isinstance(c, Gorilla):
@@ -186,7 +186,7 @@ def run():
 
 # Codecs overlaid in the per-dataset plots: a few per family, the rest are in the tables.
 PLOT_CODECS = ("quant8", "dpcm4-linear-deflate", "bintree-center", "swingdoor-2%", "dct-top64", "ratectl-flac-4b",
-               "delta0123-zstd-8", "cw4-delta1-bfp-e4", "fluxcode-16-f0.25")
+               "delta0123-zstd-8", "cw4-delta1-bfp-e4", "signewton-16-f0.25")
 
 
 def plot_kind(kind, x, res, window, b, seed):
@@ -355,7 +355,7 @@ def rmse_axis(ax, fontsize, zero=False, top=None):
     ax.set_yticks(minor, [""] * len(minor), minor=True)
 
 
-# The fluxcode curves, in the summary scatter and the per-dataset panels: the only lines there, so fluxcode
+# The signewton.codec curves, in the summary scatter and the per-dataset panels: the only lines there, so signewton.codec
 # stands out from the markers. One per effort (fastest, default, smallest), sweeping B = 4..16 with the noise floor and
 # the bits target off (both only steer the quantization the sweep sets directly) and the rest at the defaults. Colors run light to dark with effort, the default drawn heavier.
 CURVE_EFFORTS = (DEFAULT_EFFORT, 1, 9)  # legend order: the default first
@@ -366,7 +366,7 @@ CURVE_STYLES = {e: dict(color=_PURPLES(0.5 + 0.5 * (e - 1) / 8), lw=2.4 if e == 
 FLUX_CURVES = {e: [FluxCodec(params=Params(max_quantize_bits=b, min_quantize_bits=min(b, 6), noise_floor_sigma=0,
                                         target_bits_per_sample=None), effort=e)
                    for b in range(4, 17)] for e in CURVE_EFFORTS}
-DEFAULT_CODEC = "fluxcode-16-f0.25"  # Params() unchanged: the diamond
+DEFAULT_CODEC = "signewton-16-f0.25"  # Params() unchanged: the diamond
 DEFAULT_LABEL = f"all defaults (B = 16, noise floor 0.25, effort {DEFAULT_EFFORT})"
 
 
@@ -391,14 +391,14 @@ def plot_curve(ax, points, **kw):
             marker=".", ms=4, zorder=2 + (e == DEFAULT_EFFORT), **kw)
 
 
-# Fluxcode variants other than the defaults (other B, noise floors): the lines already sweep B, and the other noise floors
+# signewton.codec variants other than the defaults (other B, noise floors): the lines already sweep B, and the other noise floors
 # only move sideways on the median summary, so they are left to the tables.
 SCATTER_HIDDEN = {c.name for c in FLUX_CODECS if c.name != DEFAULT_CODEC}
 
 
 def plot_scatter(results, curves):
     """Every codec: median bits/sample vs median RMSE over the 12 kinds; lossless ones on the 0* row. The
-    fluxcode curves are built the same way: per B, the medians over the kinds."""
+    signewton.codec curves are built the same way: per B, the medians over the kinds."""
     x = {c.name: float(np.median([results[k][c.name]["bps"] for k in KINDS])) for c in CODECS}
     y = {c.name: 100 * float(np.median([results[k][c.name]["rmse"] for k in KINDS])) for c in CODECS}
     fig, ax = plt.subplots(figsize=(11, 6.6), layout="constrained")
@@ -447,7 +447,7 @@ def plot_scatter(results, curves):
 
 
 def plot_rd(results, curves):
-    """Per kind: every codec by family, the fluxcode curves; lossless points on a 0* row where there are any."""
+    """Per kind: every codec by family, the signewton.codec curves; lossless points on a 0* row where there are any."""
     cols = 3
     rows = -(-len(KINDS) // cols)
     fig, axes = plt.subplots(rows, cols, figsize=(15, 3.6 * rows), layout="constrained")
@@ -497,18 +497,18 @@ def write_report(results):
                 "represents a codec family, shaded by position within the family; the per-dataset panels below show the spread "
                 "behind these medians. <code>gorilla-xor</code> (lossless, ~65 bits/sample) is omitted from the charts to keep "
                 "the x-axis readable, though it appears in all tables.</p>"
-                "<p>The purple lines trace <code>fluxcode</code> across B = 4..16 with the noise floor and bit-rate target disabled "
+                "<p>The purple lines trace <code>signewton.codec</code> across B = 4..16 with the noise floor and bit-rate target disabled "
                 f"(since both only adjust the quantization that B controls directly). Darker lines use higher <code>effort</code>, "
                 f"with the default (effort {DEFAULT_EFFORT}) drawn thicker. The diamond marks the all-defaults configuration "
                 f"(<code>{DEFAULT_CODEC}</code>: B = 16, noise floor 0.25); because the noise detector coarsens the step on "
                 "white-noise blocks, it lands to the left of the B = 16 endpoint. The three effort curves nearly overlap, trading "
                 "encode time for a few percent in size. " + effort_gap +
-                "Other B and noise-floor variants of fluxcode are included in the summary matrix and per-dataset tables.</p>" + scatter
+                "Other B and noise-floor variants of signewton.codec are included in the summary matrix and per-dataset tables.</p>" + scatter
                 + f"<h3 id='scatter-kinds'>Per dataset</h3>"
                 f"<p>Each panel shows one signal kind: bits per sample across its {REPORT_MINUTES} one-minute block groups, and "
-                "median RMSE across those blocks. The purple curves show fluxcode across B = 4..16 (noise floor and bit-rate target "
+                "median RMSE across those blocks. The purple curves show signewton.codec across B = 4..16 (noise floor and bit-rate target "
                 f"off) at efforts {DEFAULT_EFFORT} (thick, default), 1, and 9, while the diamond marks all defaults. Any marker below "
-                "the thick line achieves lower error than fluxcode at the same size. Lossless results (RMSE ≤ 10<sup>−7</sup>%) "
+                "the thick line achieves lower error than signewton.codec at the same size. Lossless results (RMSE ≤ 10<sup>−7</sup>%) "
                 "are placed on the 0* row, and the dotted vertical line marks 4 bits/sample. Errors are measured against the input, "
                 "so for <code>noisy-sine</code> the added noise counts as part of the signal.</p>" + rd)
 
@@ -548,9 +548,9 @@ def write_report(results):
                 + collapsible_table(f"Show summary matrix ({len(CODECS)} codecs × {len(KINDS)} datasets)", summary_matrix(results)))
 
     body.append("<h2 id='legend'>Codec legend</h2><p>Codecs are listed in the same order used across all tables and charts: "
-                "grouped by family (classic, constant width, entropy, fluxcode) and sorted by nominal bits per sample. "
+                "grouped by family (classic, constant width, entropy, signewton.codec) and sorted by nominal bits per sample. "
                 "The colored bar matches each codec's chart color. “Lossless?” indicates whether a codec is bit-exact on "
-                "arbitrary inputs (fluxcode is bit-exact when the data lies on a detected grid). “Constant width” means "
+                "arbitrary inputs (signewton.codec is bit-exact when the data lies on a detected grid). “Constant width” means "
                 "every block produces the exact same number of bytes.</p>"
                 + collapsible_table(f"Show codec legend ({len(CODECS)} codecs)", legend_table()))
 
@@ -567,7 +567,7 @@ Bits per sample is measured over complete block groups.</p>
 <p class='muted'>To regenerate this page, run <code>cd experimental &amp;&amp; uv run python make_report.py</code>.</p>"""
     toc = [("scatter", "Size vs error", [("scatter-kinds", "Per dataset")]),
            ("datasets", "Per-dataset waveforms & errors", [(k, k) for k in KINDS]),
-           ("sweeps", "Parameter sweeps", [("fluxcode-sweep", "fluxcode B sweep"), ("noise-floor", "Noise floor sweep"),
+           ("sweeps", "Parameter sweeps", [("signewton-sweep", "signewton.codec B sweep"), ("noise-floor", "Noise floor sweep"),
                                             ("dpcm-sweep", "DPCM sweep")]),
            ("matrix", "Summary matrix", []),
            ("legend", "Codec legend", []),
@@ -582,7 +582,7 @@ FLUX_COLORS = {"order 1, power-of-two only": ("#ff7f0e", "--", "o"), "order 1, d
 
 
 def fluxcode_section():
-    """Four versions of fluxcode, B = 9..16, continuous and discretized data."""
+    """Four versions of signewton.codec, B = 9..16, continuous and discretized data."""
     res, ideal = adapters.sweep()
     labels = [l for l, _ in adapters.VERSIONS]
     bits = list(adapters.SWEEP_BITS)
@@ -604,16 +604,16 @@ def fluxcode_section():
         ax.grid(alpha=0.3, lw=0.4, which="both")
         ax.legend(fontsize=8)
     fig.tight_layout()
-    img = save_fig(fig, OUT, 'signewton.codec', 'fluxcode B sweep')
+    img = save_fig(fig, OUT, 'signewton', 'signewton.codec B sweep')
 
-    h = ["<h3 id='fluxcode-sweep'>fluxcode B sweep: power-of-two vs decimal detection, order 1 vs orders 0–3 (B = 9..16)</h3>"
-         "<p>This sweep tests the <code>fluxcode</code> package (format specified in <code>docs/SPEC.md</code>) across "
+    h = ["<h3 id='signewton-sweep'>signewton.codec B sweep: power-of-two vs decimal detection, order 1 vs orders 0–3 (B = 9..16)</h3>"
+         "<p>This sweep tests the <code>signewton.codec</code> package (format specified in <code>docs/SPEC.md</code>) across "
          "<code>max_quantize_bits</code> B = 9..16 with the noise floor disabled (covered separately below). "
          "By default, each block is quantized onto a power-of-two step 2<sup>e</sup> chosen so the block's range spans "
          "[2<sup>B−1</sup>, 2<sup>B</sup>) steps; residuals wrap mod 2<sup>16</sup> as <code>int16</code>, are zigzag-encoded "
          "into <b>16 bit planes</b>, and compressed with zstd.</p>"
          "<p>With <b>decimal detection</b> enabled, if every sample lies within a quarter power-of-two step of a multiple of "
-         "10<sup>p</sup> (using the coarsest p whose step exceeds the power-of-two step), fluxcode quantizes onto that decimal "
+         "10<sup>p</sup> (using the coarsest p whose step exceeds the power-of-two step), signewton.codec quantizes onto that decimal "
          "grid and reconstructs <code>K / 10<sup>−p</sup></code>, which is bit-exact for decimal data and rounds float32-originated "
          "values back to <code>float32</code>. Non-decimal steps such as ADC counts fall back to the power-of-two grid. "
          "<b>Order 1</b> uses a fixed first-order predictor, while <b>orders 0–3</b> selects the lowest-variance predictor per block "
@@ -646,7 +646,7 @@ def fluxcode_section():
     t2.append("<p class='muted'>“Lossless at the true quantum” runs the same pipeline with the true quantum given in advance. "
               "Decimal detection matches it on every decimal signal, while the ADC and 2<sup>−4</sup> steps are non-decimal "
               "and fall back to the power-of-two grid. <code>random-walk q0.001</code> is only partially exact because blocks "
-              "whose range exceeds 65,535 × 0.001 cannot fit in 16 bits. Byte and nibble plane layouts, which fluxcode replaced "
+              "whose range exceeds 65,535 × 0.001 cannot fit in 16 bits. Byte and nibble plane layouts, which signewton.codec replaced "
               "with bit planes, are compared in <code>REPORT.md</code> §11.</p>")
     h.append(collapsible_table(f"Show discretized signals at B = 16 ({len(adapters.DISCRETE)} signals)", "".join(t2)))
     return "".join(h)
@@ -656,7 +656,7 @@ NOISE_F = (0.0, 0.01, 0.03, 0.1, 0.25, 0.5, 1.0)
 
 
 def noise_section():
-    """fluxcode-16 noise-floor sweep on the noisy signals, scored against the input and the clean signal."""
+    """signewton-16 noise-floor sweep on the noisy signals, scored against the input and the clean signal."""
     sets = noisy_sets()
     res = {name: [noise_score(FluxCodec(params=Params(noise_floor_sigma=f)), mins)
                   for f in NOISE_F] for name, mins in sets.items()}
@@ -685,11 +685,11 @@ def noise_section():
                "the clean signal (in units of σ). Lossless points (<code>noisy-sine q0.1</code> at f ≤ 0.01, where it stays on "
                "its decimal grid) are omitted from the log axis. Because the step snaps to 2<sup>⌊log₂(f·σ)⌋</sup>, adjacent "
                "values of f between powers of two can select the same step.</p>")
-    h = ["<h3 id='noise-floor'>Noise floor sweep: fluxcode-16, f = 0 … 1</h3>"
-         "<p>When a block's second differences look like white noise (lag-1 autocorrelation &lt; −0.6), fluxcode coarsens "
+    h = ["<h3 id='noise-floor'>Noise floor sweep: signewton-16, f = 0 … 1</h3>"
+         "<p>When a block's second differences look like white noise (lag-1 autocorrelation &lt; −0.6), signewton.codec coarsens "
          "the quantization step to at most f·σ, where σ is estimated robustly from those differences (<code>docs/ENCODER.md</code> §5.2). "
          "Here B remains 16, and for every f ≥ 0.01 the noise-floor step is coarser than the 16-bit step, so f alone controls "
-         "the compressed size (fluxcode defaults to f = 0.25). This sweep covers only the noisy signals (600 blocks each, in "
+         "the compressed size (signewton.codec defaults to f = 0.25). This sweep covers only the noisy signals (600 blocks each, in "
          "one-minute block groups), as clean signals are unaffected at any f. Errors are median block RMS in units of the true "
          "noise σ, measured both against the noisy input and against the underlying noise-free signal.</p>",
          img,
@@ -751,7 +751,7 @@ DECISIONS = """<h2 id='notes'>Design notes: decisions made where the spec was op
 (deflate, zstd, FLAC) produce one stream per block group: per-block headers are stored first (interleaved by field), followed by
 the block bodies in a single compressor call (FLAC uses one stream with one frame per block). Codecs without a shared back end
 store their per-block payloads back to back, prefixing each block with a LEB128 length only when the block size is data-dependent
-(the knot codecs and Gorilla). <code>fluxcode</code> writes one native block group per minute, and per-block headers such as min
+(the knot codecs and Gorilla). <code>signewton.codec</code> writes one native block group per minute, and per-block headers such as min
 and max are always accounted for inside the group.</li>
 <li><b>Binary tree:</b> The tree is built bottom-up by pairing nodes (with any odd node receiving a unary parent), giving
 1+2+4+8+16+32+63+125+250+500 = 1001 internal nodes and 1000 leaves (3002 bits plus a 16-byte header, or 392 bytes total).

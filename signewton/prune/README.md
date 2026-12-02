@@ -192,12 +192,12 @@ every count, relative to the block's range, before the noise floor), `r.noise`, 
 `r.refine(...)`, `r.select(...)`, `r.refit(...)`, `r.errors(...)`.
 
 The experiments behind the choices are in
-[experimental/make_prune_report.py](../experimental/make_prune_report.py) (`report/prune.html`):
+[experimental/make_prune_report.py](../../experimental/make_prune_report.py) (`report/prune.html`):
 ranking quality against the optimum, top-down splitting, Visvalingam-Whyatt, swinging door, LTTB
 and others; nine stopping rules on 12 slow signals in 1 h blocks, with their stability under
 sampling rate and block length; what the error should be relative to (six more signals); the noise
 floor (with a pyrometer: narrow spikes and quiet hours); the guards
 against swinging door and the max_error pass against its alternatives; refit; swinging-door archives
-as input; speed. [bench/prune.py](../bench/prune.py) times every call
-([bench/PRUNE_RESULTS.md](../bench/PRUNE_RESULTS.md)): about 0.45 ms for an hour of 1 s scans and
+as input; speed. [bench/prune.py](../../bench/prune.py) times every call
+([bench/PRUNE_RESULTS.md](../../bench/PRUNE_RESULTS.md)): about 0.45 ms for an hour of 1 s scans and
 17 ms for a day, on an M3 (one core).

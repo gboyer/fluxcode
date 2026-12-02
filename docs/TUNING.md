@@ -138,7 +138,7 @@ With a single layout for everything, as the prototype compared them, bit planes 
 its continuous and discretized signal sets (6.08 against 6.71 and 8.14 against 8.66
 bits/sample) for B ≥ 13, and byte planes by 0.1–0.2 bits/sample at B ≤ 11, where the residuals
 fit in about a byte. Nibble planes (four 4-bit planes) fell between the two and never beat bit
-planes overall ([REPORT.md §11](../experimental/REPORT.md#11-power-of-two-quantization-the-signewton.codec-design)
+planes overall ([REPORT.md §11](../experimental/REPORT.md#11-power-of-two-quantization-the-signewton-design)
 in `experimental/`).
 
 **zstd level** is 3 (bar efforts 1 and 9, below), measured on the 2026-10-01 set above (sizes against level 3 with bit planes;

@@ -11,7 +11,7 @@ sys.path[:0] = [str(ROOT / "bench")]
 import os  # noqa: E402
 if "NUMBA_CACHE_DIR" not in os.environ:
     import hashlib
-    _src = b"".join(p.read_bytes() for p in sorted((ROOT / "signewton.codec").glob("*.py")))
+    _src = b"".join(p.read_bytes() for p in sorted((ROOT / "signewton" / "codec").glob("*.py")))
     _env = "".join(f"{k}={v};" for k, v in sorted(os.environ.items()) if k.startswith("FLUXCODE_X_"))
     os.environ["NUMBA_CACHE_DIR"] = f"{os.environ.get('TMPDIR', '/tmp')}/fluxcode-x-{hashlib.sha256(_src + _env.encode()).hexdigest()[:16]}"
 import _fresh_numba_cache  # noqa: E402,F401

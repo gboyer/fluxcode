@@ -54,21 +54,21 @@ blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--line);colo
 hr{border:0;border-top:1px solid var(--line);margin:24px 0}
 .muted{color:var(--muted)}
 </style></head><body>
-<header class='site-header'><a class='brand' href='index.html'>fluxcode</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html'>Overview</a><a href='public.html'>Benchmarks</a><a href='time.html'>Timestamps</a><a href='series.html' class='active'>Multi-Series</a><a href='prune.html'>Fluxprune</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
+<header class='site-header'><a class='brand' href='index.html'>signewton</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html'>Overview</a><a href='public.html'>Benchmarks</a><a href='time.html'>Timestamps</a><a href='series.html' class='active'>Multi-Series</a><a href='prune.html'>Prune</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
 <h1>Multi-Series Tagged Block Groups</h1>
 <p>Storing hundreds or thousands of sensors as separate compressed blobs adds per-series headers,
 zstd frame overhead, and decode setup cost—especially for sparse status, alarm, and setpoint tags.
-<code>fluxcode.encode_tagged(...)</code> packs tens to thousands of tagged series into a single self-describing block
+<code>signewton.codec.encode_tagged(...)</code> packs tens to thousands of tagged series into a single self-describing block
 group, cutting storage by <b>5–6%</b> on 300 dense plant tags and <b>71%</b> on 1,000 sparse tags while decoding
 <b>1.65–6.55× faster</b> with lazy per-tag lookup via <code>.series()</code>.</p>
-<pre><code>enc = fluxcode.encode_tagged({
-    "PLANT1.U3.TI-101A.PV": fluxcode.SeriesInput(temp, times=t_temp),
-    "PLANT1.U3.PIC-204B.SP": fluxcode.SeriesInput(press, times=t_press),
+<pre><code>enc = signewton.codec.encode_tagged({
+    "PLANT1.U3.TI-101A.PV": signewton.codec.SeriesInput(temp, times=t_temp),
+    "PLANT1.U3.PIC-204B.SP": signewton.codec.SeriesInput(press, times=t_press),
 })
-temp_view = fluxcode.decode_group(enc.payload).series()["PLANT1.U3.TI-101A.PV"]</code></pre>
+temp_view = signewton.codec.decode_group(enc.payload).series()["PLANT1.U3.TI-101A.PV"]</code></pre>
 <p class='muted'>You can also tag a single series with <code>tag=...</code> on <code>encode_group</code>,
 <code>encode_blocks</code>, and <code>encode_time_blocks</code>. Measured with the Rust codec
-(<code>fluxcode-rs</code> release build) on Apple M3 (AC power) from
+(<code>signewton-rs</code> release build) on Apple M3 (AC power) from
 <a href='https://github.com/gboyer/fluxcode/blob/main/bench/MULTISERIES_RESULTS.md'><code>bench/MULTISERIES_RESULTS.md</code></a>.
 Design rationale in <a href='https://github.com/gboyer/fluxcode/blob/main/docs/design/multi-series.md'><code>docs/design/multi-series.md</code></a>.</p>
 <nav class='toc'><h2 id='contents'>Contents</h2><ul><li><a href='#compression'>Compressing together vs. separately</a></li><li><a href='#speed'>Encode &amp; decode speed</a></li><li><a href='#design'>How multi-series groups work</a></li><li><a href='#efforts'>Ordering, effort levels &amp; open issues</a></li></ul></nav>

@@ -188,6 +188,8 @@ Stated formally in [docs/ENCODER.md §6](docs/ENCODER.md#6-guarantees):
 To verify these invariants in production or tests, `signewton.codec.verify` checks any call's result against its inputs and returns a list of violations (empty when all guarantees hold):
 
 ```python
+import signewton.codec.verify
+
 violations = signewton.codec.verify.encode_group(
     encoded, x, params, block_len=1000, times=t
 )

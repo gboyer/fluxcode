@@ -3,7 +3,7 @@
 **Question.** How do we store 1000-sample (1 s at 1 kHz) blocks of float64 sensor data in far fewer
 than 8 bytes per sample, and what does the loss look like?
 
-**Answer.** [fluxcode](../README.md), the package at the root of this repository. Per 1000-sample
+**Answer.** [signewton.codec](../README.md), the package at the root of this repository. Per 1000-sample
 block it [quantizes](https://en.wikipedia.org/wiki/Quantization_(signal_processing)) to a
 power-of-two step with up to 2¹⁶ steps across the block's range, or to an exact decimal grid when
 every sample sits on one; coarsens the step to a fraction of the noise on blocks of white
@@ -16,18 +16,18 @@ In this report's matrix (12 synthetic signal kinds, one-minute block groups, §1
 
 | codec | bits/sample, median over kinds | error, % of block range | notes |
 |---|---|---|---|
-| fluxcode-16, noise floor f = 0.25 (the default) | 4.39 | RMSE 0.00056% on clean kinds, max ≤ 0.0015%; ≤ f·σ/2 on white-noise blocks | decimal data (sensor-0.1) exact |
-| fluxcode-16, noise floor off | 5.23 | RMSE 0.00056%, max ≤ 0.0015% | |
+| signewton-16, noise floor f = 0.25 (the default) | 4.39 | RMSE 0.00056% on clean kinds, max ≤ 0.0015%; ≤ f·σ/2 on white-noise blocks | decimal data (sensor-0.1) exact |
+| signewton-16, noise floor off | 5.23 | RMSE 0.00056%, max ≤ 0.0015% | |
 | delta0123-zstd-10, the step before (§7, §9) | 2.07 | RMSE 0.028%; max ≤ 0.049% on the 88% of blocks at B = 10, 0.39% where the 8 bits/sample cap lowers B | range-scaled step; no decimal or noise handling |
 
-On 1 GiB of float64 (15 signal types), fluxcode's defaults average 4.88 bits/sample and take about
+On 1 GiB of float64 (15 signal types), signewton.codec's defaults average 4.88 bits/sample and take about
 3.2 µs to encode and 1.9 µs to decode a block on one core of an Apple M3
 ([bench/RESULTS.md](../bench/RESULTS.md)).
 
 delta0123-zstd is smaller in the median because of the synthetic sines, whose byte planes
-repeat across a minute (§3, §9, §12). Elsewhere the two are close at B = 10: fluxcode-10 is 4–25%
+repeat across a minute (§3, §9, §12). Elsewhere the two are close at B = 10: signewton-10 is 4–25%
 smaller on the spiky kinds, the random walk and the chirp, and equal on the noisy sine, at 1.3× the
-RMSE (its power-of-two step is up to 2× coarser). fluxcode is also lossless on decimal data and
+RMSE (its power-of-two step is up to 2× coarser). signewton.codec is also lossless on decimal data and
 stable under edits (§11).
 
 **If a fixed size per sample is required** (seek to any sample without an index, size known in
@@ -53,7 +53,7 @@ Everything here is on **synthetic data**. The most important next step is to rer
 8. [Performance: native code and SIMD](#8-performance-native-code-and-simd)
 9. [One-minute chunks](#9-one-minute-chunks)
 10. [Constant-width ~8-bit formats](#10-constant-width-8-bit-formats)
-11. [Power-of-two quantization (the fluxcode design)](#11-power-of-two-quantization-the-fluxcode-design)
+11. [Power-of-two quantization (the signewton design)](#11-power-of-two-quantization-the-signewton-design)
 12. [Recommendation](#12-recommendation)
 13. [Open items](#13-open-items)
 14. [Files and how to run](#14-files-and-how-to-run)
@@ -627,15 +627,15 @@ sweep is no longer run; a smaller frame costs more exponent bits per sample):
 
 **Choose cw8-delta1-bfp-e4** when constant width matters (fixed offsets, size known in advance, a hard
 "never worse than 8-bit" guarantee). **Choose entropy coding** (delta0123-zstd, or
-fluxcode, §11) for the best storage and typical precision.
+signewton.codec, §11) for the best storage and typical precision.
 
 ---
 
-## 11. Power-of-two quantization (the fluxcode design)
+## 11. Power-of-two quantization (the signewton design)
 
 **Proposal.** delta0123-zstd's pipeline, tightened for deployment. This section measures the
 prototype, fluxproto (`tslab/flux/proto.py`; benchmark `bench/fluxproto_sweep.py`); the shipped
-`fluxcode` package at the repository root implements the resulting design ([docs/SPEC.md](../docs/SPEC.md)).
+`signewton.codec` package at the repository root implements the resulting design ([docs/SPEC.md](../docs/SPEC.md)).
 - **Quantize on a power-of-two step:** e = k − B, where max − min ∈ [2ᵏ⁻¹, 2ᵏ), and
   q = round((x − min)·2⁻ᵉ). min is exact; max lands within half a step. B = 9..16 is fixed per
   run (default 16), with no cap.
@@ -685,7 +685,7 @@ bits/sample and doubles the error.)
 - **Re-encoding decoded data gives identical bytes** at every B, on every minute.
 - **Edits are where the design pays off.** I decoded each minute, raised one sample per block by
   1% of the range (a new max), re-encoded, and counted how many other samples changed (original
-  evaluation; the edit experiment is no longer in the bench, and fluxcode's tests check the
+  evaluation; the edit experiment is no longer in the bench, and signewton.codec's tests check the
   property):
 
   | codec | blocks where other samples changed | untouched samples that changed |
@@ -755,7 +755,7 @@ So the detector only asks one question: is every value on a multiple of 10^p?
   this is the same double as parsing the decimal text: bit-exact.
 - **float32 sources (prototype only):** if every input is exactly a float32 (values that were
   stored as float32 upstream), a flag made the decoder round its output back to float32, so those
-  also came back bit-exact. fluxcode dropped the flag: decimals stored as float32 are on the
+  also came back bit-exact. signewton.codec dropped the flag: decimals stored as float32 are on the
   decimal grid to within tolerance, so they now decode as the decimal itself, and casting the
   output back to float32 recovers the input. The flag cost a head bit and a decoder pass for
   nothing a caller couldn't do ([docs/ENCODER.md §6](../docs/ENCODER.md#6-guarantees)). The float32 rows
@@ -810,7 +810,7 @@ Discretized signals at B = 16, bits/sample:
 - **Still not covered:** non-decimal quanta (ADC counts in engineering units: 13.68 vs 8.93
   bits/sample, and power-of-two steps). If real data has many of those, extend the candidate
   list, e.g. {1, 2, 2.5, 5}·10^p, or configure a quantum per channel.
-- **In the fluxcode package** (`bench/fluxcode_sweep.py`) the same sweep gives 6.11 / 8.16
+- **In the signewton.codec package** (`bench/fluxcode_sweep.py`) the same sweep gives 6.11 / 8.16
   bits/sample at B = 16 with 87.7% of discretized samples bit-exact: without the float32 flag, the
   float32 signal decodes as its decimals rather than bit-exact float32 values.
 
@@ -1003,13 +1003,13 @@ stored; timings alternate, best of 7):
   coarsened step isn't used. The noisy sine at 0.1 goes to 4.42 bits/sample, like its continuous
   version.
 
-**In the per-minute matrix** (`report/index.html`, which runs the fluxcode package), sweeping f at
+**In the per-minute matrix** (`report/index.html`, which runs the signewton.codec package), sweeping f at
 B = 16 moves the median over the 12 kinds from 5.23 bits/sample (f = 0, 0.01 and 0.03) to 4.86
 (f = 0.1), 4.39 (f = 0.25), 3.92 (f = 0.5) and 3.32 (f = 1).
 - **Only the noisy kinds move.** Clean kinds are identical at every f; noisy-sine goes 13.74 →
   10.71 → 8.64 → 7.12 → 5.48 → 4.44 → 3.42 bits/sample over f = 0, 0.01, 0.03, 0.1, 0.25, 0.5, 1:
   about 1.5–2 bits/sample for each ×3 of f.
-- **fluxcode-16 at f = 0.5 (3.92) keeps full 16-bit precision on clean signals** (0.00056% RMSE
+- **signewton-16 at f = 0.5 (3.92) keeps full 16-bit precision on clean signals** (0.00056% RMSE
   on the sines, against delta0123-zstd-10's 0.028% at 2.07 bits/sample) and spends its error only
   on the noisy ones.
 - Error against the clean signal stays within 0.3% of the noise-only floor up to f = 0.25, and
@@ -1020,7 +1020,7 @@ B = 16 moves the median over the 12 kinds from 5.23 bits/sample (f = 0, 0.01 and
 
 **Recommendation for this codec:** orders 0–3 with decimal detection, B = 16, bit-shuffled
 planes, zstd-3, and the noise floor for the whole block, turned off per channel where
-high-frequency content matters. This investigation suggested f = 0.5; fluxcode ships with
+high-frequency content matters. This investigation suggested f = 0.5; signewton.codec ships with
 f = 0.25, which against the clean signal is indistinguishable from storing the noise exactly
 ([docs/TUNING.md](../docs/TUNING.md)).
 
@@ -1028,7 +1028,7 @@ f = 0.25, which against the clean signal is indistinguishable from storing the n
 
 ## 12. Recommendation
 
-**Use fluxcode** (the package at the repository root; format in [docs/SPEC.md](../docs/SPEC.md)),
+**Use signewton.codec** (the package at the repository root; format in [docs/SPEC.md](../docs/SPEC.md)),
 with its defaults: B = 16 (`max_quantize_bits`), a floor of 6 bits (`min_quantize_bits`), orders
 0–3, decimal detection, bit-shuffled planes, zstd level 3, noise floor f = 0.25, one block group per
 channel-minute (60 blocks of 1000 samples).
@@ -1053,9 +1053,9 @@ decode:           q = cumsum^order(residual) mod 2^16 ; x = lo + q·2^e  (or (K0
 
 **The step before it: delta0123-zstd** (§7, §9). A range-scaled step of (max − min)/(2ᴮ − 1),
 the same order pick, byte planes and one zstd call per minute. At B = 10 it's 2.07 bits/sample in
-the median at 0.028% RMSE. It's smaller than fluxcode in this matrix because the synthetic sines
+the median at 0.028% RMSE. It's smaller than signewton.codec in this matrix because the synthetic sines
 repeat across a minute in byte planes (§3); on the noisy, spiky, random-walk and chirp kinds the two
-are within a few percent at B = 10, or fluxcode is smaller. What fluxcode adds is what the
+are within a few percent at B = 10, or signewton.codec is smaller. What signewton.codec adds is what the
 matrix doesn't score: exact decimals, a noise floor, stable edits, self-describing block groups and
 non-finite values. If only 8-bit precision is needed and simplicity matters most, plain quant8 +
 delta mod 256 + zstd per minute (quant8-delta1-zstd) is about 3× faster than delta0123-zstd-8 at
@@ -1069,7 +1069,7 @@ encode and 3 µs decode per block.
 
 ## 13. Open items
 
-**Resolved in fluxcode** (the package at the repository root; [docs/SPEC.md](../docs/SPEC.md)):
+**Resolved in signewton.codec** (the package at the repository root; [docs/SPEC.md](../docs/SPEC.md)):
 
 - **Quiet periods and sensor resolution.** The proposed per-channel absolute floor became two
   per-block mechanisms that need no configuration: decimal detection makes channels already on a
@@ -1084,14 +1084,14 @@ encode and 3 µs decode per block.
   - endianness: specified little-endian (SPEC §6)
 - **Speed-ups.** With each block group encoded in one compiled call, the order picked on the first 250
   samples and bit-shuffled planes, encode takes about 3 µs per block on one thread ([docs/PERFORMANCE.md](../docs/PERFORMANCE.md)).
-- **The size estimate for a cap.** fluxcode's optional `target_bits_per_sample` estimates each
+- **The size estimate for a cap.** signewton.codec's optional `target_bits_per_sample` estimates each
   block from the class entropy of its residuals rather than log2(std) + 2.05, which fails on
   sparse residuals (ENCODER §5.8).
 
 **Still open:**
 
 1. **Real data** (highest priority). Every result here is synthetic. Rerun the benchmarks (the
-   report, and fluxcode's `bench/`) on a representative set of real channels: quiet, noisy,
+   report, and signewton.codec's `bench/`) on a representative set of real channels: quiet, noisy,
    periodic/vibration, steppy/discrete. Check especially the order mix, how often the noise gate
    and decimal detection fire, and the size target's estimate against actual size
    (`bench/estimate.py` at the root).
@@ -1103,7 +1103,7 @@ encode and 3 µs decode per block.
    would give 5–200× lower error on those signals (§6). Encoding stays vectorizable; decoding
    becomes a short recursive filter (fine in numba).
 4. **Streaming rate control** (a shared Δ adjusted by feedback), only if absolute-error targets
-   become more important than per-block relative error. fluxcode's target is a soft cap per block group,
+   become more important than per-block relative error. signewton.codec's target is a soft cap per block group,
    not a controller.
 5. **Constant-width follow-ups** (§10), not pursued:
    - a 3-bit exponent for cw8-delta1-bfp (mean exponents are 1–9)
@@ -1125,14 +1125,14 @@ Everything runs from `experimental/` (see [README.md](README.md) for the full mo
 | `tslab/classic/` | quant8, quant*-delta1-deflate, companded DPCM, binary tree, piecewise linear / PCHIP, swinging door, Gorilla, DCT (§2, §4) |
 | `tslab/entropy/` | rate control and its coders (`ratectl.py`, §6), the matrix wrappers (`ratectl_codecs.py`), delta0123-zstd (`delta_zstd.py`, §7, §9), numba ports (`native.py`, §8) |
 | `tslab/constwidth/` | cw8-delta1-linear / -sqrt, cw*-delta1-bfp, cw-delta1-tree (§10) |
-| `tslab/flux/` | fluxproto, the fluxcode prototype (`proto.py`, §11), and adapters for the fluxcode package (`adapters.py`) |
-| `make_report.py` | the codec matrix → `report/index.html` (summary by size class, size-vs-error chart, fluxcode and noise-floor sweeps, DPCM sweep, per-kind tables and plots) |
+| `tslab/flux/` | fluxproto, the signewton.codec prototype (`proto.py`, §11), and adapters for the signewton.codec package (`adapters.py`) |
+| `make_report.py` | the codec matrix → `report/index.html` (summary by size class, size-vs-error chart, signewton.codec and noise-floor sweeps, DPCM sweep, per-kind tables and plots) |
 | `make_rate_report.py` | the rate-control experiment (§6) → `report/rate.html` |
-| `make_time_report.py` | fluxcode's time axis (timestamp shapes and their cost) → `report/time.html` |
+| `make_time_report.py` | signewton.codec's time axis (timestamp shapes and their cost) → `report/time.html` |
 | `bench/` | one script per experiment, below |
 
 ```sh
-uv sync                                         # installs fluxcode from .. (editable)
+uv sync                                         # installs signewton.codec from .. (editable)
 uv run python make_report.py                    # report/index.html          (~3 min)
 uv run python make_rate_report.py               # report/rate.html           (~3 min)
 uv run python make_time_report.py               # report/time.html           (~5 s)
@@ -1146,7 +1146,7 @@ uv run python -m bench.fluxproto_truncation     # §11: block step vs low-bit tr
 uv run python -m bench.fluxproto_plane_models   # §11: per-plane probability models vs zstd    (~2 s)
 uv run python -m bench.fluxproto_raw_planes     # §11: near-random planes stored raw           (~1.5 s)
 uv run python -m bench.fluxproto_relative_sign  # §11: relative-sign zigzag                    (~1 s)
-uv run python -m bench.fluxcode_sweep           # §11: the same sweep on the fluxcode package  (~7 s)
+uv run python -m bench.fluxcode_sweep           # §11: the same sweep on the signewton.codec package  (~7 s)
 ```
 
 `report/` is generated and not tracked. Versions used: Python 3.11, numpy 2.4, scipy 1.17,

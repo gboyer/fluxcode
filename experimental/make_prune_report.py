@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""fluxprune on slow series -> report/prune.html.
+"""signewton.prune on slow series -> report/prune.html.
 
     uv run python make_prune_report.py
 
-fluxprune (../fluxprune) keeps a subset of a series' points, read as straight lines between them:
+signewton.prune (../signewton/prune) keeps a subset of a series' points, read as straight lines between them:
 the first, last, minimum and maximum, then the points that matter most for the time-weighted RMSE.
 This page shows, on a day of 1 s scans per signal-day cut into 1 h storage blocks
 (tslab.prune.signals):
@@ -179,7 +179,7 @@ def plot_sweep(sw):
 
 
 def quality(items):
-    """RMSE and max error of each method at each k, per block (fluxprune refined is the reference)."""
+    """RMSE and max error of each method at each k, per block (signewton.prune refined is the reference)."""
     methods = ["signewton.prune", "bottom-up (nested)", "top-down", "Visvalingam-Whyatt", "Visvalingam-Whyatt + refine",
                "swinging door", "LTTB", "min/max buckets", "uniform"]
     out = {k: {m: {"rmse": [], "max": [], "name": []} for m in methods} for k in QUALITY_KS}
@@ -726,8 +726,8 @@ def noise_section(noise):
             "is kept. On a quiet, noisy block whose range is only a few σ, that noise looks like real signal relative "
             "to the range, so the RMSE pass keeps spending points just to trace it. With the noise floor enabled (the "
             "default), the stopping criterion uses √(e² − σ²) instead of e—an estimate of the error against the true "
-            "signal beneath the noise. σ is estimated by <code>fluxcode</code>'s shared Rust noise-floor estimator "
-            "(<code>signewton_rs.estimate_noise</code> via <code>fluxprune/_noise.py</code>): 12th-order differences "
+            "signal beneath the noise. σ is estimated by <code>signewton.codec</code>'s shared Rust noise-floor estimator "
+            "(<code>signewton_rs.estimate_noise</code> via <code>signewton/prune/_noise.py</code>): 12th-order differences "
             "with whiteness gating and lower-subband fallback on regular cadences, or normalized second divided "
             "differences on irregular cadences. No smoothing "
             "is applied and the point ranking stays unchanged; only the stopping point moves. The table shows, across "
@@ -742,7 +742,7 @@ def noise_section(noise):
              "false for historian archives where swinging door or a deadband retains points specifically because of "
              "their values. Even on a smooth tag, archived points pass white-noise tests just like raw scans and yield "
              "an apparent σ near CompDev. To prevent false triggers, the noise floor only runs when a block has a "
-             "regular cadence—at least 90% of intervals equal to one scan, using fluxcode's shared Rust "
+             "regular cadence—at least 90% of intervals equal to one scan, using signewton.codec's shared Rust "
              "cadence check. The table evaluates the tags' swinging-door archives over 1 h "
              "blocks across all days, showing archived points/h, the share of blocks activating the floor, and default "
              "prune points/h and RMSE over range against the 1 s scans (with and without <code>noise_floor</code>) "
@@ -840,7 +840,7 @@ def guard_study():
     return names, {m: {key: np.array(v) for key, v in d.items()} for m, d in out.items()}
 
 
-SPLITS = ["swinging door's rule", "farthest reach (fluxprune)", "fewest points (exact)"]
+SPLITS = ["swinging door's rule", "farthest reach (signewton.prune)", "fewest points (exact)"]
 
 
 def max_error_pass_study():
@@ -882,7 +882,7 @@ def max_error_pass_section(passes):
             "is split starting from its left endpoint. Each subsequent scan constrains the upper and lower slope of a "
             "line from the current anchor that passes within <code>max_error</code> of that scan. <i>Swinging door's "
             "rule</i> terminates the segment at the first scan its chord cannot reach. <i>Farthest reach</i> (used by "
-            "fluxprune) keeps scanning as long as the upper and lower slope bounds still overlap, tracking the farthest "
+            "signewton.prune) keeps scanning as long as the upper and lower slope bounds still overlap, tracking the farthest "
             "scan whose chord satisfies them; once the bounds cross, it makes that scan the next anchor. On noisy data, "
             "a later scan is often reachable even after an earlier one was not. <i>Fewest points</i> finds the exact "
             "minimum via dynamic programming over all feasible chords. Cells show points per hour and RMSE over the "
@@ -1101,7 +1101,7 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
 
     n_blocks = len(items)
     intro = ("<p>High-rate sensor streams often record thousands of points per hour even when the underlying curve "
-             "barely moves, slowing down storage, scans, and plotting. <b>fluxprune</b> reduces data volume by keeping "
+             "barely moves, slowing down storage, scans, and plotting. <b>signewton.prune</b> reduces data volume by keeping "
              "only the subset of points needed to reconstruct the series as straight line segments—retaining roughly "
              "<b>2–4% of points</b> by default while staying within <b>4–6% of the globally optimal</b> piecewise-linear "
              "approximation (and achieving <b>1.3–2.5× lower RMSE</b> than swinging door, LTTB, and Visvalingam-Whyatt "
@@ -1135,10 +1135,10 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
     # quality
     body = ("<p>Each method selects the same number of points per 1 h block (every 4th hour of day 0, giving 6 blocks "
             "per signal), and cells report the geometric mean of each method's RMSE relative to refined signewton.prune. "
-            "Both fluxprune and top-down include the required endpoints and extrema within k. For swinging door, "
+            "Both signewton.prune and top-down include the required endpoints and extrema within k. For swinging door, "
             "CompDev is binary-searched to land at or just above k points. LTTB and min/max buckets are standard "
             "plotting downsamplers, while Visvalingam-Whyatt (cartographic line simplification) removes points "
-            "bottom-up by triangle area; <i>+ refine</i> applies fluxprune's two refinement passes to its output.</p>")
+            "bottom-up by triangle area; <i>+ refine</i> applies signewton.prune's two refinement passes to its output.</p>")
     methods = list(qual[QUALITY_KS[0]].keys())
     for k in QUALITY_KS:
         rows = []
@@ -1396,13 +1396,13 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
                 body = body.replace("<h3", "<h4").replace("</h3>", "</h4>")
             sections.append(f"<{level} id='{a}'>{html.escape(t)}</{level}>\n{body}")
     assert not secs, f"sections not on the page: {list(secs)}"
-    (OUT / "prune.html").write_text(shell("fluxprune: keeping the points that matter", intro, toc, "\n".join(sections), active="prune"))
+    (OUT / "prune.html").write_text(shell("Prune: keeping the points that matter", intro, toc, "\n".join(sections), active="prune"))
 
 
 FINDINGS = """
 <h3>How close does greedy point selection get to optimal?</h3>
 <p>Finding the globally optimal <i>k</i> points for piecewise-linear interpolation takes O(n²k) dynamic programming—about
-two seconds for a single 3,600-point hour, far too slow for real workloads. Instead, <code>fluxprune</code> removes
+two seconds for a single 3,600-point hour, far too slow for real workloads. Instead, <code>signewton.prune</code> removes
 points bottom-up in O(n log n) time using a heap keyed on exact time-weighted L2 error. That single pass produces a
 nested ranking and the full error curve at once, though greedy removal alone still lands about 30% above the global
 optimum. Adding two quick O(n) refinement passes—sliding each kept point to the best position between its two
@@ -1410,9 +1410,9 @@ neighbors—closes almost the entire gap, landing within <b>4–6% of optimal</b
 points while adding only 10–30% to runtime.</p>
 <p>Other standard methods fall further behind. Top-down splitting (the Douglas-Peucker / PIP order) handles clean steps
 well but can blow up badly on oscillatory signals (up to 74× optimal on the compressor). Visvalingam-Whyatt (bottom-up
-by triangle area) has 1.6–1.8× higher RMSE on its own, though running fluxprune's refinement passes on top brings it
+by triangle area) has 1.6–1.8× higher RMSE on its own, though running signewton.prune's refinement passes on top brings it
 within 1.03–1.07×—confirming that refinement does most of the heavy lifting while exact L2 gives a stronger starting
-order. At the same point count, swinging-door trending has 1.3–1.5× fluxprune's RMSE, LTTB has 2–2.5×, and min/max
+order. At the same point count, swinging-door trending has 1.3–1.5× signewton.prune's RMSE, LTTB has 2–2.5×, and min/max
 buckets or uniform spacing have 2–4×, because plotting downsamplers optimize visual silhouette rather than linear
 interpolation accuracy.</p>
 
@@ -1435,7 +1435,7 @@ caps the worst block at 2.4–3.7× the average, and holds steady across samplin
 <p>Smooth signals decay quickly as you add points (k⁻²), random walks decay slowly (k⁻½), and white noise barely drops
 until almost every scan is kept. Without a noise floor, tightening θ just buys noise—at the default θ, noisy signals
 would retain nearly every scan (2,941/h on white noise, 2,705/h on motor current, and 2,933/h on quiet pyrometer hours).
-<code>fluxprune</code> avoids this by delegating to <code>fluxcode</code>'s shared Rust white-noise estimator
+<code>signewton.prune</code> avoids this by delegating to <code>signewton.codec</code>'s shared Rust white-noise estimator
 (12th-order differences with whiteness gating and lower-subband fallback on regular cadences, or 2nd divided
 differences on irregular cadences), then judging remaining error above that floor using √(e² − σ²). With the
 floor on, noise-dominated blocks drop from thousands of points/h to roughly 20–40 points/h (white noise, motor
@@ -1463,10 +1463,10 @@ signal actually moves.</p>
 <h3>Bounding worst-case error with <code>max_error</code> and <code>max_points</code></h3>
 <p>Because time-weighted RMSE averages out brief spikes (like a 4 s pyrometer spike), <code>max_error</code> adds a
 final pass that splits any segment straying past an absolute bound in the signal's units. Rather than stopping at the
-first unreachable scan like swinging door, fluxprune uses <i>farthest reach</i>—extending each chord to the farthest
+first unreachable scan like swinging door, signewton.prune uses <i>farthest reach</i>—extending each chord to the farthest
 scan that keeps every intermediate scan within <code>max_error</code>. On noisy data this keeps 1.1–5× fewer points
 than swinging door's rule and comes within 4% of exact dynamic programming at 38× the speed (13 µs vs. 490 µs per
-block). Matched for the same worst-case guarantee as swinging door (CompDev = max_error / 2), fluxprune uses fewer
+block). Matched for the same worst-case guarantee as swinging door (CompDev = max_error / 2), signewton.prune uses fewer
 points on 12 of 18 signals. Setting <code>max_error</code> below the sensor's noise σ forces any method to keep most
 scans, which is why <code>prune()</code> warns when you do so. When combined with <code>max_points</code>, required
 points come first, then <code>max_error</code>, then whatever budget remains for the RMSE pass; if even

@@ -1,8 +1,8 @@
-# Public Dataset Experiments for fluxcode
+# Public Dataset Experiments for signewton.codec
 
-This directory contains scripts to download and benchmark `fluxcode` against **real-world public float64 time-series datasets** spanning **14 dataset families** (94 series, 29.22M float64 samples, 233.8 MB uncompressed): high-frequency vibration, biomedical ECG/PPG waveforms, 24-bit sigma-delta broadband seismology, industrial hydraulic & water-plant PLC telemetry, residential smart-meter power, oceanographic buoys, float32-originated ERA5 reanalysis weather, high-frequency irregular exchange trade ticks, jittered smartphone IMU clocks, and the standard VLDB/SIGMOD floating-point compression corpus (Elf / Chimp / ALP).
+This directory contains scripts to download and benchmark `signewton.codec` against **real-world public float64 time-series datasets** spanning **14 dataset families** (94 series, 29.22M float64 samples, 233.8 MB uncompressed): high-frequency vibration, biomedical ECG/PPG waveforms, 24-bit sigma-delta broadband seismology, industrial hydraulic & water-plant PLC telemetry, residential smart-meter power, oceanographic buoys, float32-originated ERA5 reanalysis weather, high-frequency irregular exchange trade ticks, jittered smartphone IMU clocks, and the standard VLDB/SIGMOD floating-point compression corpus (Elf / Chimp / ALP).
 
-Datasets are **not** committed to the repository. Instead, `experimental/public_datasets/data/` is gitignored (overrideable via `FLUXCODE_DATA_DIR`) and populated once locally from the SHA-256-verified manifest [datasets.json](datasets.json).
+Datasets are **not** committed to the repository. Instead, `experimental/public_datasets/data/` is gitignored (overrideable via `SIGNEWTON_DATA_DIR`, falling back to `FLUXCODE_DATA_DIR`) and populated once locally from the SHA-256-verified manifest [datasets.json](datasets.json).
 
 ## Quickstart
 
@@ -45,7 +45,7 @@ See [RESULTS.md](RESULTS.md) for the full per-series tables and timestamp-axis m
 
 ### Highlights (94 series, 29.22M float64 samples, 233.8 MB uncompressed)
 
-- **All guarantee checks passed:** `fluxcode.verify.encode_group` reported **0 errors** across all 94 real-world series, including exact timestamps and `time_error` runs.
+- **All guarantee checks passed:** `signewton.codec.verify.encode_group` reported **0 errors** across all 94 real-world series, including exact timestamps and `time_error` runs.
 - **Compression ratios vs float64 (default `Params()`):** **6.8×** on CWRU vibration (9.41 bps), **7.5×** on Smartphone IMU (8.50 bps), **12.1×** on Elf corpus (5.29 bps), **13.2×** on BIDMC clinical (4.84 bps), **14.2×** on IRIS 24-bit seismic (4.50 bps), **14.7×** on UCI Hydraulic PLC (4.35 bps), **15.4×** on MIT-BIH ECG (4.14 bps, exact) and Binance trades (4.14 bps), **19.0×** on NOAA buoy (3.37 bps), and **21.2×** on UCI Power (3.03 bps).
 - **Hidden rational/scaled grids & float32 recovery in the wild:**
   - **CWRU Vibration** (`~2.086e-4` ADC step): +24.5% over binary grids, ~1 ULP (`2.8e-17`) at `nf=0`.

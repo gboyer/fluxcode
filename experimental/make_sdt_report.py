@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""fluxcode on what a swinging-door historian archives -> report/sdt.html.
+"""signewton.codec on what a swinging-door historian archives -> report/sdt.html.
 
     uv run python make_sdt_report.py
 
 A historian that compresses with swinging-door trending (SDT) keeps only some of each tag's
 scans, at irregular times (tslab.common.historian). This page encodes those archives, one
 tag-day per block group with exact timestamps, and measures bytes per archived point (values and
-times), fluxcode's error against the archived points and against the scans the historian saw,
+times), signewton.codec's error against the archived points and against the scans the historian saw,
 the block layout, a B sweep (size vs accuracy) and a CompDev sweep against encoding every scan
-with fluxcode instead of SDT. Sizes and errors only, no timings.
+with signewton.codec instead of SDT. Sizes and errors only, no timings.
 """
 
 import dataclasses
@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
 import html
 from pathlib import Path
 
-import _fresh_numba_cache  # noqa: E402, F401  (before fluxcode: a cache keyed on its sources)
+import _fresh_numba_cache  # noqa: E402, F401  (before signewton.codec: a cache keyed on its sources)
 import signewton.codec
 import matplotlib
 
@@ -138,7 +138,7 @@ def one_scan_shares(ticks):
 
 
 def every_scan(scans, budgets):
-    """fluxcode on every scan (a 1 s grid, times included, 1000-scan blocks), no SDT: (bytes, max
+    """signewton.codec on every scan (a 1 s grid, times included, 1000-scan blocks), no SDT: (bytes, max
     error) at the default parameters, and per budget the smallest (bytes, max error, B) whose max
     error is within it."""
     ticks = (DAY_START_NS + np.arange(DAY_S, dtype=np.int64) * SECOND_NS).view("datetime64[ns]")
@@ -153,7 +153,7 @@ def every_scan(scans, budgets):
 
 
 def resampled(read_back, idx, values):
-    """fluxcode (defaults) on the archive read back at every scan: bytes (1 s times included, 1000-scan blocks) and the
+    """signewton (defaults) on the archive read back at every scan: bytes (1 s times included, 1000-scan blocks) and the
     max error against that read-back."""
     series = read_back(idx, values, DAY_S)
     ticks = (DAY_START_NS + np.arange(DAY_S, dtype=np.int64) * SECOND_NS).view("datetime64[ns]")
@@ -262,7 +262,7 @@ def panels():
 
 
 def plot_sweep(results):
-    """Per tag: bytes per archived point vs fluxcode's max error (in CompDevs) for B = 4..16."""
+    """Per tag: bytes per archived point vs signewton.codec's max error (in CompDevs) for B = 4..16."""
     fig, axes = panels()
     for ax, tag in zip(axes, TAGS):
         r, dev = results[tag], TAG_INFO[tag][2]
@@ -293,16 +293,16 @@ def plot_sweep(results):
 
 
 def plot_dev_sweep(results):
-    """Per tag: kB per day vs CompDev, for SDT + fluxcode and for fluxcode on every scan."""
+    """Per tag: kB per day vs CompDev, for SDT + signewton.codec and for signewton.codec on every scan."""
     fig, axes = panels()
     for ax, tag in zip(axes, TAGS):
         r, dev = results[tag], TAG_INFO[tag][2]
         devs = [s * dev for s in DEV_SCALES]
         sdt = [total(r["dev_sweep"][s], "bytes") / DAYS / 1000 for s in DEV_SCALES]
         scans = [total(r["dev_sweep"][s], "every_scan") / DAYS / 1000 for s in DEV_SCALES]
-        ax.plot(devs, sdt, "-o", color=SERIES, lw=1.5, ms=5, label="SDT archive + fluxcode (defaults)")
+        ax.plot(devs, sdt, "-o", color=SERIES, lw=1.5, ms=5, label="SDT archive + signewton (defaults)")
         ax.plot(devs, scans, "-s", color=SECOND, lw=1.5, ms=5,
-                label="every scan with fluxcode, no SDT: coarsest B whose max error is within SDT's")
+                label="every scan with signewton.codec, no SDT: coarsest B whose max error is within SDT's")
         ax.axvline(dev, color="0.45", ls=":", lw=1)
         ax.set_xscale("log")
         ax.set_yscale("log")
@@ -317,7 +317,7 @@ def plot_dev_sweep(results):
         tidy(ax)
     handles, labels = fig.axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="outside lower center", ncol=2, fontsize=9, frameon=False)
-    return save_fig(fig, OUT, "historian-compdev", "kB per day vs CompDev per tag, SDT + fluxcode vs every scan")
+    return save_fig(fig, OUT, "historian-compdev", "kB per day vs CompDev per tag, SDT + signewton.codec vs every scan")
 
 
 # ---------------------------------------------------------------------------
@@ -339,7 +339,7 @@ def write_report(results):
 tag at a fixed rate, drop readings within an exception deadband (ExcDev) of the last reported value, and archive only
 the points that swinging door retains. The result is an irregular series of actual scans whose connecting straight lines
 stay close to every snapshot (nominally within CompDev, though <a href="#tags">up to about twice that in practice</a>).
-This report measures fluxcode on those exported archives, encoding one block group per tag-day with exact timestamps.
+This report measures signewton.codec on those exported archives, encoding one block group per tag-day with exact timestamps.
 The test set covers six simulated tags ({days} each at 1 s scans), ranging from a valve that keeps 1 point per 2,000
 scans to a noisy tag with a tight CompDev that keeps nearly every scan.</p>
 <p>Always store the archived points themselves. Historians can also export a resampled regular grid (interpolated or
@@ -369,7 +369,7 @@ filter pushes the total worst-case deviation to roughly 2.5 CompDevs.</p>"""
              + "".join(tags_tbl))
 
     size_tbl = ["<table><tr><th class='l'>tag</th><th>points per day</th><th>raw</th><th>zstd</th><th>Gorilla</th>"
-                "<th>fluxcode defaults</th><th>values</th><th>times</th><th>max error</th><th>exact</th><th>kB per day</th>"
+                "<th>signewton.codec defaults</th><th>values</th><th>times</th><th>max error</th><th>exact</th><th>kB per day</th>"
                 "<th>noise floor off</th><th>max error</th></tr>"]
     for tag in TAGS:
         r, dev = results[tag], TAG_INFO[tag][2]
@@ -389,12 +389,12 @@ the difference between encoding the same blocks with and without timestamps (wit
 <p>Total bytes per archived point across all {days}, including all headers and framing needed to decode. Raw storage is
 an int64 timestamp plus a float64 value (16 bytes). Both zstd and Gorilla are lossless: zstd-3 compresses the time
 deltas and values as two columns, while Gorilla uses its delta-of-delta timestamps (in seconds) and XOR value coding.
-fluxcode encodes one block group per tag-day using {LAYOUT} (<a href="#layout">layout</a>) with exact timestamps; the
+signewton.codec encodes one block group per tag-day using {LAYOUT} (<a href="#layout">layout</a>) with exact timestamps; the
 <i>values</i> and <i>times</i> columns break down that total.</p>"""
              + "".join(size_tbl))
 
-    acc_tbl = ["<table><tr><th class='l'>tag</th><th>SDT alone: max</th><th>RMS</th><th>+ fluxcode defaults: max</th><th>RMS</th>"
-               "<th>+ fluxcode, noise floor off: max</th><th>RMS</th></tr>"]
+    acc_tbl = ["<table><tr><th class='l'>tag</th><th>SDT alone: max</th><th>RMS</th><th>+ signewton.codec defaults: max</th><th>RMS</th>"
+               "<th>+ signewton.codec, noise floor off: max</th><th>RMS</th></tr>"]
     for tag in TAGS:
         r, dev = results[tag], TAG_INFO[tag][2]
         cells = [f"{max(r['sdt_trend_err']) / dev:.3f}", f"{np.mean(r['sdt_trend_rms']) / dev:.3f}"]
@@ -420,7 +420,7 @@ error alongside the combined error after signewton.codec.</p>"""
     sweep_tbl.append("</table><p class='muted'>Each cell shows bytes per archived point (values + times) above the max "
                      "error in CompDevs.</p>")
     h.append(f"""<h2 id="sweep">Size vs accuracy</h2>
-<p>Sweeping fluxcode's <code>max_quantize_bits</code> (B) from 4 to 16 with the noise floor off, compared against the
+<p>Sweeping signewton.codec's <code>max_quantize_bits</code> (B) from 4 to 16 with the noise floor off, compared against the
 defaults (diamond marker: B = 16 with the noise floor enabled). Error is the worst |decoded − archived| across the
 {days} in CompDevs, with bit-exact decodes plotted along the bottom line. Because B derives the quantization step from
 each block's range, the same B produces a different error in CompDevs on each tag—there is no single B that maps
@@ -444,7 +444,7 @@ data—every block carries its own anchors, sizes, and time reference. The table
 settings across all {days}.</p>"""
              + "".join(layout_tbl))
 
-    ts_tbl = ["<table><tr><th class='l'>tag</th><th>fluxcode times: scan-aligned</th><th>source timestamps</th>"
+    ts_tbl = ["<table><tr><th class='l'>tag</th><th>signewton.codec times: scan-aligned</th><th>source timestamps</th>"
               "<th>Gorilla (all): scan-aligned</th><th>source timestamps</th></tr>"]
     for tag in TAGS:
         r = results[tag]
@@ -456,7 +456,7 @@ settings across all {days}.</p>"""
     h.append("""<h2 id="timestamps">Timestamps</h2>
 <p>Scan-aligned timestamps fall on whole seconds. With <i>source timestamps</i>, each point keeps the originating
 device's timestamp—delayed by 0–200 ms at millisecond resolution, as is common with OPC—while the values remain
-unchanged. The table shows fluxcode's timestamp-only bytes per point (default settings) alongside Gorilla's total bytes
+unchanged. The table shows signewton.codec's timestamp-only bytes per point (default settings) alongside Gorilla's total bytes
 per point for comparison.</p>"""
              + "".join(ts_tbl))
 
@@ -472,13 +472,13 @@ per point for comparison.</p>"""
     resamp_tbl.append("</table>")
     h.append(f"""<h2 id="resampled">Resampled exports</h2>
 <p>Historians can also export data on a fixed 1 s grid, either linearly interpolated between archived points or
-forward-filled (held at the last archived value). fluxcode can compress those regular series (using defaults, 1,000-scan
+forward-filled (held at the last archived value). signewton.codec can compress those regular series (using defaults, 1,000-scan
 blocks, and 1 s timestamps), but storing the raw archived points is both smaller and more faithful. Interpolated values
 fall off the original decimal grid, and rounding along those ramps leaves small residuals. Figures are mean kB/day over
 the {days}, with max |decoded − read-back| error in CompDevs.</p>"""
              + "".join(resamp_tbl))
 
-    nosdt_tbl = ["<table><tr><th class='l'>tag</th><th>SDT + fluxcode: kB/day</th><th>max error</th>"
+    nosdt_tbl = ["<table><tr><th class='l'>tag</th><th>SDT + signewton.codec: kB/day</th><th>max error</th>"
                  "<th>every scan, defaults: kB/day</th><th>max error</th><th>within 1 CompDev: kB/day</th><th>B</th><th>max error</th>"
                  "<th>within SDT's error: kB/day</th><th>B</th><th>max error</th></tr>"]
     for tag in TAGS:
@@ -493,11 +493,11 @@ the {days}, with max |decoded − read-back| error in CompDevs.</p>"""
         nosdt_tbl.append(f"<tr><td>{tag}</td>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
     nosdt_tbl.append("</table>")
     h.append(f"""<h2 id="no-sdt">SDT or every scan?</h2>
-<p>If raw scans are still available upstream of the historian, fluxcode can encode every scan directly instead of
+<p>If raw scans are still available upstream of the historian, signewton.codec can encode every scan directly instead of
 running SDT first. Here each day's full scan stream is stored as one block group (1,000-scan blocks with 1 s timestamps)
 under three settings: defaults, the coarsest B (noise floor off) staying within 1 CompDev (SDT's nominal tolerance), and
 the coarsest B matching SDT's actual worst-case error for that day. The SDT baseline is the SDT archive encoded with
-fluxcode defaults, scored by its trend error. Figures are mean kB/day over the {days}, and errors are the worst
+signewton.codec defaults, scored by its trend error. Figures are mean kB/day over the {days}, and errors are the worst
 |decoded − scan| in CompDevs.</p>"""
              + plot_dev_sweep(results)
              + "".join(nosdt_tbl))
@@ -505,7 +505,7 @@ fluxcode defaults, scored by its trend error. Figures are mean kB/day over the {
     toc = [("findings", "Findings", []), ("tags", "The tags", []), ("size", "Size", []), ("accuracy", "Accuracy against the scans", []),
            ("noise-floor", "Noise floor", []), ("sweep", "Size vs accuracy", []), ("layout", "Block layout", []), ("timestamps", "Timestamps", []), ("resampled", "Resampled exports", []),
            ("no-sdt", "SDT or every scan?", [])]
-    (OUT / "sdt.html").write_text(shell("fluxcode on swinging-door historian data", intro, toc, "\n".join(h), active="experiments"))
+    (OUT / "sdt.html").write_text(shell("signewton.codec on swinging-door historian data", intro, toc, "\n".join(h), active="experiments"))
     print(f"wrote {OUT / 'sdt.html'}")
 
 
@@ -534,7 +534,7 @@ baseline CompDev so rows within a tag remain comparable. <i>Exact</i> is the per
 default settings.</p>""")
     return (
         f"""<h2 id="noise-floor">Noise floor</h2>
-<p>fluxcode's noise floor (0.25σ by default) coarsens the quantization step on blocks whose samples look like white
+<p>signewton.codec's noise floor (0.25σ by default) coarsens the quantization step on blocks whose samples look like white
 measurement noise. Sparse SDT points mimic white noise without actually being noise, because swinging door specifically
 retains points that a straight line cannot predict. To avoid misclassifying them, an irregular-time block only enables
 the noise floor if it has a regular cadence—at least 90% of its intervals equal to one scan (within 0.5× to 1.5× the
@@ -595,7 +595,7 @@ decode identically to having the floor off. Across the CompDev sweep, the floor 
 {span(resample["interpolated"], "{:.1f}")}× more bytes when interpolated and {span(resample["held"], "{:.1f}")}× more
 when forward-filled (<a href="#resampled">resampled exports</a>), and neither format preserves the original archived
 points.</li>
-<li><b>Strong gains over lossless coders on dense tags.</b> On dense tags, fluxcode is {span(zstd, "{:.1f}")}× smaller
+<li><b>Strong gains over lossless coders on dense tags.</b> On dense tags, signewton.codec is {span(zstd, "{:.1f}")}× smaller
 than columnar zstd and {span(gorilla, "{:.1f}")}× smaller than Gorilla. Sparse tags ({", ".join(sparse)}, roughly 50
 points/day) only take a few hundred bytes per day under any coder, so block overhead dominates: hourly blocks take
 {span(sparse_inflation, "{:.1f}")}× the space of one block per day (<a href="#layout">layout</a>). Fixed time buckets
@@ -606,7 +606,7 @@ keep storage management simple, and that overhead only affects tags that are alr
 essentially the same worst-case error as the raw historian archive (<a href="#accuracy">accuracy</a>), which is already
 around 2 CompDevs from swinging door itself.</li>
 <li><b>SDT is not always smaller than storing every scan.</b> At matched max error, encoding every 1 s scan directly
-with fluxcode beats SDT + fluxcode on {", ".join(every_scan_wins) or "none of the tags"}
+with signewton.codec beats SDT + signewton.codec on {", ".join(every_scan_wins) or "none of the tags"}
 (<a href="#no-sdt">SDT or every scan</a>). On noisy tags, SDT retains most scans anyway while paying for irregular
 timestamps, whereas a regular grid's timestamps cost almost nothing. On smooth or flat tags, SDT still wins easily.</li>
 </ul>"""

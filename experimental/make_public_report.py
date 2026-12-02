@@ -94,16 +94,16 @@ def plot_real_scatter(codec_data: dict[str, Any]) -> str:
     ax.set_xlim(-0.3, X_MAX + 0.5)
     ax.set_xticks(range(0, int(X_MAX) + 1, 2))
 
-    # fluxcode B=6..16 curve (equal-weighted mean across the 9 series)
+    # signewton.codec B=6..16 curve (equal-weighted mean across the 9 series)
     n_b = len(codec_data["curve_bits"])
     curve_pts = [
         (
-            float(np.mean([s["fluxcode_curve"][i]["bps"] for s in series])),
-            _shown_rmse(float(np.mean([s["fluxcode_curve"][i]["rmse_med_pct"] for s in series]))),
+            float(np.mean([s["signewton_curve"][i]["bps"] for s in series])),
+            _shown_rmse(float(np.mean([s["signewton_curve"][i]["rmse_med_pct"] for s in series]))),
         )
         for i in range(n_b)
     ]
-    ax.plot(*zip(*curve_pts), color=C_DEF, lw=2.4, marker=".", ms=6, zorder=3, label="fluxcode (B = 6..16, nf=0)")
+    ax.plot(*zip(*curve_pts), color=C_DEF, lw=2.4, marker=".", ms=6, zorder=3, label="signewton (B = 6..16, nf=0)")
 
     pts = []
     for cname in codec_names:
@@ -114,13 +114,13 @@ def plot_real_scatter(codec_data: dict[str, Any]) -> str:
         bps = float(np.mean([s["codecs"][cname]["bps"] for s in series]))
         rmse = float(np.mean([s["codecs"][cname]["rmse_med_pct"] for s in series]))
         px, py = min(bps, X_MAX - 0.2), _shown_rmse(rmse)
-        if cname == "fluxcode-default":
+        if cname == "signewton-default":
             ax.scatter(px, py, marker="D", s=78, color=C_DEF, edgecolor="k", linewidth=0.9, zorder=5)
-            pts.append(("fluxcode (default)", px, py))
+            pts.append(("signewton (default)", px, py))
             continue
-        if cname == "fluxcode-bin-nf0":
+        if cname == "signewton-bin-nf0":
             ax.scatter(px, py, marker="D", s=54, color=C_BIN, edgecolor="k", linewidth=0.7, zorder=4)
-            pts.append(("fluxcode (binary grid)", px, py))
+            pts.append(("signewton (binary grid)", px, py))
             continue
         ax.scatter(px, py, marker=mk, s=52, color=color, edgecolor="k", linewidth=0.45, zorder=4)
         lbl = cname + (f" ({bps:.0f} b/s)" if bps > X_MAX else "")
@@ -161,9 +161,9 @@ def plot_real_scatter(codec_data: dict[str, Any]) -> str:
     )
     ax.grid(alpha=0.3, lw=0.4, which="both")
     handles = [
-        Line2D([], [], color=C_DEF, lw=2.4, marker=".", ms=6, label="fluxcode (B = 6..16, nf=0)"),
-        Line2D([], [], marker="D", ls="", color=C_DEF, markeredgecolor="k", ms=7, label="fluxcode (default)"),
-        Line2D([], [], marker="D", ls="", color=C_BIN, markeredgecolor="k", ms=6, label="fluxcode (binary grid, nf=0)"),
+        Line2D([], [], color=C_DEF, lw=2.4, marker=".", ms=6, label="signewton (B = 6..16, nf=0)"),
+        Line2D([], [], marker="D", ls="", color=C_DEF, markeredgecolor="k", ms=7, label="signewton (default)"),
+        Line2D([], [], marker="D", ls="", color=C_BIN, markeredgecolor="k", ms=6, label="signewton (binary grid, nf=0)"),
     ] + [
         Line2D([], [], marker=mk, ls="", color=col, markeredgecolor="k", ms=6.5, label=lbl)
         for fam, (col, mk, lbl) in FAM_STYLE.items()
@@ -181,7 +181,7 @@ def plot_real_rd(codec_data: dict[str, Any]) -> str:
     fig, axes = plt.subplots(rows, cols, figsize=(14.5, 3.6 * rows), layout="constrained")
     for ax, s in zip(axes.flat, series):
         ax.set_yscale("log")
-        pts = [(p["bps"], _shown_rmse(p["rmse_med_pct"])) for p in s["fluxcode_curve"]]
+        pts = [(p["bps"], _shown_rmse(p["rmse_med_pct"])) for p in s["signewton_curve"]]
         ax.plot(*zip(*pts), color=C_DEF, lw=2.2, marker=".", ms=5, zorder=3)
         for cname, st in s["codecs"].items():
             if cname == "gorilla-xor":
@@ -189,9 +189,9 @@ def plot_real_rd(codec_data: dict[str, Any]) -> str:
             fam = st["family"]
             col, mk, _ = FAM_STYLE[fam]
             px, py = min(st["bps"], X_MAX - 0.2), _shown_rmse(st["rmse_med_pct"])
-            if cname == "fluxcode-default":
+            if cname == "signewton-default":
                 ax.scatter(px, py, marker="D", s=62, color=C_DEF, edgecolor="k", linewidth=0.8, zorder=5)
-            elif cname == "fluxcode-bin-nf0":
+            elif cname == "signewton-bin-nf0":
                 ax.scatter(px, py, marker="D", s=44, color=C_BIN, edgecolor="k", linewidth=0.6, zorder=4)
             else:
                 ax.scatter(px, py, marker=mk, s=34, color=col, edgecolor="k", linewidth=0.35, zorder=4)
@@ -206,9 +206,9 @@ def plot_real_rd(codec_data: dict[str, Any]) -> str:
     for ax in axes[-1]:
         ax.set_xlabel("bits / sample", fontsize=8.5)
     handles = [
-        Line2D([], [], color=C_DEF, lw=2.2, marker=".", ms=5, label="fluxcode (B = 6..16, nf=0)"),
-        Line2D([], [], marker="D", ls="", color=C_DEF, markeredgecolor="k", ms=7, label="fluxcode (default)"),
-        Line2D([], [], marker="D", ls="", color=C_BIN, markeredgecolor="k", ms=6, label="fluxcode (binary grid)"),
+        Line2D([], [], color=C_DEF, lw=2.2, marker=".", ms=5, label="signewton (B = 6..16, nf=0)"),
+        Line2D([], [], marker="D", ls="", color=C_DEF, markeredgecolor="k", ms=7, label="signewton (default)"),
+        Line2D([], [], marker="D", ls="", color=C_BIN, markeredgecolor="k", ms=6, label="signewton (binary grid)"),
     ] + [
         Line2D([], [], marker=mk, ls="", color=col, markeredgecolor="k", ms=6, label=lbl)
         for fam, (col, mk, lbl) in FAM_STYLE.items()
@@ -247,15 +247,15 @@ def load_inputs() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None
 
 
 def plot_bps(groups: dict[str, dict[str, float]]) -> str:
-    """Horizontal grouped bar chart comparing baselines and fluxcode configs across all 14 families."""
+    """Horizontal grouped bar chart comparing baselines and signewton.codec configs across all 14 families."""
     names = list(groups.keys())
     y = np.arange(len(names))
     bar_h = 0.19
     series_spec = [
         ("bshuf", "bshuf zstd", C_BSHUF, -1.5),
         ("raw", "raw zstd", C_RAW, -0.5),
-        ("nf0", "fluxcode (nf=0)", C_NF0, 0.5),
-        ("default", "fluxcode (default)", C_DEF, 1.5),
+        ("nf0", "signewton (nf=0)", C_NF0, 0.5),
+        ("default", "signewton (default)", C_DEF, 1.5),
     ]
     fig, ax = plt.subplots(figsize=(11.5, 7.6), layout="constrained")
     for key, label, color, offset in series_spec:
@@ -537,7 +537,7 @@ def main() -> None:
     intro = f"""<p>Storing <code>float64</code> sensor and scientific time series (64 bits/sample raw) is expensive,
 and general-purpose lossless compressors struggle with floating-point noise and calibrated ADC/decimal steps.
 Across <b>{len(groups)} public dataset families</b> (<b>{tot_series} series</b>, <b>{tot_samples:,} samples</b>,
-{tot_mb:.1f} MB uncompressed), <code>fluxcode</code> compresses values to a sample-weighted average of
+{tot_mb:.1f} MB uncompressed), <code>signewton.codec</code> compresses values to a sample-weighted average of
 <b>{avg_def:.2f} bits/sample</b> (<b>{64.0 / avg_def:.1f}×</b> smaller than raw <code>float64</code>,
 <b>{avg_raw / avg_def:.1f}×</b> smaller than raw zstd), recovers decimal, rational, and calibrated-ADC grids
 bit-exact, and decodes at <b>2.5–5.0 GB/s</b> on a single core. Every block group passed
@@ -551,20 +551,20 @@ Regenerate with <code>make datasets &amp;&amp; make public-bench &amp;&amp; make
 
     if codec_data:
         body.append(f"""<h2 id='scatter'>Size vs. error on real-world datasets</h2>
-<p>Comparing <code>fluxcode</code> against classic, constant-width, entropy, and lossless codecs on 9 representative
+<p>Comparing <code>signewton.codec</code> against classic, constant-width, entropy, and lossless codecs on 9 representative
 real-world series (up to 60 blocks of 1,000 samples per series). Each point shows the equal-weighted <b>mean</b> bits
 per sample and <b>mean</b> block RMSE across all 9 datasets. Five of the nine datasets quantize cleanly onto their
 native decimal, rational, or ADC grids and decode bit-exact; the remaining four continuous waveforms bring
-<code>fluxcode</code>'s default mean RMSE to ~0.003% at 5.0 bits/sample. The purple line sweeps
-<code>fluxcode</code>'s bit budget from B = 6 to 16 with the noise floor off; markers below or to the left of the
-curve beat <code>fluxcode</code> at the same error or size. <code>gorilla-xor</code> is omitted from the plot because
+<code>signewton.codec</code>'s default mean RMSE to ~0.003% at 5.0 bits/sample. The purple line sweeps
+<code>signewton.codec</code>'s bit budget from B = 6 to 16 with the noise floor off; markers below or to the left of the
+curve beat <code>signewton.codec</code> at the same error or size. <code>gorilla-xor</code> is omitted from the plot because
 it averages 46 bits/sample, but it is included in the table below.</p>
 {fig_scatter}
 <h3 id='scatter-per-series'>Per dataset</h3>
 <p>Each panel shows one real-world series on the same axes. Lossless points (RMSE ≤ 10<sup>−7</sup>%) sit on the
 <code>0*</code> band at the bottom. Notice on <b>UCI Appliances</b> that the purple curve actually <em>decreases</em>
 in size once it reaches lossless (from 1.82 b/s at B = 10 down to 1.02 b/s at B = 14): once the bit budget is wide
-enough to fit the exact <code>1/3</code> rational grid, <code>fluxcode</code> snaps to it instead of a misaligned
+enough to fit the exact <code>1/3</code> rational grid, <code>signewton.codec</code> snaps to it instead of a misaligned
 binary grid, eliminating artificial rounding jitter so delta residuals collapse to small integers.</p>
 {fig_rd}
 {render_codec_matrix(codec_data)}""")
@@ -584,14 +584,14 @@ Calibrated-ADC and decimal-rounded series tend to have relatively few distinct v
 <code>normal_48k_DE</code> has only 2,254 unique values across 485,643 samples), so <code>raw zstd</code>'s
 LZ77 matcher can copy entire repeated 8-byte floats in a single match. Byte-shuffling splits those 8-byte values
 across separate streams, and for non-power-of-two steps like <code>0.005</code> or <code>2.086e-4</code>, the
-six low mantissa bytes look nearly random on their own and no longer match together. <code>fluxcode</code>
+six low mantissa bytes look nearly random on their own and no longer match together. <code>signewton.codec</code>
 improves on both baselines by <b>2–7×</b> because it recovers the underlying integer grid first, then applies
 per-block delta coding (orders 0–3) and bit-plane zstd.</p>""")
 
     # 2. Hidden rational/ADC grids & float32 recovery
     body.append(f"""<h2 id='grids'>Hidden rational/ADC grids &amp; float32 recovery</h2>
-<p>Comparing <code>fluxcode nf=0</code> (<code>Params(noise_floor_sigma=0)</code>) against
-<code>fluxcode bin nf=0</code> (<code>grids='binary'</code>) isolates the savings from decimal, rational, and
+<p>Comparing <code>signewton.codec nf=0</code> (<code>Params(noise_floor_sigma=0)</code>) against
+<code>signewton.codec bin nf=0</code> (<code>grids='binary'</code>) isolates the savings from decimal, rational, and
 scaled-ADC grid detection on real data.</p>
 {fig_grid}
 <ul>
@@ -610,7 +610,7 @@ vs. binary grids).</li>
 group-wide (up to <b>−54.7%</b> on <code>VS1_1Hz</code>).</li>
 <li><b>ERA5 Weather (float32-to-decimal recovery):</b> <code>temp_2m_f32</code> and <code>pressure_f32</code>
 are cast through <code>float32</code> and promoted back to <code>float64</code>, introducing ~10<sup>−7</sup>
-binary rounding noise. <code>fluxcode</code> recovers the exact decimal grid at the <b>same</b> bit rates as
+binary rounding noise. <code>signewton.codec</code> recovers the exact decimal grid at the <b>same</b> bit rates as
 the clean float64 originals (<b>4.95 bps</b> and <b>4.10 bps</b>, <b>−52.4%</b> and <b>−57.9%</b> vs.
 binary grids).</li>
 </ul>""")
@@ -633,7 +633,7 @@ reduction from better predictor and codec selection), while <code>effort=5</code
 <li><b>Decimal sentinels vs <code>NaN</code> (NOAA Buoy):</b> Legacy buoy feeds encode missing values as
 in-band sentinels (<code>99.0</code>, <code>999.0</code>, <code>9999.0</code>), which inflate the block range
 and create large delta spikes. Replacing those sentinels with IEEE <code>NaN</code> moves missingness into
-<code>fluxcode</code>'s non-finite mask: <code>WTMP</code> drops from <b>1.92 bps</b> (<code>WTMP_raw</code>)
+<code>signewton.codec</code>'s non-finite mask: <code>WTMP</code> drops from <b>1.92 bps</b> (<code>WTMP_raw</code>)
 to <b>1.28 bps</b> (<code>WTMP_nan</code>, −33%), and <code>WVHT</code> (66.7% missing) drops from
 <b>4.08 bps</b> to <b>2.79 bps</b> (−32%), while remaining <b>bit-exact</b> on every finite sample.</li>
 </ul>""")

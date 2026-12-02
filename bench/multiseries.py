@@ -280,10 +280,10 @@ def _public(loader: str) -> list:
 
     pub_dir = REPO / "experimental" / "public_datasets"
     if not pub_dir.exists():
-        pub_dir = Path.home() / "signewton.codec" / "experimental" / "public_datasets"
+        pub_dir = Path.home() / "fluxcode" / "experimental" / "public_datasets"
     if str(pub_dir) not in sys.path:
         sys.path.insert(0, str(pub_dir))
-    os.environ.setdefault("FLUXCODE_DATA_DIR", str(DATA))
+    os.environ.setdefault("SIGNEWTON_DATA_DIR", str(DATA))
     analyze = importlib.import_module("analyze")
 
     return list(getattr(analyze, loader)())

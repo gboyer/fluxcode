@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Garry Boyer
 """Opt-in verification tests against downloaded real-world public datasets.
 
-Skips cleanly when the dataset directory (FLUXCODE_DATA_DIR or
+Skips cleanly when the dataset directory (SIGNEWTON_DATA_DIR, FLUXCODE_DATA_DIR, or
 experimental/public_datasets/data/) is absent or empty, so default offline
 ``uv run pytest`` never fails or touches the network.
 

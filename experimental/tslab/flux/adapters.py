@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""fluxcode (the package at the repo root) wrapped for the experiments: the block group codec adapter, the
+"""signewton.codec (the package at the repo root) wrapped for the experiments: the block group codec adapter, the
 B sweep over four versions (continuous and discretized data), and the noise-floor score used by the
-report. Single thread; µs per 1000-sample block, best of 3. A block group is one fluxcode block group per minute and
+report. Single thread; µs per 1000-sample block, best of 3. A block group is one signewton.codec block group per minute and
 decodes from its own bytes (header, per-block anchors, zstd frame); errors are % of the block's range.
 """
 
@@ -17,7 +17,7 @@ from tslab.common.datasets import DISCRETE, load, load_discrete
 
 
 class FluxCodec:
-    """fluxcode-<bits>[-f<f>]: a minute (blocks X[nb, n]) as one real fluxcode block group, nothing added.
+    """signewton-<bits>[-f<f>]: a minute (blocks X[nb, n]) as one real signewton.codec block group, nothing added.
     Quantize on a power-of-two step (a decimal 10^p grid if the data sits on one), delta order
     0/1/2/3 by variance, residuals mod 2^16 -> zigzag -> 16 bit planes or 2 byte planes (whichever
     Params.effort decides) -> zstd; with f, the step
@@ -26,8 +26,8 @@ class FluxCodec:
     def __init__(self, bits=16, noise_f=None, params=None, effort=signewton.codec.DEFAULT_EFFORT):
         self.params = params or Params(max_quantize_bits=bits, noise_floor_sigma=noise_f or 0)
         self.effort = effort
-        self.name = f"fluxcode-{bits}" + (f"-f{noise_f:g}" if noise_f else "")
-        self.label = (f"fluxcode, B = {bits}: power-of-two or decimal step, delta order 0/1/2/3, bit or byte planes, zstd"
+        self.name = f"signewton-{bits}" + (f"-f{noise_f:g}" if noise_f else "")
+        self.label = (f"signewton.codec, B = {bits}: power-of-two or decimal step, delta order 0/1/2/3, bit or byte planes, zstd"
                       + (f", noise floor f = {noise_f:g}" if noise_f else ""))
 
     def group(self, X):

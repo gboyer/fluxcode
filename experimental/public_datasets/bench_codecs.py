@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""Benchmark fluxcode and competing codecs on a curated real-world public dataset suite.
+"""Benchmark signewton.codec and competing codecs on a curated real-world public dataset suite.
 
 Writes experimental/public_datasets/codec_results.json for make_public_report.py to render
 the real-world size-vs-error scatterplots (public-scatter.svg and public-rd.svg).
 
-    FLUXCODE_DATA_DIR=... cd experimental && uv run python public_datasets/bench_codecs.py
+    SIGNEWTON_DATA_DIR=... cd experimental && uv run python public_datasets/bench_codecs.py
 """
 
 from __future__ import annotations
@@ -178,7 +178,7 @@ def main() -> None:
         for fam, c in codecs:
             r = eval_codec(c, X)
             r["family"] = fam if c.name in ("raw-zstd", "bshuf-zstd") else family(c)
-            cname = "fluxcode-bin-nf0" if c.name == "fluxcode-16" else ("fluxcode-default" if c.name == "fluxcode-16-f0.25" else c.name)
+            cname = "signewton-bin-nf0" if c.name == "signewton-16" else ("signewton-default" if c.name == "signewton-16-f0.25" else c.name)
             codec_stats[cname] = r
         curve_stats = []
         for b, c in curve_codecs:
@@ -192,7 +192,7 @@ def main() -> None:
             "blocks": int(X.shape[0]),
             "samples": int(X.size),
             "codecs": codec_stats,
-            "fluxcode_curve": curve_stats,
+            "signewton_curve": curve_stats,
         })
 
     payload = {

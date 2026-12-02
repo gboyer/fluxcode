@@ -7,7 +7,7 @@ import numpy as np
 
 FAMILIES = ("classic", "constwidth", "entropy", "flux")
 FAMILY_NAMES = {"classic": "classic", "constwidth": "constant width", "entropy": "entropy",
-                "flux": "signewton.codec"}
+                "flux": "signewton"}
 FAMILY_MARKERS = {"classic": "o", "constwidth": "s", "entropy": "^", "flux": "D"}
 _CMAPS = {"classic": "Blues", "constwidth": "Oranges", "entropy": "Greens", "flux": "Purples"}
 
@@ -36,12 +36,12 @@ def nominal_bits(codec):
         return NOMINAL_BITS[n]
     if n.startswith("ratectl-"):
         return 4
-    last = n.split("-")  # cw4-delta1-..., delta0123-zstd-10, fluxcode-16-f0.25, cw-delta1-tree-7
+    last = n.split("-")  # cw4-delta1-..., delta0123-zstd-10, signewton-16-f0.25, cw-delta1-tree-7
     if n.startswith("cw") and last[0] != "cw":
         return int(last[0][2:])
     if n.startswith("cw-delta1-tree-"):
         return int(last[-1]) + 1
-    if n.startswith("fluxcode-"):
+    if n.startswith("signewton-"):
         return int(last[1]) + 0.01 * float(last[2][1:]) if len(last) > 2 else int(last[1])
     return int(last[-1])  # delta0123-zstd-8, delta12-zstd-8, ...
 

@@ -13,7 +13,7 @@ mixtures of temperature, pressure, flow, vibration, status and other sensors, an
 loss (up to ~4% on strongly bimodal few-channel rigs) against storing a few very unlike channels
 separately.
 
-Tagged groups are part of the Rust codec (`fluxcode-core`), so they're usable from any language
+Tagged groups are part of the Rust codec (`signewton-codec`), so they're usable from any language
 without Python; the Python package exposes them, and the Python reference decoder reads them.
 
 ## Wire format
@@ -117,7 +117,7 @@ Effort 4 results against **flushed** separate groups + raw tags (`bench/MULTISER
 
 ## API
 
-Rust (`fluxcode-core`):
+Rust (`signewton-codec`):
 
 - `encode_tagged_group(series: &[TaggedSeries], time_unit, time_error, params, …, order)` →
   `EncodedTaggedGroup { group: EncodedGroup, series_order }`, with
@@ -129,7 +129,7 @@ Rust (`fluxcode-core`):
 - `decode_group` returns `DecodedGroup { …, series: Option<SeriesTable> }`
   (`SeriesTable { tags, block_counts }`); `ParsedGroup` carries it too.
 
-Python (`fluxcode`):
+Python (`signewton.codec`):
 
 - `encode_tagged(series: Mapping[str, SeriesInput], params=Params(), *,
   block_sizing=TimeBlockSizing(), time_unit=None, effort=4, order="shape") -> EncodedGroup`, with

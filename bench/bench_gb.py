@@ -86,7 +86,7 @@ def main():
     n_sig = minutes * MINUTE
     total_bytes = 8 * n_sig * len(SIGNALS)
     print(
-        f"# fluxcode gigabyte benchmark\n\n{machine()}\n\n{len(SIGNALS)} signal types x {minutes} minutes "
+        f"# signewton.codec gigabyte benchmark\n\n{machine()}\n\n{len(SIGNALS)} signal types x {minutes} minutes "
         f"= {total_bytes / 2**30:.2f} GiB of float64 ({total_bytes // 8000:,} blocks); best of {a.reps}.\n"
     )
 

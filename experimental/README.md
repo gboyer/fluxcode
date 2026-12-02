@@ -1,16 +1,16 @@
-# fluxcode research: lossy codecs for 1 kHz time series
+# signewton research: lossy codecs for 1 kHz time series
 
-This directory is the investigation that led to [fluxcode](../README.md): dozens of codec variants
+This directory is the investigation that led to [signewton](../README.md): dozens of codec variants
 for float64 time series in 1000-sample blocks, the benchmarks that compared them, and the report
 that explains the design. **The findings are in [REPORT.md](REPORT.md).** The original request and
 the design prompts are in [notes/](notes/).
 
 - **Synthetic comparison + real-world public datasets.** The original codec comparison in
   [REPORT.md](REPORT.md) uses synthetic signals (`tslab/common/datasets.py`). Since then,
-  [public_datasets/](public_datasets/README.md) validates `fluxcode` across 14 real-world public
+  [public_datasets/](public_datasets/README.md) validates `signewton.codec` across 14 real-world public
   dataset families (94 series, ~29.2M float64 samples), rendered in `report/public.html`.
 - **Not maintained and not a library.** The code is kept so the report can be reproduced. It isn't
-  covered by CI, and its APIs may change or break without notice. Use the `fluxcode` package for
+  covered by CI, and its APIs may change or break without notice. Use the `signewton` package for
   anything real.
 - **License:** MIT, like the rest of the repository ([LICENSE](../LICENSE)).
 
@@ -18,7 +18,7 @@ the design prompts are in [notes/](notes/).
 
 ```sh
 cd experimental
-uv sync          # Python 3.11 (pinned in .python-version); fluxcode comes from .. as an editable path dependency
+uv sync          # Python 3.11 (pinned in .python-version); signewton comes from .. as an editable path dependency
 ```
 
 ## The codecs
@@ -49,9 +49,9 @@ last: `[cw<bits>-|quant<bits>-|ratectl-]<predictor>-<coder or step mapping>[-<va
 | `tslab/constwidth/delta_linear.py`, `delta_sqrt.py` | `cw8-delta1-linear`, `cw8-delta1-sqrt` | closed-loop delta1 at 8 bits per sample, uniform or √-scaled steps |
 | `tslab/constwidth/delta_bfp.py` | `cw8-delta1-bfp-e2`, `cw8-delta1-bfp-e4`, `cw6-…`, `cw4-…` | closed-loop delta1 with a block-floating-point exponent per 16-sample frame |
 | `tslab/constwidth/delta_tree.py` | `cw-delta1-tree-N` | delta1 with hierarchical block floating point over the deltas |
-| `tslab/flux/proto.py` | `fluxproto-B[-nfF]` | the fluxcode prototype: power-of-two step, decimal detection, byte/bit/nibble planes, noise floor |
-| `tslab/prune/signals.py`, `baselines.py`, `rules.py` | — | fluxprune's experiments: slow signals (1 s scans, a day each; the offset and periodic sets, per-signal max_error), the methods it is compared with (top-down, optimal DP, swinging door, LTTB, min/max buckets, even spacing), and the stopping rules |
-| `tslab/flux/adapters.py` | `fluxcode-B[-fF]` | the real fluxcode package as a block group codec, and its sweeps |
+| `tslab/flux/proto.py` | `fluxproto-B[-nfF]` | the `signewton.codec` prototype: power-of-two step, decimal detection, byte/bit/nibble planes, noise floor |
+| `tslab/prune/signals.py`, `baselines.py`, `rules.py` | — | `signewton.prune` experiments: slow signals (1 s scans, a day each; the offset and periodic sets, per-signal max_error), the methods it is compared with (top-down, optimal DP, swinging door, LTTB, min/max buckets, even spacing), and the stopping rules |
+| `tslab/flux/adapters.py` | `signewton-B[-fF]` | the real `signewton.codec` package as a block group codec, and its sweeps |
 
 ## The report
 
@@ -75,19 +75,19 @@ uv run python make_public_report.py # report/public.html and its SVGs    (<1 s, 
 - **size vs error**: one scatter of all codecs with a band for the lossless ones, then per-dataset panels;
 - **per-dataset sections**: a table per dataset, and a three-panel SVG of one chosen second (the original,
   the decoded traces of representative codecs, their errors; zoomed where `KIND_INFO` defines a window);
-- **parameter sweeps**: the fluxcode B sweep, the noise-floor sweep and the DPCM sweep;
+- **parameter sweeps**: the `signewton.codec` B sweep, the noise-floor sweep and the DPCM sweep;
 - **design notes**.
 
 Charts are SVG, and the build fails if a chart has no data. Each script deletes its own earlier outputs
 in `report/` before writing. `make_rate_report.py` runs the rate-control experiment of REPORT.md §6 on
 "regime" minutes and writes `report/rate.html` in the same style. `make_time_report.py` writes
-`report/time.html`: only fluxcode's time axis (docs/SPEC.md §3), i.e. what exact timestamps cost for the
+`report/time.html`: only `signewton.codec`'s time axis (docs/SPEC.md §3), i.e. what exact timestamps cost for the
 common clock shapes (a perfect grid, a grid with a few gaps, a noisy clock) and some harder ones; its
-timings need a quiet machine. `make_sdt_report.py` writes `report/sdt.html`: fluxcode on what a
+timings need a quiet machine. `make_sdt_report.py` writes `report/sdt.html`: `signewton.codec` on what a
 swinging-door (SDT) historian archives, one block group per tag-day with exact timestamps (`tslab/common/historian.py`): size
 per archived point against zstd and Gorilla, error against the archived points and the scans, a B sweep, block layouts,
 resampled exports, and SDT against storing every scan. `make_prune_report.py` writes `report/prune.html`: the
-[fluxprune](../fluxprune/README.md) prepass (keep the points that matter for linear interpolation) on 12 slow signals
+[signewton.prune](../signewton/prune/README.md) prepass (keep the points that matter for linear interpolation) on 12 slow signals
 in 1 h blocks (`tslab/prune/`): its ranking against the optimum, Visvalingam-Whyatt, swinging door, LTTB and others at the same count,
 eight rules for how many points to keep, their stability under sampling rate and block length, what errors should be
 relative to (range, largest |value|, a known span; six more signals with small variations on a large offset), the
@@ -110,7 +110,7 @@ Each answers one question from the report. Runtimes are on an Apple M3, one thre
 | `bench/fluxproto_plane_models.py` | Would per-plane probability models beat zstd? (§11) | ~2 s |
 | `bench/fluxproto_raw_planes.py` | Should near-random planes bypass zstd? (§11) | ~1.5 s |
 | `bench/fluxproto_relative_sign.py` | Does a relative-sign zigzag help? (§11) | ~1 s |
-| `bench/fluxcode_sweep.py` | The same sweep on the fluxcode package (§11) | ~7 s |
+| `bench/fluxcode_sweep.py` | The same sweep on the `signewton.codec` package (§11) | ~7 s |
 
 Run one with `uv run python -m bench.<name>` from this directory.
 

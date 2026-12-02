@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>fluxcode &amp; fluxprune</title><style>
+<html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>signewton</title><style>
 :root{--bg:#fff;--fg:#1a1a1a;--muted:#666;--line:#ddd;--surface:#f7f7f8;--surface-hover:#eeeef0;--accent:#2a5bd7;--accent-bg:#eaf0ff;--hl:#dcefdc;--l1:#e8f3e8;--l2:#fff3cc;--l3:#ffe0cc;--l4:#ffcccc}
 @media (prefers-color-scheme:dark){:root{--bg:#161616;--fg:#e8e8e8;--muted:#999;--line:#333;--surface:#202022;--surface-hover:#2a2a2e;--accent:#7aa2ff;--accent-bg:#1c2740;--hl:#254025;--l1:#1f2e1f;--l2:#3a3418;--l3:#40291a;--l4:#452020}}
 *{box-sizing:border-box}
@@ -54,21 +54,21 @@ blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--line);colo
 hr{border:0;border-top:1px solid var(--line);margin:24px 0}
 .muted{color:var(--muted)}
 </style></head><body>
-<header class='site-header'><a class='brand' href='index.html'>fluxcode</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html' class='active'>Overview</a><a href='public.html'>Benchmarks</a><a href='time.html'>Timestamps</a><a href='series.html'>Multi-Series</a><a href='prune.html'>Fluxprune</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
-<h1>fluxcode &amp; fluxprune</h1>
+<header class='site-header'><a class='brand' href='index.html'>signewton</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html' class='active'>Overview</a><a href='public.html'>Benchmarks</a><a href='time.html'>Timestamps</a><a href='series.html'>Multi-Series</a><a href='prune.html'>Prune</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
+<h1>signewton</h1>
 <p>This repository contains two complementary tools for scientific and engineering time series:
-<b><code>fluxcode</code></b> for storage compression and <b><code>fluxprune</code></b> for volume reduction. You can use
+<b><code>signewton.codec</code></b> for storage compression and <b><code>signewton.prune</code></b> for volume reduction. You can use
 either one on its own, or chain them together—pruning a high-volume series first and then packing the remaining
-<code>(time, value)</code> points with <code>fluxcode</code>.</p>
+<code>(time, value)</code> points with <code>signewton.codec</code>.</p>
 <div class='two-col'>
   <div class='pillar'>
-    <h3><code>fluxcode</code> — reduce storage with minimal loss</h3>
+    <h3><code>signewton.codec</code> — reduce storage with minimal loss</h3>
     <p>Packs <code>float64</code> values and optional exact <code>int64</code> timestamps into self-describing block
     groups. Every sample is preserved within a strict error bound, exact binary, decimal, and rational/ADC grids decode
     bit-for-bit, and decoding runs at multi-GB/s on a single core.</p>
   </div>
   <div class='pillar'>
-    <h3><code>fluxprune</code> — reduce data volume itself</h3>
+    <h3><code>signewton.prune</code> — reduce data volume itself</h3>
     <p>A pre-pass downsampler that drops redundant points and keeps the subset that carries a series' shape for linear
     interpolation. Fewer stored points means faster scans, plots, and downstream analytics.</p>
   </div>
@@ -78,7 +78,7 @@ either one on its own, or chain them together—pruning a high-volume series fir
 <a class='card' href='public.html'>
   <span class='tag'>Value compression</span>
   <h3>Benchmarks</h3>
-  <p>Real-world size-vs-error scatterplots comparing <code>fluxcode</code> against competing codecs on public datasets,
+  <p>Real-world size-vs-error scatterplots comparing <code>signewton.codec</code> against competing codecs on public datasets,
   plus hidden ADC/rational grid recovery and throughput across 14 dataset families (~29M samples).</p>
 </a>
 <a class='card' href='time.html'>
@@ -91,31 +91,31 @@ either one on its own, or chain them together—pruning a high-volume series fir
   <span class='tag'>Multi-series packing</span>
   <h3>Multi-Series</h3>
   <p>Packing tens to thousands of tagged sensors (temperature, pressure, flow, vibration, status) into a single
-  <code>fluxcode</code> block group with shape-based ordering, gated flushes, and lazy per-tag decoding.</p>
+  <code>signewton.codec</code> block group with shape-based ordering, gated flushes, and lazy per-tag decoding.</p>
 </a>
 <a class='card' href='prune.html'>
   <span class='tag'>Cardinality reduction</span>
-  <h3>Fluxprune</h3>
+  <h3>Prune</h3>
   <p>Point-selection quality, stopping rules, noise floor, and speed compared against optimal DP, swinging-door
   trending, Visvalingam-Whyatt, and LTTB.</p>
 </a>
 <a class='card' href='spec.html'>
   <span class='tag'>Reference</span>
   <h3>Format Specification</h3>
-  <p>The normative binary layout and design rationale for <code>fluxcode</code> block groups
+  <p>The normative binary layout and design rationale for <code>signewton.codec</code> block groups
   (<code>docs/SPEC.md</code>).</p>
 </a>
 <a class='card' href='experiments.html'>
   <span class='tag'>Deep dives</span>
   <h3>Experiments &amp; Case Studies</h3>
   <p>Synthetic and edge-case codec stress tests, a swinging-door historian (SDT) case study showing how pruning and
-  <code>fluxcode</code> interact, and rate-control experiments.</p>
+  <code>signewton.codec</code> interact, and rate-control experiments.</p>
 </a>
 </div><h2 id='size-vs-error'>Size vs. error on real-world data</h2>
 <figure class='figure-card'>
   <a href='public.html#scatter'><img src='public-scatter.svg' alt='Real-world mean bits per sample vs mean RMSE across codecs'></a>
   <figcaption>Equal-weighted mean bits per sample vs. mean RMSE across 9 diverse public datasets (vibration, ECG, PPG,
-  seismic, hydraulic PLC, smart meters, weather, and trades). The purple curve sweeps <code>fluxcode</code> from B = 6
+  seismic, hydraulic PLC, smart meters, weather, and trades). The purple curve sweeps <code>signewton.codec</code> from B = 6
   to 16; the dark diamond marks default settings (~5.0 bits/sample, ~0.003% mean RMSE).
   <a href='public.html#scatter'>View full benchmarks &rarr;</a></figcaption>
 </figure>
@@ -126,17 +126,17 @@ either one on its own, or chain them together—pruning a high-volume series fir
   against raw zstd and byte-shuffled zstd.
   <a href='public.html#summary'>View all 14 families &rarr;</a></figcaption>
 </figure>
-<h2 id='fluxprune-overview'>Fluxprune: Linear-piecewise cardinality reduction</h2>
+<h2 id='prune-overview'>Prune: Linear-piecewise cardinality reduction</h2>
 <figure class='figure-card'>
-  <a href='prune.html#curves'><img src='prune-curves.svg' alt='Fluxprune error vs percentage of points kept'></a>
+  <a href='prune.html#curves'><img src='prune-curves.svg' alt='Prune error vs percentage of points kept'></a>
   <figcaption>Reconstruction RMSE vs. percentage of points kept across 12 industrial and synthetic signals (1 h of 1 s
   scans), with diagonal <code>error_per_point</code> (θ) stopping lines for default and coarse settings. Default
   settings retain ~2–4% of points while staying within 4–6% of the global DP optimum.
-  <a href='prune.html'>View fluxprune results &rarr;</a></figcaption>
+  <a href='prune.html'>View prune results &rarr;</a></figcaption>
 </figure>
 <h2 id='docs'>Source &amp; documentation</h2>
 <ul>
-  <li><a href='https://github.com/gboyer/fluxcode'>GitHub repository</a> — Python packages (<code>fluxcode</code>, <code>fluxprune</code>), Rust codec (<code>fluxcode-core</code> / <code>fluxcode-rs</code>), and test suite.</li>
+  <li><a href='https://github.com/gboyer/fluxcode'>GitHub repository</a> — Python package (<code>signewton</code>: <code>signewton.codec</code>, <code>signewton.prune</code>), Rust codec (<code>signewton-codec</code> / <code>signewton-rs</code>), and test suite.</li>
   <li><a href='spec.html'>Format specification</a> (<code>docs/SPEC.md</code>) — normative binary layout and design rationale.</li>
   <li><a href='https://github.com/gboyer/fluxcode/blob/main/docs/ENCODER.md'>Encoder design</a> (<code>docs/ENCODER.md</code>) — grid detection, noise floor, and predictor selection.</li>
   <li><a href='https://github.com/gboyer/fluxcode/blob/main/docs/TUNING.md'>Tuning guide</a> (<code>docs/TUNING.md</code>) — choosing <code>effort</code>, <code>noise_floor_sigma</code>, <code>time_error</code>, and grid modes.</li>

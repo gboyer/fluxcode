@@ -8,7 +8,7 @@ Run once:
 Verify already-downloaded files against SHA-256 checksums without downloading:
     uv run python experimental/public_datasets/download.py --verify
 
-Set FLUXCODE_DATA_DIR to store datasets outside experimental/public_datasets/data/.
+Set SIGNEWTON_DATA_DIR (or FLUXCODE_DATA_DIR) to store datasets outside experimental/public_datasets/data/.
 Already-downloaded files are skipped unless --force is passed.
 """
 
@@ -124,7 +124,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--force", action="store_true", help="Re-download and re-extract existing files.")
     ap.add_argument("--verify", action="store_true", help="Verify SHA-256 checksums of downloaded files without downloading.")
-    ap.add_argument("--data-dir", type=Path, default=None, help="Override data directory (default: FLUXCODE_DATA_DIR or data/).")
+    ap.add_argument("--data-dir", type=Path, default=None, help="Override data directory (default: SIGNEWTON_DATA_DIR or data/).")
     args = ap.parse_args()
 
     manifest = load_manifest()

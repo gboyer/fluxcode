@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""Timestamp compression in fluxcode's time axis (docs/SPEC.md §3) -> report/time.html.
+"""Timestamp compression in signewton.codec's time axis (docs/SPEC.md §3) -> report/time.html.
 
     uv run python make_time_report.py [--reps 30]
 
@@ -31,7 +31,7 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "tests"), str(REPO / "bench")]
 
-import _fresh_numba_cache  # noqa: E402, F401  (before fluxcode: a cache keyed on its sources)
+import _fresh_numba_cache  # noqa: E402, F401  (before signewton.codec: a cache keyed on its sources)
 import signewton.codec  # noqa: E402
 from _signals import CLOCKS, MINUTE, clock_minute, minute  # noqa: E402
 from signewton.codec import _format, _reference_decoder  # noqa: E402
@@ -307,7 +307,7 @@ def write_report(examples, others, sweep, rounded, rounding_sweep, ts_rows, plai
     noisy_rounded = next(rows for label, rows in rounded if label == SHAPE_LABELS["noisy"])
     grid_bytes = examples[0][2]["bytes"]
     intro = f"""<p>Storing 64-bit timestamps alongside sensor values (64 bits/sample raw) can easily cost more than
-the values themselves—especially on jittered host clocks. <code>fluxcode</code>'s time axis
+the values themselves—especially on jittered host clocks. <code>signewton.codec</code>'s time axis
 (<a href="spec.html#3-time-axis">SPEC §3</a>) compresses regular and gapped clocks to <b>&lt;0.03 bits/sample</b>
 ({grid_bytes} bytes for 60,000 samples). When minor clock jitter is just acquisition noise rather than signal, we
 recommend setting <b><code>Params(time_error=0.05)</code></b> (5% of the sample interval): it snaps typical jittered
@@ -472,7 +472,7 @@ to just a few bytes.</li>
         f"{label.split(',')[0]}: {cell(label, 0.0):,} → {cell(label, 0.05):,} bytes at 0.05 and {cell(label, 0.1):,} at 0.1"
         for label in lattice_labels)
     h.append(f"""<h2 id="rounding">Deep dive: Params.time_error</h2>
-<p>When timestamp jitter is just measurement noise, <code>Params(time_error=e)</code> allows fluxcode to round
+<p>When timestamp jitter is just measurement noise, <code>Params(time_error=e)</code> allows signewton.codec to round
 timestamps (<i>e</i> ranges from 0 to 0.5, with 0 keeping them exact). Each block gets a coarse, consistent step where
 at least 95% of timestamps stay within <i>e</i> of their own adjacent interval and no timestamp moves more than <i>e</i>
 of the block's mean interval. Sample values are left untouched and the wire format stays identical, so the decoder simply
@@ -531,7 +531,7 @@ interpolation or resampling, and per-block phases), see
               ("harder", "Harder shapes", []),
               ("how", "How timestamps are stored", []),
               ("rounding", "Deep dive: Params.time_error", [])])
-    (OUT / "time.html").write_text(shell("fluxcode timestamps: the time axis", intro, toc, "\n".join(h), active="time"))
+    (OUT / "time.html").write_text(shell("signewton.codec timestamps: the time axis", intro, toc, "\n".join(h), active="time"))
     print(f"wrote {OUT / 'time.html'}")
 
 

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Garry Boyer
 """Known breaks of the fixed-point guarantee (ENCODER.md §6: "decode(encode(y)) = y for any
 decoded y"), found by the guarantee checks added to the Rust property test and libFuzzer target
-(rust/crates/fluxcode-core/tests/common/guarantees.rs).
+(rust/crates/signewton-codec/tests/common/guarantees.rs).
 
 Each case is the smallest ordinary-looking input found for one family; the open ones are strict
 xfails, so fixing the encoder turns them into failures to delete the marker (and to drop the

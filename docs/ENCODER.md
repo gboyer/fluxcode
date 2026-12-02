@@ -15,7 +15,7 @@ How the `signewton.codec` package encodes. The format it writes is specified in 
 - **Related:**
   - speed and implementation notes: [PERFORMANCE.md](PERFORMANCE.md);
   - measured noise-floor behaviour, and what to check on your data: [TUNING.md](TUNING.md);
-  - the experiments behind the design: [REPORT.md §11](../experimental/REPORT.md#11-power-of-two-quantization-the-signewton.codec-design).
+  - the experiments behind the design: [REPORT.md §11](../experimental/REPORT.md#11-power-of-two-quantization-the-signewton-design).
 
 ## 1. Parameters
 
@@ -609,7 +609,7 @@ sensitive to jitter, and a jittered clock's slope must cancel.
   - A merged block can also cross 128 samples, which switches the noise floor on or off between
     updates, with the same two cases.
 - **The gate is per block and all-or-nothing.** Per-sample variants (full precision kept at
-  spikes) cost 20–35% more for an error already below the noise on the spike ([REPORT.md §11](../experimental/REPORT.md#11-power-of-two-quantization-the-signewton.codec-design)).
+  spikes) cost 20–35% more for an error already below the noise on the spike ([REPORT.md §11](../experimental/REPORT.md#11-power-of-two-quantization-the-signewton-design)).
 
 ### 5.3 Decimal detection
 

@@ -107,14 +107,14 @@
           "maxerr_worst_pct": 0.09784735812134135,
           "family": "entropy"
         },
-        "fluxcode-default": {
+        "signewton-default": {
           "bps": 9.670666666666667,
           "rmse_med_pct": 1.5555154375940264e-15,
           "rmse_worst_pct": 0.04114468041120405,
           "maxerr_worst_pct": 0.07051643027742793,
           "family": "flux"
         },
-        "fluxcode-bin-nf0": {
+        "signewton-bin-nf0": {
           "bps": 14.3692,
           "rmse_med_pct": 0.0005679503919753461,
           "rmse_worst_pct": 0.0006477684596461295,
@@ -122,7 +122,7 @@
           "family": "flux"
         }
       },
-      "fluxcode_curve": [
+      "signewton_curve": [
         {
           "bps": 4.249733333333333,
           "rmse_med_pct": 0.5777259101992978,
@@ -265,14 +265,14 @@
           "maxerr_worst_pct": 0.02442598925256584,
           "family": "entropy"
         },
-        "fluxcode-default": {
+        "signewton-default": {
           "bps": 4.268133333333333,
           "rmse_med_pct": 0.0,
           "rmse_worst_pct": 0.0,
           "maxerr_worst_pct": 0.0,
           "family": "flux"
         },
-        "fluxcode-bin-nf0": {
+        "signewton-bin-nf0": {
           "bps": 9.956533333333333,
           "rmse_med_pct": 0.0005559291107295225,
           "rmse_worst_pct": 0.0006099305631104758,
@@ -280,7 +280,7 @@
           "family": "flux"
         }
       },
-      "fluxcode_curve": [
+      "signewton_curve": [
         {
           "bps": 1.9090666666666667,
           "rmse_med_pct": 0.5692714093868655,
@@ -423,14 +423,14 @@
           "maxerr_worst_pct": 0.012210012210025115,
           "family": "entropy"
         },
-        "fluxcode-default": {
+        "signewton-default": {
           "bps": 4.265333333333333,
           "rmse_med_pct": 0.008435496512136625,
           "rmse_worst_pct": 0.009844336414922215,
           "maxerr_worst_pct": 0.015535086317154358,
           "family": "flux"
         },
-        "fluxcode-bin-nf0": {
+        "signewton-bin-nf0": {
           "bps": 7.528933333333334,
           "rmse_med_pct": 0.00040170373389157837,
           "rmse_worst_pct": 0.0009473807619668586,
@@ -438,7 +438,7 @@
           "family": "flux"
         }
       },
-      "fluxcode_curve": [
+      "signewton_curve": [
         {
           "bps": 1.7805333333333333,
           "rmse_med_pct": 0.4702055249807332,
@@ -581,14 +581,14 @@
           "maxerr_worst_pct": 0.012210012210016934,
           "family": "entropy"
         },
-        "fluxcode-default": {
+        "signewton-default": {
           "bps": 6.1104,
           "rmse_med_pct": 0.0031345698158124933,
           "rmse_worst_pct": 0.01336108604121872,
           "maxerr_worst_pct": 0.022448859798783055,
           "family": "flux"
         },
-        "fluxcode-bin-nf0": {
+        "signewton-bin-nf0": {
           "bps": 7.819333333333334,
           "rmse_med_pct": 0.0006214366710142377,
           "rmse_worst_pct": 0.0008842095899704593,
@@ -596,7 +596,7 @@
           "family": "flux"
         }
       },
-      "fluxcode_curve": [
+      "signewton_curve": [
         {
           "bps": 0.8146666666666667,
           "rmse_med_pct": 0.6249008949563104,
@@ -739,14 +739,14 @@
           "maxerr_worst_pct": 0.19607843137507008,
           "family": "entropy"
         },
-        "fluxcode-default": {
+        "signewton-default": {
           "bps": 5.218666666666667,
           "rmse_med_pct": 0.0,
           "rmse_worst_pct": 0.038234350221855624,
           "maxerr_worst_pct": 0.06654835847376389,
           "family": "flux"
         },
-        "fluxcode-bin-nf0": {
+        "signewton-bin-nf0": {
           "bps": 10.5676,
           "rmse_med_pct": 0.0006570785250102726,
           "rmse_worst_pct": 0.0007785128332659259,
@@ -754,7 +754,7 @@
           "family": "flux"
         }
       },
-      "fluxcode_curve": [
+      "signewton_curve": [
         {
           "bps": 1.8164,
           "rmse_med_pct": 0.6646705070299301,
@@ -897,14 +897,14 @@
           "maxerr_worst_pct": 0.19607843137254832,
           "family": "entropy"
         },
-        "fluxcode-default": {
+        "signewton-default": {
           "bps": 6.383333333333334,
           "rmse_med_pct": 0.017922606883465354,
           "rmse_worst_pct": 0.24942302225564356,
           "maxerr_worst_pct": 0.4382244840260128,
           "family": "flux"
         },
-        "fluxcode-bin-nf0": {
+        "signewton-bin-nf0": {
           "bps": 11.021066666666666,
           "rmse_med_pct": 0.0006032308864653167,
           "rmse_worst_pct": 0.0008946822823233378,
@@ -912,7 +912,7 @@
           "family": "flux"
         }
       },
-      "fluxcode_curve": [
+      "signewton_curve": [
         {
           "bps": 2.404933333333333,
           "rmse_med_pct": 0.6173774411851317,
@@ -1055,14 +1055,14 @@
           "maxerr_worst_pct": 0.012210012210351248,
           "family": "entropy"
         },
-        "fluxcode-default": {
+        "signewton-default": {
           "bps": 1.0155789473684211,
           "rmse_med_pct": 1.1770436657715366e-12,
           "rmse_worst_pct": 3.0981567961901042e-12,
           "maxerr_worst_pct": 5.167583532800711e-12,
           "family": "flux"
         },
-        "fluxcode-bin-nf0": {
+        "signewton-bin-nf0": {
           "bps": 3.046315789473684,
           "rmse_med_pct": 0.0005540224939357596,
           "rmse_worst_pct": 0.000856525523138557,
@@ -1070,7 +1070,7 @@
           "family": "flux"
         }
       },
-      "fluxcode_curve": [
+      "signewton_curve": [
         {
           "bps": 0.8471578947368421,
           "rmse_med_pct": 0.575235614482814,
@@ -1213,14 +1213,14 @@
           "maxerr_worst_pct": 0.09784277314839386,
           "family": "entropy"
         },
-        "fluxcode-default": {
+        "signewton-default": {
           "bps": 5.032,
           "rmse_med_pct": 1.952798952830142e-06,
           "rmse_worst_pct": 2.9948145525386998e-06,
           "maxerr_worst_pct": 7.3359558832583305e-06,
           "family": "flux"
         },
-        "fluxcode-bin-nf0": {
+        "signewton-bin-nf0": {
           "bps": 9.971,
           "rmse_med_pct": 0.0005410086555530852,
           "rmse_worst_pct": 0.0008573353158623051,
@@ -1228,7 +1228,7 @@
           "family": "flux"
         }
       },
-      "fluxcode_curve": [
+      "signewton_curve": [
         {
           "bps": 3.492,
           "rmse_med_pct": 0.5554986947670887,
@@ -1371,14 +1371,14 @@
           "maxerr_worst_pct": 0.04851909725198588,
           "family": "entropy"
         },
-        "fluxcode-default": {
+        "signewton-default": {
           "bps": 3.1148,
           "rmse_med_pct": 0.0,
           "rmse_worst_pct": 0.0,
           "maxerr_worst_pct": 0.0,
           "family": "flux"
         },
-        "fluxcode-bin-nf0": {
+        "signewton-bin-nf0": {
           "bps": 4.783066666666667,
           "rmse_med_pct": 0.0006077618314756063,
           "rmse_worst_pct": 0.0008161466838256241,
@@ -1386,7 +1386,7 @@
           "family": "flux"
         }
       },
-      "fluxcode_curve": [
+      "signewton_curve": [
         {
           "bps": 0.5816,
           "rmse_med_pct": 0.5914816859730281,

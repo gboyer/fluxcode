@@ -573,7 +573,7 @@ def main():
     gb = 8 * samples / 1e9
     n_nan = len(wl.nan_spans)
     nan_samples = sum(e - s for sp in wl.nan_spans.values() for s, e in sp)
-    print(f"# fluxcode day-scale stress test\n\n{machine()}\n")
+    print(f"# signewton.codec day-scale stress test\n\n{machine()}\n")
     print(
         f"data `{a.data}`: {wl.tags} tags x {wl.groups} block groups x {BLOCKS} x {BLOCK} = {samples / 1e9:.2f}e9 samples "
         f"({gb:.1f} GB float64); {a.workers} {a.mode}; pool {a.pool} block groups/kind"
