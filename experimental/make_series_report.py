@@ -17,7 +17,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from tslab.report.page import clean_outputs, collapsible_table, save_fig, shell
+from tslab.report.page import clean_outputs, code_snippet, collapsible_table, save_fig, shell
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -341,13 +341,16 @@ zstd frame overhead, and decode setup cost—especially for sparse status, alarm
 <code>signewton.codec.encode_tagged(...)</code> packs tens to thousands of tagged series into a single self-describing block
 group, cutting storage by <b>5–6%</b> on 300 dense plant tags and <b>71%</b> on 1,000 sparse tags while decoding
 <b>{p1h_speed:.2f}–{sp_speed:.2f}× faster</b> with lazy per-tag lookup via <code>.series()</code>.</p>
-<pre><code>enc = signewton.codec.encode_tagged({{
-    "PLANT1.U3.TI-101A.PV": signewton.codec.SeriesInput(temp, times=t_temp),
-    "PLANT1.U3.PIC-204B.SP": signewton.codec.SeriesInput(press, times=t_press),
-}})
-temp_view = signewton.codec.decode_group(enc.payload).series()["PLANT1.U3.TI-101A.PV"]</code></pre>
-<p class='muted'>You can also tag a single series with <code>tag=...</code> on <code>encode_group</code>,
-<code>encode_blocks</code>, and <code>encode_time_blocks</code>. Measured with the Rust codec
+{code_snippet("Quickstart: multi-series tagged block group", '''import signewton.codec as sc
+
+enc = sc.encode_tagged({
+    "PLANT1.U3.TI-101A.PV": sc.SeriesInput(temp, times=t_temp),
+    "PLANT1.U3.PIC-204B.SP": sc.SeriesInput(press, times=t_press),
+})
+temp_view = sc.decode_group(enc.payload).series()["PLANT1.U3.TI-101A.PV"]''')}
+<p class='muted'>For chaining <code>signewton.prune</code> into <code>encode_tagged</code> on slow telemetry, see
+<a href='pipeline.html'>All Together</a>. You can also tag a single series with <code>tag=...</code> on
+<code>encode_group</code>, <code>encode_blocks</code>, and <code>encode_time_blocks</code>. Measured with the Rust codec
 (<code>signewton-rs</code> release build) on Apple M3 (AC power) from
 <a href='https://github.com/gboyer/fluxcode/blob/main/bench/MULTISERIES_RESULTS.md'><code>bench/MULTISERIES_RESULTS.md</code></a>.
 Design rationale in <a href='https://github.com/gboyer/fluxcode/blob/main/docs/design/multi-series.md'><code>docs/design/multi-series.md</code></a>.</p>"""

@@ -12,7 +12,7 @@ import posixpath
 import re
 from pathlib import Path
 
-from tslab.report.page import shell
+from tslab.report.page import code_snippet, shell
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -298,49 +298,74 @@ cardinality benchmarks so you can dig into extreme behaviors and design history 
 
 
 def write_overview() -> None:
-    intro = """<p>This repository contains two complementary tools for scientific and engineering time series:
-<b><code>signewton.codec</code></b> for storage compression and <b><code>signewton.prune</code></b> for volume reduction. You can use
-either one on its own, or chain them together—pruning a high-volume series first and then packing the remaining
-<code>(time, value)</code> points with <code>signewton.codec</code>.</p>
-<div class='two-col'>
-  <div class='pillar'>
-    <h3><code>signewton.codec</code> — reduce storage with minimal loss</h3>
-    <p>Packs <code>float64</code> values and optional exact <code>int64</code> timestamps into self-describing block
-    groups. Every sample is preserved within a strict error bound, exact binary, decimal, and rational/ADC grids decode
-    bit-for-bit, and decoding runs at multi-GB/s on a single core.</p>
+    intro = f"""<p><code>signewton</code> provides two complementary tools for scientific and engineering time series:
+<b><code>signewton.codec</code></b> for fast, error-bounded storage compression and <b><code>signewton.prune</code></b>
+for linear-piecewise volume reduction. Use either one on its own, or chain them together—pruning a high-volume
+stream first and packing the surviving <code>(time, value)</code> vertices across many channels into a single
+<code>signewton.codec</code> block group.</p>
+<div class='kpi-grid'>
+  <div class='kpi'>
+    <div class='kpi-val'>~14× smaller</div>
+    <div class='kpi-label'>Float64 value compression</div>
+    <div class='kpi-sub'>~4.6 bits/sample across 14 public families (~29M samples); exact on ADC/decimal/rational grids</div>
   </div>
-  <div class='pillar'>
-    <h3><code>signewton.prune</code> — reduce data volume itself</h3>
-    <p>A pre-pass downsampler that drops redundant points and keeps the subset that carries a series' shape for linear
-    interpolation. Fewer stored points means faster scans, plots, and downstream analytics.</p>
+  <div class='kpi'>
+    <div class='kpi-val'>2.5–5.0 GB/s</div>
+    <div class='kpi-label'>Single-core decode speed</div>
+    <div class='kpi-sub'>Rust core (<code>signewton-rs</code>) with zero-copy block groups and lazy per-tag slicing</div>
   </div>
-</div>"""
+  <div class='kpi'>
+    <div class='kpi-val'>95–98% fewer pts</div>
+    <div class='kpi-label'>Linear-piecewise pruning</div>
+    <div class='kpi-sub'>Within 4–6% of global DP optimum; 1.3–2.5× lower RMSE than swinging door &amp; LTTB</div>
+  </div>
+  <div class='kpi'>
+    <div class='kpi-val'>60–400× total</div>
+    <div class='kpi-label'>Prune + multi-series codec</div>
+    <div class='kpi-sub'>0.3–2.0 bits per original sample on multi-channel PLC, smart-meter &amp; SCADA telemetry</div>
+  </div>
+</div>
+{code_snippet("Quickstart: compress values, timestamps, or prune first", '''import signewton.codec as sc, signewton.prune as sp
 
-    cards = """<h2 id='explore'>Four dimensions, plus spec &amp; experiments</h2>
+# Compress float64 values (+ optional timestamps) directly:
+payload = sc.encode_group(values, times=times, block_len=1000).payload
+decoded = sc.decode_group(payload)                    # .values, .times
+
+# Or prune slow/oversampled series first, then pack many tags together:
+p = sp.prune(times, values)                           # keeps ~2-4% of points
+bundle = sc.encode_tagged({"sensor_1": sc.SeriesInput(p.values, p.times)}).payload''')}"""
+
+    cards = """<h2 id='explore'>Explore signewton</h2>
 <div class='card-grid'>
-<a class='card' href='public.html'>
+<a class='card' href='values.html'>
   <span class='tag'>Value compression</span>
-  <h3>Benchmarks</h3>
-  <p>Real-world size-vs-error scatterplots comparing <code>signewton.codec</code> against competing codecs on public datasets,
-  plus hidden ADC/rational grid recovery and throughput across 14 dataset families (~29M samples).</p>
+  <h3>Values</h3>
+  <p>Zoomed-out &amp; zoomed-in quantization demos, real-world size-vs-error scatterplots, synthetic stress ratios,
+  hidden ADC/rational grid recovery, and throughput across 14 dataset families (~29M samples).</p>
 </a>
 <a class='card' href='time.html'>
   <span class='tag'>Time compression</span>
   <h3>Timestamps</h3>
-  <p>Real-world and synthetic clock benchmarks—regular grids, gapped clocks, jittered sensors, and irregular event
-  streams—comparing exact storage against recommended <code>time_error=0.05</code> rounding.</p>
-</a>
-<a class='card' href='series.html'>
-  <span class='tag'>Multi-series packing</span>
-  <h3>Multi-Series</h3>
-  <p>Packing tens to thousands of tagged sensors (temperature, pressure, flow, vibration, status) into a single
-  <code>signewton.codec</code> block group with shape-based ordering, gated flushes, and lazy per-tag decoding.</p>
+  <p>Watch real phone-clock and synthetic jitter collapse under <code>time_error=0.05</code> while irregular exchange
+  ticks stay exact, plus gap costs and bit-plane mechanics.</p>
 </a>
 <a class='card' href='prune.html'>
   <span class='tag'>Cardinality reduction</span>
   <h3>Prune</h3>
-  <p>Point-selection quality, stopping rules, noise floor, and speed compared against optimal DP, swinging-door
-  trending, Visvalingam-Whyatt, and LTTB.</p>
+  <p>Linear-piecewise point selection on public datasets, log-log error-vs-size curves with diagonal θ stopping lines,
+  noise floor, optimality against DP, and speed.</p>
+</a>
+<a class='card' href='series.html'>
+  <span class='tag'>Multi-series packing</span>
+  <h3>Multi-Series</h3>
+  <p>Packing tens to thousands of tagged sensors into a single block group with shape-based ordering, gated flushes,
+  and lazy per-tag decoding (up to −71% on sparse tags).</p>
+</a>
+<a class='card' href='pipeline.html'>
+  <span class='tag'>End-to-end pipeline</span>
+  <h3>All Together</h3>
+  <p>Chaining <code>signewton.prune</code> &rarr; multi-series <code>signewton.codec</code> on real multi-channel
+  datasets, decomposing prune vs. codec error, and when <em>not</em> to prune.</p>
 </a>
 <a class='card' href='spec.html'>
   <span class='tag'>Reference</span>
@@ -351,34 +376,58 @@ either one on its own, or chain them together—pruning a high-volume series fir
 <a class='card' href='experiments.html'>
   <span class='tag'>Deep dives</span>
   <h3>Experiments &amp; Case Studies</h3>
-  <p>Synthetic and edge-case codec stress tests, a swinging-door historian (SDT) case study showing how pruning and
-  <code>signewton.codec</code> interact, and rate-control experiments.</p>
+  <p>All 34 codecs on 12 synthetic stress signals, a swinging-door historian (SDT) case study, and rate-control
+  experiments.</p>
 </a>
 </div>"""
 
-    highlights = """<h2 id='size-vs-error'>Size vs. error on real-world data</h2>
+    highlights = """<h2 id='prune-overview'>Prune in action: linear-piecewise cardinality reduction</h2>
 <figure class='figure-card'>
-  <a href='public.html#scatter'><img src='public-scatter.svg' alt='Real-world mean bits per sample vs mean RMSE across codecs'></a>
-  <figcaption>Equal-weighted mean bits per sample vs. mean RMSE across 9 diverse public datasets (vibration, ECG, PPG,
-  seismic, hydraulic PLC, smart meters, weather, and trades). The purple curve sweeps <code>signewton.codec</code> from B = 6
-  to 16; the dark diamond marks default settings (~5.0 bits/sample, ~0.003% mean RMSE).
-  <a href='public.html#scatter'>View full benchmarks &rarr;</a></figcaption>
+  <a href='prune.html#expo'><img src='prune-hero-piecewise.svg' alt='Linear-piecewise pruning on UCI Power, UCI Hydraulic, and MIT-BIH ECG'></a>
+  <figcaption>Zoomed-out overviews (left) and zoomed-in linear-piecewise fits with kept vertices and chord residuals
+  (right) on three real public datasets at default settings. <code>signewton.prune</code> drops 85–97% of points
+  while preserving steps, cycles, and sharp ECG QRS peaks.
+  <a href='prune.html'>Explore Prune &rarr;</a></figcaption>
 </figure>
-<h2 id='size-across-families'>Size across 14 public dataset families</h2>
+
+<h2 id='size-vs-error'>Values in action: size vs. error on real-world data</h2>
 <figure class='figure-card'>
-  <a href='public.html#summary'><img src='public-bps.svg' alt='Bits per sample across 14 public dataset families'></a>
-  <figcaption>Sample-weighted bits per sample across all 14 public dataset families (~29M float64 samples) compared
-  against raw zstd and byte-shuffled zstd.
-  <a href='public.html#summary'>View all 14 families &rarr;</a></figcaption>
+  <a href='values.html#scatter'><img src='public-scatter.svg' alt='Real-world mean bits per sample vs mean RMSE across codecs'></a>
+  <figcaption>Equal-weighted mean bits per sample vs. mean RMSE (log) across 9 diverse public datasets. The purple
+  curve sweeps <code>signewton.codec</code> from B = 6 to 16; the dark diamond marks default settings (~5.0 bits/sample,
+  ~0.003% mean RMSE).
+  <a href='values.html'>Explore Values &amp; zoomed waveform demos &rarr;</a></figcaption>
 </figure>
-<h2 id='prune-overview'>Prune: Linear-piecewise cardinality reduction</h2>
-<figure class='figure-card'>
-  <a href='prune.html#curves'><img src='prune-curves.svg' alt='Prune error vs percentage of points kept'></a>
-  <figcaption>Reconstruction RMSE vs. percentage of points kept across 12 industrial and synthetic signals (1 h of 1 s
-  scans), with diagonal <code>error_per_point</code> (θ) stopping lines for default and coarse settings. Default
-  settings retain ~2–4% of points while staying within 4–6% of the global DP optimum.
-  <a href='prune.html'>View prune results &rarr;</a></figcaption>
-</figure>
+
+<h2 id='which-tool'>Which tool should I use?</h2>
+<table class='decision-table'>
+  <tr><th class='l'>Workload</th><th class='l'>Recommended setup</th><th class='l'>What you get</th><th class='l'>See</th></tr>
+  <tr>
+    <td class='l'><b>High-frequency waveforms</b><br><span class='muted'>Vibration, ECG, seismic, audio</span></td>
+    <td class='l'><code>signewton.codec</code> only (default <code>Params()</code>)</td>
+    <td class='l'>4–9 bps (7–15× smaller), 0–0.003% RMSE, 2.5–5 GB/s decode</td>
+    <td class='l'><a href='values.html'>Values &rarr;</a></td>
+  </tr>
+  <tr>
+    <td class='l'><b>Jittered IoT / host clocks</b><br><span class='muted'>Smartphone IMU, arrival timestamps</span></td>
+    <td class='l'><code>Params(time_error=0.05)</code> (or <code>0.15</code> for heavy jitter)</td>
+    <td class='l'>Snaps jitter to clean grid; irregular events stay exact</td>
+    <td class='l'><a href='time.html'>Timestamps &rarr;</a></td>
+  </tr>
+  <tr>
+    <td class='l'><b>Slow / oversampled telemetry</b><br><span class='muted'>PLC, smart meters, SCADA, weather</span></td>
+    <td class='l'><code>signewton.prune</code> &rarr; <code>signewton.codec.encode_tagged</code></td>
+    <td class='l'>90–98% fewer points; 0.3–2.0 bits/orig-sample (60–400×)</td>
+    <td class='l'><a href='pipeline.html'>All Together &rarr;</a></td>
+  </tr>
+  <tr>
+    <td class='l'><b>Many tagged sensors / sparse archives</b><br><span class='muted'>Tens to thousands of channels</span></td>
+    <td class='l'><code>signewton.codec.encode_tagged</code> (shape order, default)</td>
+    <td class='l'>Up to −71% smaller on sparse tags; lazy per-tag decode</td>
+    <td class='l'><a href='series.html'>Multi-Series &rarr;</a></td>
+  </tr>
+</table>
+
 <h2 id='docs'>Source &amp; documentation</h2>
 <ul>
   <li><a href='https://github.com/gboyer/fluxcode'>GitHub repository</a> — Python package (<code>signewton</code>: <code>signewton.codec</code>, <code>signewton.prune</code>), Rust codec (<code>signewton-codec</code> / <code>signewton-rs</code>), and test suite.</li>

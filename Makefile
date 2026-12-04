@@ -1,4 +1,4 @@
-.PHONY: help init datasets public-bench public-report series-report test test-public check check-rust fuzz-smoke
+.PHONY: help init datasets public-bench public-report series-report pipeline-report test test-public check check-rust fuzz-smoke
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-15s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -15,11 +15,14 @@ public-bench: ## Benchmark signewton.codec on public datasets and write RESULTS.
 		--out experimental/public_datasets/RESULTS.md \
 		--json experimental/public_datasets/results.json
 
-public-report: ## Render experimental/report/public.html and public-*.svg from results.json
+public-report: ## Render experimental/report/values.html (+ public.html redirect) and SVGs
 	cd experimental && uv run python make_public_report.py
 
 series-report: ## Render experimental/report/series.html and series-*.svg from bench/MULTISERIES_results.json
 	cd experimental && uv run python make_series_report.py
+
+pipeline-report: ## Render experimental/report/pipeline.html and pipeline-*.svg (All Together)
+	cd experimental && uv run python make_pipeline_report.py
 
 test: ## Run offline unit test suite (excludes public_data)
 	uv run pytest
