@@ -93,8 +93,8 @@ temp_view = sc.decode_group(enc.payload).series()[&quot;PLANT1.U3.TI-101A.PV&quo
 <a href='pipeline.html'>All Together</a>. You can also tag a single series with <code>tag=...</code> on
 <code>encode_group</code>, <code>encode_blocks</code>, and <code>encode_time_blocks</code>. Measured with the Rust codec
 (<code>signewton-rs</code> release build) on Apple M3 (AC power) from
-<a href='https://github.com/gboyer/fluxcode/blob/main/bench/MULTISERIES_RESULTS.md'><code>bench/MULTISERIES_RESULTS.md</code></a>.
-Design rationale in <a href='https://github.com/gboyer/fluxcode/blob/main/docs/design/multi-series.md'><code>docs/design/multi-series.md</code></a>.</p>
+<a href='https://github.com/gboyer/signewton/blob/main/bench/MULTISERIES_RESULTS.md'><code>bench/MULTISERIES_RESULTS.md</code></a>.
+Design rationale in <a href='https://github.com/gboyer/signewton/blob/main/docs/design/multi-series.md'><code>docs/design/multi-series.md</code></a>.</p>
 <nav class='toc'><h2 id='contents'>Contents</h2><ul><li><a href='#compression'>Compressing together vs. separately</a></li><li><a href='#speed'>Encode &amp; decode speed</a></li><li><a href='#design'>How multi-series groups work</a></li><li><a href='#efforts'>Ordering, effort levels &amp; open issues</a></li></ul></nav>
 
 <h2 id='compression'>Compressing together vs. separately</h2>
