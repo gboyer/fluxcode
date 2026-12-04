@@ -1,6 +1,6 @@
-# signewton research: lossy codecs for 1 kHz time series
+# SigNewton research: lossy codecs for 1 kHz time series
 
-This directory is the investigation that led to [signewton](../README.md): dozens of codec variants
+This directory is the investigation that led to [SigNewton](../README.md): dozens of codec variants
 for float64 time series in 1000-sample blocks, the benchmarks that compared them, and the report
 that explains the design. **The findings are in [REPORT.md](REPORT.md).** The original request and
 the design prompts are in [notes/](notes/).
@@ -18,7 +18,7 @@ the design prompts are in [notes/](notes/).
 
 ```sh
 cd experimental
-uv sync          # Python 3.11 (pinned in .python-version); signewton comes from .. as an editable path dependency
+uv sync          # Python 3.11 (pinned in .python-version); SigNewton comes from .. as an editable path dependency
 ```
 
 ## The codecs

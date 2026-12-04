@@ -298,7 +298,7 @@ cardinality benchmarks so you can dig into extreme behaviors and design history 
 
 
 def write_overview() -> None:
-    intro = f"""<p><code>signewton</code> contains two time-series libraries:
+    intro = f"""<p>SigNewton contains two time-series libraries:
 <b><code>signewton.codec</code></b> for error-bounded float64/timestamp compression and
 <b><code>signewton.prune</code></b> for linear-piecewise point reduction. They can be used independently or chained
 together—pruning a series first and packing the kept <code>(time, value)</code> vertices across multiple channels into
@@ -335,7 +335,7 @@ decoded = sc.decode_group(payload)                    # .values, .times
 p = sp.prune(times, values)                           # linear-piecewise vertices (2-35% kept)
 bundle = sc.encode_tagged({"sensor_1": sc.SeriesInput(p.values, p.times)}).payload''')}"""
 
-    cards = """<h2 id='explore'>Explore signewton</h2>
+    cards = """<h2 id='explore'>Explore SigNewton</h2>
 <div class='card-grid'>
 <a class='card' href='values.html'>
   <span class='tag'>Value compression</span>
@@ -440,7 +440,7 @@ bundle = sc.encode_tagged({"sensor_1": sc.SeriesInput(p.values, p.times)}).paylo
 </ul>"""
 
     (OUT / "index.html").write_text(
-        shell("signewton", intro, [], cards + highlights, active="overview"),
+        shell("SigNewton", intro, [], cards + highlights, active="overview"),
         encoding="utf-8",
     )
     print(f"Wrote {OUT / 'index.html'}")

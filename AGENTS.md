@@ -1,4 +1,4 @@
-# Signewton Agent Guidelines
+# SigNewton Agent Guidelines
 
 ## Project Layout & Boundaries
 - **`signewton/`**: Core Python package shipped in wheels/sdists, containing `signewton.codec` (thin Python API + pure-Python reference decoder `_reference_decoder.py` and `verify` suite over `signewton-rs`, zero `numba`) and `signewton.prune` (cardinality reduction, uses `numba`). Maintain strict typing (`mypy --strict`, `ty`).

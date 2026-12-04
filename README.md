@@ -1,4 +1,4 @@
-# signewton
+# SigNewton
 
 Bounded-error compression (`signewton.codec`) and cardinality reduction (`signewton.prune`) for float64 time series, built for scientific and engineering data.
 

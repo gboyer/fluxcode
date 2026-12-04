@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>signewton</title><style>
+<html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>SigNewton</title><style>
 :root{--bg:#fff;--fg:#1a1a1a;--muted:#5c6370;--line:#dde0e4;--surface:#f7f8fa;--surface-hover:#eceef2;--accent:#4c2a85;--accent-2:#2a5bd7;--accent-bg:#efeaf8;--hl:#dcefdc;--l1:#e8f3e8;--l2:#fff3cc;--l3:#ffe0cc;--l4:#ffcccc}
 @media (prefers-color-scheme:dark){:root{--bg:#151618;--fg:#e8eaed;--muted:#9aa0a6;--line:#2f3237;--surface:#1e2024;--surface-hover:#282b30;--accent:#b695f8;--accent-2:#7aa2ff;--accent-bg:#2a223b;--hl:#254025;--l1:#1f2e1f;--l2:#3a3418;--l3:#40291a;--l4:#452020}}
 *{box-sizing:border-box}
@@ -75,9 +75,9 @@ blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--line);colo
 hr{border:0;border-top:1px solid var(--line);margin:24px 0}
 .muted{color:var(--muted)}
 </style></head><body>
-<header class='site-header'><a class='brand' href='index.html'>signewton</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html' class='active'>Overview</a><a href='values.html'>Values</a><a href='time.html'>Timestamps</a><a href='prune.html'>Prune</a><a href='series.html'>Multi-Series</a><a href='pipeline.html'>All Together</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
-<h1>signewton</h1>
-<p><code>signewton</code> contains two time-series libraries:
+<header class='site-header'><a class='brand' href='index.html'>SigNewton</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html' class='active'>Overview</a><a href='values.html'>Values</a><a href='time.html'>Timestamps</a><a href='prune.html'>Prune</a><a href='series.html'>Multi-Series</a><a href='pipeline.html'>All Together</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
+<h1>SigNewton</h1>
+<p>SigNewton contains two time-series libraries:
 <b><code>signewton.codec</code></b> for error-bounded float64/timestamp compression and
 <b><code>signewton.prune</code></b> for linear-piecewise point reduction. They can be used independently or chained
 together—pruning a series first and packing the kept <code>(time, value)</code> vertices across multiple channels into
@@ -113,7 +113,7 @@ decoded = sc.decode_group(payload)                    # .values, .times
 # Or prune redundant points first, then pack multiple tagged series together:
 p = sp.prune(times, values)                           # linear-piecewise vertices (2-35% kept)
 bundle = sc.encode_tagged({&quot;sensor_1&quot;: sc.SeriesInput(p.values, p.times)}).payload</code></pre></div>
-<h2 id='explore'>Explore signewton</h2>
+<h2 id='explore'>Explore SigNewton</h2>
 <div class='card-grid'>
 <a class='card' href='values.html'>
   <span class='tag'>Value compression</span>

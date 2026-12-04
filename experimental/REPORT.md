@@ -53,7 +53,7 @@ Everything here is on **synthetic data**. The most important next step is to rer
 8. [Performance: native code and SIMD](#8-performance-native-code-and-simd)
 9. [One-minute chunks](#9-one-minute-chunks)
 10. [Constant-width ~8-bit formats](#10-constant-width-8-bit-formats)
-11. [Power-of-two quantization (the signewton design)](#11-power-of-two-quantization-the-signewton-design)
+11. [Power-of-two quantization (the SigNewton design)](#11-power-of-two-quantization-the-signewton-design)
 12. [Recommendation](#12-recommendation)
 13. [Open items](#13-open-items)
 14. [Files and how to run](#14-files-and-how-to-run)
@@ -631,7 +631,7 @@ signewton.codec, §11) for the best storage and typical precision.
 
 ---
 
-## 11. Power-of-two quantization (the signewton design)
+## 11. Power-of-two quantization (the SigNewton design)
 
 **Proposal.** delta0123-zstd's pipeline, tightened for deployment. This section measures the
 prototype, fluxproto (`tslab/flux/proto.py`; benchmark `bench/fluxproto_sweep.py`); the shipped

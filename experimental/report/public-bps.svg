@@ -791,7 +791,7 @@ z
 " style="fill: #6a51a3"/>
     </g>
     <g id="text_26">
-     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="619.457096" y="31.467193" transform="rotate(-0 619.457096 31.467193)">signewton (nf=0)</text>
+     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="619.457096" y="31.467193" transform="rotate(-0 619.457096 31.467193)">SigNewton (nf=0)</text>
     </g>
     <g id="patch_64">
      <path d="M 710.375221 31.467193 
@@ -802,7 +802,7 @@ z
 " style="fill: #3f007d"/>
     </g>
     <g id="text_27">
-     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="734.175221" y="31.467193" transform="rotate(-0 734.175221 31.467193)">signewton (default)</text>
+     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="734.175221" y="31.467193" transform="rotate(-0 734.175221 31.467193)">SigNewton (default)</text>
     </g>
    </g>
   </g>

@@ -114,7 +114,7 @@ def plot_real_scatter(codec_data: dict[str, Any]) -> str:
         )
         for i in range(n_b)
     ]
-    ax.plot(*zip(*curve_pts), color=C_DEF, lw=2.4, marker=".", ms=6, zorder=3, label="signewton (B = 6..16, nf=0)")
+    ax.plot(*zip(*curve_pts), color=C_DEF, lw=2.4, marker=".", ms=6, zorder=3, label="SigNewton (B = 6..16, nf=0)")
 
     pts = []
     for cname in codec_names:
@@ -127,11 +127,11 @@ def plot_real_scatter(codec_data: dict[str, Any]) -> str:
         px, py = min(bps, X_MAX - 0.2), _shown_rmse(rmse)
         if cname == "signewton-default":
             ax.scatter(px, py, marker="D", s=78, color=C_DEF, edgecolor="k", linewidth=0.9, zorder=5)
-            pts.append(("signewton (default)", px, py))
+            pts.append(("SigNewton (default)", px, py))
             continue
         if cname == "signewton-bin-nf0":
             ax.scatter(px, py, marker="D", s=54, color=C_BIN, edgecolor="k", linewidth=0.7, zorder=4)
-            pts.append(("signewton (binary grid)", px, py))
+            pts.append(("SigNewton (binary grid)", px, py))
             continue
         ax.scatter(px, py, marker=mk, s=52, color=color, edgecolor="k", linewidth=0.45, zorder=4)
         lbl = cname + (f" ({bps:.0f} b/s)" if bps > X_MAX else "")
@@ -172,9 +172,9 @@ def plot_real_scatter(codec_data: dict[str, Any]) -> str:
     )
     ax.grid(alpha=0.3, lw=0.4, which="both")
     handles = [
-        Line2D([], [], color=C_DEF, lw=2.4, marker=".", ms=6, label="signewton (B = 6..16, nf=0)"),
-        Line2D([], [], marker="D", ls="", color=C_DEF, markeredgecolor="k", ms=7, label="signewton (default)"),
-        Line2D([], [], marker="D", ls="", color=C_BIN, markeredgecolor="k", ms=6, label="signewton (binary grid, nf=0)"),
+        Line2D([], [], color=C_DEF, lw=2.4, marker=".", ms=6, label="SigNewton (B = 6..16, nf=0)"),
+        Line2D([], [], marker="D", ls="", color=C_DEF, markeredgecolor="k", ms=7, label="SigNewton (default)"),
+        Line2D([], [], marker="D", ls="", color=C_BIN, markeredgecolor="k", ms=6, label="SigNewton (binary grid, nf=0)"),
     ] + [
         Line2D([], [], marker=mk, ls="", color=col, markeredgecolor="k", ms=6.5, label=lbl)
         for fam, (col, mk, lbl) in FAM_STYLE.items()
@@ -217,9 +217,9 @@ def plot_real_rd(codec_data: dict[str, Any]) -> str:
     for ax in axes[-1]:
         ax.set_xlabel("bits / sample", fontsize=8.5)
     handles = [
-        Line2D([], [], color=C_DEF, lw=2.2, marker=".", ms=5, label="signewton (B = 6..16, nf=0)"),
-        Line2D([], [], marker="D", ls="", color=C_DEF, markeredgecolor="k", ms=7, label="signewton (default)"),
-        Line2D([], [], marker="D", ls="", color=C_BIN, markeredgecolor="k", ms=6, label="signewton (binary grid)"),
+        Line2D([], [], color=C_DEF, lw=2.2, marker=".", ms=5, label="SigNewton (B = 6..16, nf=0)"),
+        Line2D([], [], marker="D", ls="", color=C_DEF, markeredgecolor="k", ms=7, label="SigNewton (default)"),
+        Line2D([], [], marker="D", ls="", color=C_BIN, markeredgecolor="k", ms=6, label="SigNewton (binary grid)"),
     ] + [
         Line2D([], [], marker=mk, ls="", color=col, markeredgecolor="k", ms=6, label=lbl)
         for fam, (col, mk, lbl) in FAM_STYLE.items()
@@ -265,8 +265,8 @@ def plot_bps(groups: dict[str, dict[str, float]]) -> str:
     series_spec = [
         ("bshuf", "bshuf zstd", C_BSHUF, -1.5),
         ("raw", "raw zstd", C_RAW, -0.5),
-        ("nf0", "signewton (nf=0)", C_NF0, 0.5),
-        ("default", "signewton (default)", C_DEF, 1.5),
+        ("nf0", "SigNewton (nf=0)", C_NF0, 0.5),
+        ("default", "SigNewton (default)", C_DEF, 1.5),
     ]
     fig, ax = plt.subplots(figsize=(11.5, 7.6), layout="constrained")
     for key, label, color, offset in series_spec:
@@ -531,9 +531,9 @@ def build_values_expo() -> str:
     keys = ["ecg", "seismic", "power", "noisy-sine", "impulses"]
     loaded = [load_canonical(k) for k in keys]
     settings = [
-        ("default", "Default (B=16, nf=0.25)", sc.Params(), C_PRIMARY, "signewton default"),
-        ("b8", "Coarse (B=8)", sc.Params(max_quantize_bits=8, noise_floor_sigma=0.0), C_SECONDARY, "signewton B=8"),
-        ("b6", "Aggressive (B=6)", sc.Params(max_quantize_bits=6, noise_floor_sigma=0.0), C_TERTIARY, "signewton B=6"),
+        ("default", "Default (B=16, nf=0.25)", sc.Params(), C_PRIMARY, "SigNewton default"),
+        ("b8", "Coarse (B=8)", sc.Params(max_quantize_bits=8, noise_floor_sigma=0.0), C_SECONDARY, "SigNewton B=8"),
+        ("b6", "Aggressive (B=6)", sc.Params(max_quantize_bits=6, noise_floor_sigma=0.0), C_TERTIARY, "SigNewton B=6"),
     ]
     # Precompute locked zoomed y-limits per signal so tabs don't jump
     y_ylims: list[tuple[float, float]] = []

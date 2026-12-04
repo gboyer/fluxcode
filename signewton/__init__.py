@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""signewton: bounded-error compression and cardinality reduction for time series.
+"""SigNewton: bounded-error compression and cardinality reduction for time series.
 
 Subpackages:
 - ``signewton.codec``: bounded-error float64 compression with exact grid detection.

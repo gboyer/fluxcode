@@ -1,7 +1,7 @@
 [project]
 name = "signewton-experimental"
 version = "0.0.0"
-description = "Research behind signewton: toy time-series codecs, benchmarks, and the report generator"
+description = "Research behind SigNewton: toy time-series codecs, benchmarks, and the report generator"
 requires-python = ">=3.10"
 dependencies = [
     "numpy",

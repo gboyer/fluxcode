@@ -124,7 +124,7 @@ def nav_bar(active=None):
         links.append(f"<a href='{href}'{cls}>{html.escape(label)}</a>")
     return (
         "<header class='site-header'>"
-        "<a class='brand' href='index.html'>signewton</a>"
+        "<a class='brand' href='index.html'>SigNewton</a>"
         f"<nav class='site-nav' aria-label='Site navigation'>{''.join(links)}</nav>"
         "</header>"
     )

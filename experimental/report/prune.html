@@ -75,7 +75,7 @@ blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--line);colo
 hr{border:0;border-top:1px solid var(--line);margin:24px 0}
 .muted{color:var(--muted)}
 </style></head><body>
-<header class='site-header'><a class='brand' href='index.html'>signewton</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html'>Overview</a><a href='values.html'>Values</a><a href='time.html'>Timestamps</a><a href='prune.html' class='active'>Prune</a><a href='series.html'>Multi-Series</a><a href='pipeline.html'>All Together</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
+<header class='site-header'><a class='brand' href='index.html'>SigNewton</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html'>Overview</a><a href='values.html'>Values</a><a href='time.html'>Timestamps</a><a href='prune.html' class='active'>Prune</a><a href='series.html'>Multi-Series</a><a href='pipeline.html'>All Together</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
 <h1>Prune: keeping the points that matter</h1>
 <p><b><code>signewton.prune</code></b> reduces time-series point count by keeping the subset of points needed to reconstruct the series via linear interpolation. Depending on signal complexity, default settings retain roughly <b>2–4% of points</b> on slower process tags and <b>7–35%</b> on denser public waveforms, staying within <b>4–6% of the globally optimal</b> piecewise-linear approximation (and 1.3–2.5× lower RMSE than swinging door, LTTB, and Visvalingam-Whyatt at the same point count).</p><div class='snippet-box'><div class='snippet-head'>Quickstart: linear-piecewise pruning</div><pre><code>import signewton.prune as sp
 

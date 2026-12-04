@@ -10755,7 +10755,7 @@ L 209.455664 750.736016
     </g>
    </g>
    <g id="text_151">
-    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="216.255664" y="753.711016" transform="rotate(-0 216.255664 753.711016)">signewton (B = 6..16, nf=0)</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="216.255664" y="753.711016" transform="rotate(-0 216.255664 753.711016)">SigNewton (B = 6..16, nf=0)</text>
    </g>
    <g id="line2d_1433">
     <defs>
@@ -10771,7 +10771,7 @@ z
     </g>
    </g>
    <g id="text_152">
-    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="216.255664" y="766.46168" transform="rotate(-0 216.255664 766.46168)">signewton (default)</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="216.255664" y="766.46168" transform="rotate(-0 216.255664 766.46168)">SigNewton (default)</text>
    </g>
    <g id="line2d_1434">
     <defs>
@@ -10787,7 +10787,7 @@ z
     </g>
    </g>
    <g id="text_153">
-    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="376.361133" y="753.711016" transform="rotate(-0 376.361133 753.711016)">signewton (binary grid)</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="376.361133" y="753.711016" transform="rotate(-0 376.361133 753.711016)">SigNewton (binary grid)</text>
    </g>
    <g id="line2d_1435">
     <defs>

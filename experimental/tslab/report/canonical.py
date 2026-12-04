@@ -20,7 +20,7 @@ from tslab.prune.signals import pyrometer as prune_pyrometer
 # ---------------------------------------------------------------------------
 
 C_RAW = "#9aa0a6"  # light neutral grey: original uncompressed signal
-C_PRIMARY = "#4c2a85"  # deep indigo/purple: signewton default
+C_PRIMARY = "#4c2a85"  # deep indigo/purple: SigNewton default
 C_SECONDARY = "#e06c20"  # warm orange: coarse / aggressive setting
 C_TERTIARY = "#138a63"  # teal: guarded / alternative setting
 C_SYNTH = "#b5486e"  # rose: diagnostic synthetic stress tests

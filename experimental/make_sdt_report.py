@@ -153,7 +153,7 @@ def every_scan(scans, budgets):
 
 
 def resampled(read_back, idx, values):
-    """signewton (defaults) on the archive read back at every scan: bytes (1 s times included, 1000-scan blocks) and the
+    """SigNewton (defaults) on the archive read back at every scan: bytes (1 s times included, 1000-scan blocks) and the
     max error against that read-back."""
     series = read_back(idx, values, DAY_S)
     ticks = (DAY_START_NS + np.arange(DAY_S, dtype=np.int64) * SECOND_NS).view("datetime64[ns]")
@@ -300,7 +300,7 @@ def plot_dev_sweep(results):
         devs = [s * dev for s in DEV_SCALES]
         sdt = [total(r["dev_sweep"][s], "bytes") / DAYS / 1000 for s in DEV_SCALES]
         scans = [total(r["dev_sweep"][s], "every_scan") / DAYS / 1000 for s in DEV_SCALES]
-        ax.plot(devs, sdt, "-o", color=SERIES, lw=1.5, ms=5, label="SDT archive + signewton (defaults)")
+        ax.plot(devs, sdt, "-o", color=SERIES, lw=1.5, ms=5, label="SDT archive + SigNewton (defaults)")
         ax.plot(devs, scans, "-s", color=SECOND, lw=1.5, ms=5,
                 label="every scan with signewton.codec, no SDT: coarsest B whose max error is within SDT's")
         ax.axvline(dev, color="0.45", ls=":", lw=1)

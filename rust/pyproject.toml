@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "signewton-rs"
 version = "0.1.0"
-description = "Rust codec core and Python bindings for signewton"
+description = "Rust codec core and Python bindings for SigNewton"
 license = "MIT"
 requires-python = ">=3.10"  # abi3-py310: one wheel per platform
 dependencies = ["numpy>=1.24"]
