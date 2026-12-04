@@ -49,7 +49,16 @@ from tslab.common.historian import TAG_INFO, TAGS, swinging_door
 from tslab.prune import baselines as B
 from tslab.prune import rules as R
 from tslab.prune.signals import EXTRA_INFO, GUARD, MAX_ERROR, NOISY, OFFSET, SIGNALS, blocks, pyrometer, scans
-from tslab.report.page import clean_outputs, collapsible_table, save_fig, shell
+from tslab.report.canonical import (
+    C_PRIMARY,
+    C_SECONDARY,
+    C_SYNTH,
+    C_TERTIARY,
+    _time_scale,
+    load_canonical,
+    plot_zoom_expo,
+)
+from tslab.report.page import clean_outputs, code_snippet, collapsible_table, compare_tabs, save_fig, shell
 
 OUT = Path(__file__).parent / "report"
 PREFIX = "prune-"
@@ -1079,14 +1088,207 @@ def shade(ratio):
 
 
 # the page's order: (part anchor, part title, its lead, [section anchors]); a part without a title is its sections
+def _interp_piecewise(t_dense_ns, t_kept_ns, v_kept):
+    """Linearly interpolate pruned (t_kept, v_kept) back onto dense timestamps, preserving NaN gaps."""
+    out = np.interp(t_dense_ns.astype(np.float64), t_kept_ns.astype(np.float64), v_kept.astype(np.float64))
+    return out
+
+
+def build_prune_expo():
+    """Render 3 in-place compare-tab SVGs + a 3-row front-page hero linear-piecewise SVG on canonical datasets."""
+    keys = ["power", "hydraulic", "skab", "ecg", "pyrometer"]
+    loaded = [load_canonical(k) for k in keys]
+
+    # Locked zoomed y-limits per signal
+    y_ylims = []
+    for s in loaded:
+        z0, z1 = s.zoom_slice
+        seg = s.values[z0:z1]
+        f = seg[np.isfinite(seg)]
+        lo, hi = float(f.min()), float(f.max())
+        pad = 0.08 * (hi - lo or 1.0)
+        y_ylims.append((lo - pad, hi + pad))
+
+    settings = [
+        ("default", "Default (auto θ + noise floor)", {}, C_PRIMARY, "pruned (default)"),
+        ("coarse", "Coarse (θ = 0.001)", {"error_per_point": 0.001}, C_SECONDARY, "pruned (coarse)"),
+        ("guarded", "Max-error guarded (1.5% span)", {"error_per_point": 0.001, "max_error_frac": 0.015}, C_TERTIARY, "pruned (1.5% max err)"),
+    ]
+
+    tab_items = []
+    hero_rows = []
+    for slug_name, pill_label, kw_spec, color, comp_label in settings:
+        rows = []
+        for s, y_ylim in zip(loaded, y_ylims):
+            o0, o1 = s.overview_slice
+            z0, z1 = s.zoom_slice
+            t_ov_ns = s.times_ns[o0:o1]
+            x_ov = s.values[o0:o1]
+            finite = np.isfinite(x_ov)
+            span = float(np.max(x_ov[finite]) - np.min(x_ov[finite])) or 1.0
+            kw = dict(kw_spec)
+            if "max_error_frac" in kw:
+                kw["max_error"] = kw.pop("max_error_frac") * span
+
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                p = signewton.prune.prune(t_ov_ns.view("datetime64[ns]"), x_ov, **kw)
+            pt_ns = p.times.view(np.int64)
+            pv = p.values
+            y_interp_ov = _interp_piecewise(t_ov_ns, pt_ns, pv)
+            y_interp_ov[~finite] = np.nan
+
+            kept_pct = 100.0 * len(p) / len(x_ov)
+            ratio = len(x_ov) / max(len(p), 1)
+            rmse_pct = 100.0 * p.rmse / span
+
+            t0 = t_ov_ns[0]
+            ov_scale = _time_scale(s.time_unit)
+            zm_scale = _time_scale(s.zoom_time_unit)
+            t_ov = (t_ov_ns - t0) / ov_scale
+            kt_ov = (pt_ns - t0) / ov_scale
+
+            # Zoom slice relative to overview
+            lz0, lz1 = z0 - o0, z1 - o0
+            t_zm_ns = t_ov_ns[lz0:lz1]
+            t_zm = (t_zm_ns - t_zm_ns[0]) / zm_scale
+            in_zm = (pt_ns >= t_zm_ns[0]) & (pt_ns <= t_zm_ns[-1])
+            kt_zm = (pt_ns[in_zm] - t_zm_ns[0]) / zm_scale
+            kv_zm = pv[in_zm]
+            z_span_ov = ((t_zm_ns[0] - t0) / ov_scale, (t_zm_ns[-1] - t0) / ov_scale)
+
+            row_dict = {
+                "title": f"{s.label} — kept {len(p):,}/{len(x_ov):,} pts ({kept_pct:.1f}%, {ratio:.1f}× fewer) · RMSE {rmse_pct:.2g}% · max {p.max_error:.3g} {s.unit}",
+                "zoom_title": f"Zoomed linear-piecewise fit ({int(in_zm.sum())} kept vertices in window)",
+                "t_ov": t_ov,
+                "y_raw_ov": x_ov,
+                "y_comp_ov": y_interp_ov,
+                "kept_t_ov": kt_ov,
+                "kept_y_ov": pv,
+                "t_zm": t_zm,
+                "y_raw_zm": x_ov[lz0:lz1],
+                "y_comp_zm": y_interp_ov[lz0:lz1],
+                "kept_t_zm": kt_zm,
+                "kept_y_zm": kv_zm,
+                "zoom_span_ov": z_span_ov,
+                "ov_xlabel": f"time ({s.time_unit})",
+                "zm_xlabel": f"zoomed window ({s.zoom_time_unit})",
+                "ylabel": s.unit,
+                "y_ylim_zm": y_ylim,
+                "is_synthetic": s.is_synthetic,
+            }
+            rows.append(row_dict)
+            if slug_name == "default" and s.key in ("power", "hydraulic", "ecg"):
+                hero_rows.append(row_dict)
+
+        fig = plot_zoom_expo(rows, comp_color=color, comp_label=comp_label, show_kept_dots=True)
+        img = save_fig(fig, OUT, f"{PREFIX}expo-{slug_name}", f"Prune Data Expo: {pill_label}")
+        if slug_name == "default":
+            cap = (
+                "<b>Default (<code>prune(t, x)</code>):</b> Keeps 2–15% of points depending on signal complexity, "
+                "tracing steps, hydraulic cycles, and sharp ECG QRS peaks while dropping flat/redundant stretches. "
+                "The residual strip shows the exact linear-interpolation chord error."
+            )
+        elif slug_name == "coarse":
+            cap = (
+                "<b>Coarse (<code>error_per_point=0.001</code>):</b> Drops even more points (~1–6% kept), visibly "
+                "simplifying fine ripples into longer straight chords."
+            )
+        else:
+            cap = (
+                "<b>Max-error guarded (<code>max_error=1.5% span</code>):</b> Starts from the coarse RMSE pass and "
+                "splits any chord that strays past the absolute error ceiling—pinning narrow pyrometer and power spikes."
+            )
+        tab_items.append((pill_label, img, cap))
+
+    # Front-page hero figure: 3 real public signals at default settings
+    fig_hero = plot_zoom_expo(hero_rows, figsize_per_row=2.55, comp_color=C_PRIMARY, comp_label="pruned (default)", show_kept_dots=True)
+    save_fig(fig_hero, OUT, f"{PREFIX}hero-piecewise", "Prune linear-piecewise examples on real public datasets")
+
+    return compare_tabs("Compare prune settings in place:", tab_items)
+
+
+def build_public_prune_curves():
+    """2x4 log-log RMSE vs % kept curves with diagonal theta lines on canonical public + synthetic datasets."""
+    keys = ["power", "hydraulic", "skab", "ecg", "seismic", "imu", "noisy-sine", "pyrometer"]
+    loaded = [load_canonical(k) for k in keys]
+    fig, axes = plt.subplots(2, 4, figsize=(12.2, 5.4), layout="constrained", sharex=True, sharey=True)
+    x_line = np.logspace(np.log10(0.1), np.log10(100.0), 120)
+    tbl_rows = []
+
+    for ax, s in zip(axes.ravel(), loaded):
+        o0, o1 = s.overview_slice
+        t_ns = s.times_ns[o0:o1]
+        x = s.values[o0:o1]
+        # Cap at 6,000 samples for fast exact ranking curves
+        if len(x) > 6000:
+            t_ns, x = t_ns[:6000], x[:6000]
+        finite = np.isfinite(x)
+        span = float(np.max(x[finite]) - np.min(x[finite])) or 1.0
+        n = len(x)
+        t_dt = t_ns.view("datetime64[ns]")
+        r = rank(t_dt, x)
+        e = r.relative_rmse()
+        pct_kept = 100.0 * np.arange(len(e)) / n
+        ok = np.isfinite(e) & (e > 0) & (pct_kept > 0)
+        line_col = C_SYNTH if s.is_synthetic else C_PRIMARY
+        ax.loglog(pct_kept[ok], e[ok], color=line_col, lw=1.7, label="error curve (RMSE / range)")
+
+        # Diagonal θ stopping lines: RMSE/range = θ * k, where k = n * pct_kept / 100
+        theta_def = 0.001 / (n / 10.0)
+        theta_coarse = 0.001
+        ax.loglog(x_line, theta_def * (n * x_line / 100.0), color=C_TERTIARY, lw=1.1, ls="--", label="default θ line")
+        ax.loglog(x_line, theta_coarse * (n * x_line / 100.0), color=C_SECONDARY, lw=1.1, ls=":", label="coarse θ = 0.001")
+
+        # Mark where default prune() actually stops (including noise floor!)
+        p_def = signewton.prune.prune(t_dt, x)
+        p_crs = signewton.prune.prune(t_dt, x, error_per_point=theta_coarse)
+        def_pct = 100.0 * len(p_def) / n
+        def_rmse = max(p_def.rmse / span, 1e-6)
+        ax.scatter([def_pct], [def_rmse], color=line_col, edgecolor="k", s=34, zorder=5, label="default stop")
+
+        ax.set_ylim(1e-5, 1.0)
+        ax.set_xlim(0.1, 110)
+        ax.set_title(s.label, loc="left", fontsize=8.8, color=C_SYNTH if s.is_synthetic else "#1a1a1a")
+        ax.tick_params(labelsize=7.8)
+        ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}%"))
+        tidy(ax, "both")
+
+        tbl_rows.append([
+            f"<b>{html.escape(s.label)}</b>" + (" <span class='muted'>(synth)</span>" if s.is_synthetic else ""),
+            f"{n:,}",
+            f"{len(p_def):,} ({def_pct:.1f}%)",
+            f"<b>{n / max(len(p_def), 1):.1f}×</b>",
+            f"{100 * p_def.rmse / span:.2g}%",
+            f"{len(p_crs):,} ({100 * len(p_crs) / n:.1f}%)",
+            f"{n / max(len(p_crs), 1):.1f}×",
+            f"{100 * p_crs.rmse / span:.2g}%",
+        ])
+
+    for ax in axes[-1]:
+        ax.set_xlabel("points kept (%, log — left is smaller)", fontsize=8.5)
+    for ax in axes[:, 0]:
+        ax.set_ylabel("RMSE / range (log — down is less error)", fontsize=8.5)
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="outside upper right", ncols=4, frameon=False, fontsize=8.8)
+    img = save_fig(fig, OUT, f"{PREFIX}public-curves", "Prune error vs percentage of points kept on canonical public and synthetic datasets")
+    tbl = table(
+        ["dataset", "input pts", "default kept", "reduction", "default RMSE", "coarse kept", "coarse red.", "coarse RMSE"],
+        tbl_rows,
+    )
+    return img, tbl
+
+
 PARTS = [
-    ("", "", "", ["tuning", "max-error", "signals", "noise"]),
-    ("how", "How it works, and how it was chosen",
-     "<p>These sections cover the studies behind the defaults: ranking quality, stopping rules, error scaling, "
-     "<code>max_error</code> enforcement, refitting, archive inputs, and runtime. Several experiments use prototype "
-     "rules from <code>tslab/prune/rules.py</code>.</p>",
-     ["quality", "curves", "rules", "scale", "guards", "refit", "intervals", "archives", "speed"]),
-    ("", "", "", ["findings"]),
+    ("", "", "", ["expo", "public-curves"]),
+    ("metrics", "3. Other metrics: speed, optimality, noise floor & guards",
+     "<p>Runtime scaling, accuracy against the O(n²k) dynamic-programming optimum, noise-floor stopping, and "
+     "worst-case <code>max_error</code> guarantees.</p>",
+     ["speed", "quality", "noise", "guards"]),
+    ("how", "4. Deep dives: historian corpus, stopping rules, scaling & refit",
+     "<p>Detailed studies on the 12-signal synthetic historian corpus behind the defaults: tuning tables, stopping "
+     "rules, error scaling, least-squares refitting, regular-interval anchors, and archive inputs.</p>",
+     ["tuning", "max-error", "signals", "curves", "rules", "scale", "refit", "intervals", "archives", "findings"]),
 ]
 
 
@@ -1101,28 +1303,33 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
 
     n_blocks = len(items)
     intro = ("<p>High-rate sensor streams often record thousands of points per hour even when the underlying curve "
-             "barely moves, slowing down storage, scans, and plotting. <b>signewton.prune</b> reduces data volume by keeping "
-             "only the subset of points needed to reconstruct the series as straight line segments—retaining roughly "
-             "<b>2–4% of points</b> by default while staying within <b>4–6% of the globally optimal</b> piecewise-linear "
+             "barely moves, slowing down storage, scans, and plotting. <b><code>signewton.prune</code></b> reduces data "
+             "volume by keeping only the subset of points needed to reconstruct the series as straight line segments—retaining "
+             "roughly <b>2–4% of points</b> by default while staying within <b>4–6% of the globally optimal</b> piecewise-linear "
              "approximation (and achieving <b>1.3–2.5× lower RMSE</b> than swinging door, LTTB, and Visvalingam-Whyatt "
              "at the same point count).</p>"
-             "<p>It always keeps the first and last points (so adjacent blocks stitch cleanly) along with the minimum "
-             "and maximum, then adds whichever points reduce time-weighted RMSE most until another point no longer "
-             "buys enough improvement. Calling <code>prune(times, values)</code> works out of the box with its "
-             "defaults, and three optional parameters control what gets kept:</p><ul>"
-             "<li><code>error_per_point</code> (θ) sets the exchange rate between error and point count—choose it "
-             "first by dividing the relative RMSE you would accept at some reference point count by that count. The "
-             "default is 0.1% of the block range at a tenth of the input points.</li>"
-             "<li><code>max_points</code> enforces a hard upper limit on the number of kept points.</li>"
-             "<li><code>max_error</code> bounds the worst single-scan error in the signal's own units, adding points "
-             "wherever needed.</li></ul>"
-             "<p>The first two sections show how these settings behave across signals; the rest of the report walks "
-             "through the algorithm and the experiments behind each design choice.</p>"
-             f"<p class='muted'>Dataset: {len(SIGNALS + OFFSET + NOISY)} synthetic signals × {DAYS} days of 1 s scans "
-             "split into 1 h blocks of 3,600 points (<code>tslab/prune/signals.py</code>; the ranking and stopping-rule "
-             f"studies use the first {len(names)} signals). Relative errors are normalized by each block's range "
-             "(max − min). Regenerate with <code>uv run python make_prune_report.py</code> in "
-             "<code>experimental/</code>.</p>")
+             + code_snippet("Quickstart: linear-piecewise pruning", """import signewton.prune as sp
+
+# Default: auto error_per_point (θ) + noise floor
+res = sp.prune(times, values)                         # keeps ~2-4% of points
+# Add an absolute worst-case bound in the signal's units:
+res = sp.prune(times, values, error_per_point=1e-3, max_error=0.5)""")
+             + "<p class='muted'>For packing pruned <code>(time, value)</code> streams into compact binary storage, "
+               "see <a href='pipeline.html'>All Together</a>.</p>")
+
+    expo_html = build_prune_expo()
+    section("expo", "1. Data expo: see the linear-piecewise fit",
+            "<p>Zoomed-out overviews (left) and zoomed-in linear-piecewise fits with kept vertices and chord residuals "
+            "(right) across four real public datasets and the synthetic furnace pyrometer. Flip between <b>Default</b>, "
+            "<b>Coarse</b>, and <b>Max-error guarded</b> in place.</p>" + expo_html)
+
+    pub_curves_img, pub_curves_tbl = build_public_prune_curves()
+    section("public-curves", "2. Error vs. size tradeoffs on public datasets",
+            "<p>Vertical axis is reconstruction RMSE relative to range (log — down is less error); horizontal axis is "
+            "percentage of points kept (log — left is smaller). The diagonal dashed lines show the <code>error_per_point</code> "
+            "(θ) stopping rule: where a signal's error curve crosses the θ-line (or hits its noise floor), <code>prune()</code> "
+            "stops. Dots mark where default <code>prune()</code> stops on each dataset.</p>"
+            + pub_curves_img + pub_curves_tbl)
 
     section("tuning", "Choosing θ and max_points", theta_section(tuning))
     section("max-error", "Adding max_error", max_error_section(tuning))
