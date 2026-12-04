@@ -271,27 +271,39 @@ def build_time_expo(noisy_ticks):
 
 
 def plot_rounding(sweep):
-    """Error vs. size tradeoff: time error (%, log, down is less error) vs timestamp bits/sample (linear, right is larger)."""
+    """Error vs. size tradeoff: realized max timestamp shift (%, log, down is less error) vs timestamp bits/sample (linear)."""
     fig, ax = plt.subplots(figsize=(11, 4.4), layout="constrained")
-    zero_floor = 0.08  # display floor for exact (0% error) on log axis
-    err_pct = [zero_floor if e == 0 else 100.0 * e for e in SWEEP_ERRORS]
-    for color, (label, sizes) in zip(PALETTE, sweep):
-        bps = [8.0 * s / MINUTE for s in sizes]
-        ax.plot(bps, err_pct, color=color, lw=1.7, marker=".", ms=3.5, label=label)
+    zero_floor = 0.015  # display floor for exact (0% realized shift) on log axis
+    for color, (label, pts_raw) in zip(PALETTE, sweep):
+        # Deduplicate identical (size, realized_error) operating points where raising time_error did not change the grid
+        seen = set()
+        pts = []
+        for nbytes, moved in pts_raw:
+            bps = 8.0 * nbytes / MINUTE
+            err = zero_floor if moved == 0.0 else max(100.0 * moved, zero_floor * 1.35)
+            key = (nbytes, round(moved, 7))
+            if key not in seen:
+                seen.add(key)
+                pts.append((bps, err))
+        xs, ys = zip(*pts)
+        if len(pts) == 1:
+            ax.scatter(xs, ys, color=color, marker="s", s=54, edgecolor="k", lw=0.7, zorder=5, label=f"{label} (unchanged, exact)")
+        else:
+            ax.plot(xs, ys, color=color, lw=1.7, marker="o", ms=3.8, label=label)
     ax.set_yscale("log")
-    ax.set_ylim(zero_floor * 0.72, 14.0)
-    yticks = [zero_floor, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0]
+    ax.set_ylim(zero_floor * 0.65, 16.0)
+    yticks = [zero_floor, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0]
     ax.set_yticks(yticks)
     ax.set_yticklabels(["0* (exact)" if y == zero_floor else f"{y:g}%" for y in yticks])
-    ax.axhline(zero_floor * 1.18, color="#999", lw=0.7, ls=":")
+    ax.axhline(zero_floor * 1.22, color="#999", lw=0.7, ls=":")
     ax.set_xlabel("timestamp size added (bits / sample, linear — left is smaller)")
-    ax.set_ylabel("time error (% of interval, log — down is less error)")
-    ax.set_title("Timestamp error vs. size tradeoff (lower-left is better)", loc="left", fontsize=10.5, fontweight="bold")
+    ax.set_ylabel("realized max shift (% of mean interval, log — down is less error)")
+    ax.set_title("Timestamp error vs. size tradeoff: realized max shift across time_error ∈ [0, 0.10] (lower-left is better)", loc="left", fontsize=10.2, fontweight="bold")
     ax.grid(color="0.9", lw=0.6, which="both")
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
-    ax.legend(frameon=False, fontsize=8.8, loc="upper right")
-    return save_fig(fig, OUT, "time-rounding", "Timestamp error (%) vs bits per sample added")
+    ax.legend(frameon=False, fontsize=8.6, loc="upper right")
+    return save_fig(fig, OUT, "time-rounding", "Realized timestamp error (%) vs bits per sample added")
 
 
 def plot_real_clocks(ts_rows):
@@ -389,8 +401,10 @@ def main():
         rounded.append((label, [measure_rounded(values, ticks, plain_group, e, args.reps, plain_times)
                                 for e in TIME_ERRORS]))
         print(f"{label}: " + ", ".join(f"{row['bytes']} B" for row in rounded[-1][1]), flush=True)
-    rounding_sweep = [(label, [measure_rounded(values, ticks, plain_group, e, 0, None)["bytes"] for e in SWEEP_ERRORS])
-                      for label, ticks in cases if label in SWEPT]
+    rounding_sweep = [
+        (label, [(r["bytes"], r["moved"]) for e in SWEEP_ERRORS for r in [measure_rounded(values, ticks, plain_group, e, 0, None)]])
+        for label, ticks in cases if label in SWEPT
+    ]
     ts_rows = json.loads(PUBLIC_RESULTS.read_text(encoding="utf-8")).get("timestamps", []) if PUBLIC_RESULTS.exists() else []
     write_report(examples, others, sweep, rounded, rounding_sweep, ts_rows, len(plain_group), plain_times, args.reps)
 
@@ -446,9 +460,10 @@ stay untouched.</p>
 {expo_html}"""]
 
     h.append(f"""<h2 id="rounding">2. Error vs. size tradeoffs</h2>
-<p>Vertical axis is time error (% of interval, log — down is less error); horizontal axis is timestamp size added
-(bits/sample, linear — left is smaller). Once <code>time_error</code> covers a clock's jitter (~5σ), the block snaps
-to a regular grid and size collapses toward zero; irregular event streams degrade gently without distorting cadence.</p>
+<p>Sweeping <code>Params.time_error</code> from 0 to 0.10 and plotting the <b>realized</b> maximum timestamp shift
+(% of mean interval, log — down is less error) against timestamp size added (bits/sample, linear — left is smaller).
+Each distinct marker is a discrete 1-2-5 grid or custom lattice chosen by the encoder; deadband logging sits at a single
+exact point because no coarser step satisfies its local-interval bound below <code>time_error=0.5</code>.</p>
 {rounding_chart}""")
 
     if ts_rows:

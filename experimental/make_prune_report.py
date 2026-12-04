@@ -1243,9 +1243,12 @@ def build_public_prune_curves():
         # Mark where default prune() actually stops (including noise floor!)
         p_def = signewton.prune.prune(t_dt, x)
         p_crs = signewton.prune.prune(t_dt, x, error_per_point=theta_coarse)
+        noise_rel = p_def.noise / span
+        if noise_rel > 1e-5:
+            ax.axhline(noise_rel, color="#c0392b", lw=1.0, ls="-.", alpha=0.85)
         def_pct = 100.0 * len(p_def) / n
         def_rmse = max(p_def.rmse / span, 1e-6)
-        ax.scatter([def_pct], [def_rmse], color=line_col, edgecolor="k", s=34, zorder=5, label="default stop")
+        ax.scatter([def_pct], [def_rmse], color=line_col, edgecolor="k", s=34, zorder=5)
 
         ax.set_ylim(1e-5, 1.0)
         ax.set_xlim(0.1, 110)
@@ -1269,8 +1272,15 @@ def build_public_prune_curves():
         ax.set_xlabel("points kept (%, log — left is smaller)", fontsize=8.5)
     for ax in axes[:, 0]:
         ax.set_ylabel("RMSE / range (log — down is less error)", fontsize=8.5)
-    handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="outside upper right", ncols=4, frameon=False, fontsize=8.8)
+    from matplotlib.lines import Line2D
+    handles = [
+        Line2D([], [], color=C_PRIMARY, lw=1.7, label="error curve (RMSE / range)"),
+        Line2D([], [], color=C_TERTIARY, lw=1.1, ls="--", label="default θ line"),
+        Line2D([], [], color=C_SECONDARY, lw=1.1, ls=":", label="coarse θ = 0.001"),
+        Line2D([], [], color="#c0392b", lw=1.0, ls="-.", label="white-noise floor (σ / range)"),
+        Line2D([], [], marker="o", ls="", color=C_PRIMARY, markeredgecolor="k", ms=6, label="default stop"),
+    ]
+    fig.legend(handles=handles, loc="outside upper right", ncols=5, frameon=False, fontsize=8.4)
     img = save_fig(fig, OUT, f"{PREFIX}public-curves", "Prune error vs percentage of points kept on canonical public and synthetic datasets")
     tbl = table(
         ["dataset", "input pts", "default kept", "reduction", "default RMSE", "coarse kept", "coarse red.", "coarse RMSE"],
@@ -1302,16 +1312,15 @@ def write(items, params, res, sw, qual, opt, rate, length, scale, noise, tuning,
         secs[anchor] = (title, body)
 
     n_blocks = len(items)
-    intro = ("<p>High-rate sensor streams often record thousands of points per hour even when the underlying curve "
-             "barely moves, slowing down storage, scans, and plotting. <b><code>signewton.prune</code></b> reduces data "
-             "volume by keeping only the subset of points needed to reconstruct the series as straight line segments—retaining "
-             "roughly <b>2–4% of points</b> by default while staying within <b>4–6% of the globally optimal</b> piecewise-linear "
-             "approximation (and achieving <b>1.3–2.5× lower RMSE</b> than swinging door, LTTB, and Visvalingam-Whyatt "
-             "at the same point count).</p>"
-             + code_snippet("Quickstart: linear-piecewise pruning", """import signewton.prune as sp
+    intro = ("<p><b><code>signewton.prune</code></b> reduces time-series point count by keeping the subset of points "
+             "needed to reconstruct the series via linear interpolation. Depending on signal complexity, default "
+             "settings retain roughly <b>2–4% of points</b> on slower process tags and <b>7–35%</b> on denser public "
+             "waveforms, staying within <b>4–6% of the globally optimal</b> piecewise-linear approximation (and "
+             "1.3–2.5× lower RMSE than swinging door, LTTB, and Visvalingam-Whyatt at the same point count).</p>"
+             + code_snippet("Quickstart", """import signewton.prune as sp
 
-# Default: auto error_per_point (θ) + noise floor
-res = sp.prune(times, values)                         # keeps ~2-4% of points
+# Default: auto error_per_point (θ) + white-noise floor
+res = sp.prune(times, values)
 # Add an absolute worst-case bound in the signal's units:
 res = sp.prune(times, values, error_per_point=1e-3, max_error=0.5)""")
              + "<p class='muted'>For packing pruned <code>(time, value)</code> streams into compact binary storage, "
@@ -1326,9 +1335,12 @@ res = sp.prune(times, values, error_per_point=1e-3, max_error=0.5)""")
     pub_curves_img, pub_curves_tbl = build_public_prune_curves()
     section("public-curves", "2. Error vs. size tradeoffs on public datasets",
             "<p>Vertical axis is reconstruction RMSE relative to range (log — down is less error); horizontal axis is "
-            "percentage of points kept (log — left is smaller). The diagonal dashed lines show the <code>error_per_point</code> "
-            "(θ) stopping rule: where a signal's error curve crosses the θ-line (or hits its noise floor), <code>prune()</code> "
-            "stops. Dots mark where default <code>prune()</code> stops on each dataset.</p>"
+            "percentage of points kept (log — left is smaller). Two stopping bounds are drawn on each panel: the "
+            "diagonal <b>θ-line</b> (<code>error_per_point</code>) and the horizontal <b>white-noise floor</b> "
+            "(estimated <code>σ / range</code>, when detected). Default <code>prune()</code> stops where excess error "
+            "above the noise floor <code>√(e² − σ²)</code> crosses the θ-line—hugging the noise floor on noisy signals "
+            "(SKAB, Noisy Sine, Pyrometer, ECG) and following the curve down to the θ-line on low-noise or irregular-clock "
+            "signals (UCI Hydraulic, IRIS Seismic, Smartphone IMU).</p>"
             + pub_curves_img + pub_curves_tbl)
 
     section("tuning", "Choosing θ and max_points", theta_section(tuning))

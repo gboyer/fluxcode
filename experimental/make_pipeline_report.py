@@ -410,14 +410,14 @@ def main() -> None:
     fig_rd = plot_pipeline_rd(stats)
     decomp_tbl = render_decomp_table(stats)
 
-    intro = f"""<p><code>signewton.prune</code> and <code>signewton.codec</code> solve complementary halves of the
-time-series storage problem: <b>pruning</b> removes redundant samples before storage (shrinking point counts by 10–50×),
-and <b>multi-series packing</b> encodes the surviving irregular <code>(time, value)</code> vertices across many channels
-into a single self-describing block group. Chained together on slow or oversampled telemetry, they reach
-<b>0.3–2.0 bits per original sample</b>—<b>60×–400× smaller</b> than uncompressed <code>(float64, int64)</code>.</p>
-{code_snippet("Quickstart: end-to-end prune -> multi-series codec", '''import signewton.prune as sp, signewton.codec as sc
+    intro = f"""<p><code>signewton.prune</code> and <code>signewton.codec</code> address two separate stages of
+time-series storage: <b>pruning</b> drops redundant points prior to encoding, and <b>multi-series packing</b> encodes
+the kept irregular <code>(time, value)</code> vertices across multiple channels into one block group. On multi-channel
+PLC and smart-meter bundles below, chaining them reaches <b>0.3–2.8 bits per original 128-bit <code>(t, v)</code>
+sample</b>.</p>
+{code_snippet("Quickstart", '''import signewton.prune as sp, signewton.codec as sc
 
-# 1. Prune each channel to its essential linear-piecewise vertices
+# 1. Prune each channel to its linear-piecewise vertices
 pruned = {tag: sc.SeriesInput(r.values, r.times)
           for tag, (t, x) in channels.items() for r in [sp.prune(t, x)]}
 # 2. Pack all pruned channels + timestamps into one multi-series block group

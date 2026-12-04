@@ -78,12 +78,12 @@ hr{border:0;border-top:1px solid var(--line);margin:24px 0}
 <header class='site-header'><a class='brand' href='index.html'>signewton</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html'>Overview</a><a href='values.html' class='active'>Values</a><a href='time.html'>Timestamps</a><a href='prune.html'>Prune</a><a href='series.html'>Multi-Series</a><a href='pipeline.html'>All Together</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
 <h1>Values: float64 value compression</h1>
 <p><code>signewton.codec</code> packs <code>float64</code> time-series values (64 bits/sample raw) into
-self-describing block groups with strict per-block error bounds. Across <b>14 public dataset families</b>
-(<b>94 series</b>, <b>29,221,196 samples</b>, 233.8 MB uncompressed), default settings compress values
-to a sample-weighted average of <b>4.03 bits/sample</b> (<b>15.9×</b> smaller than raw
-<code>float64</code>, <b>2.6×</b> smaller than raw zstd), recover decimal, rational, and calibrated-ADC
-grids bit-exact, and decode at <b>2.5–5.0 GB/s</b> on a single core. Every block group passed
-<code>signewton.codec.verify.encode_group</code> with <b>0 errors</b>.</p>
+self-describing block groups with per-block error bounds. Across <b>14 public dataset families</b>
+(<b>94 series</b>, <b>29,221,196 samples</b>, 233.8 MB uncompressed), default settings average
+<b>4.03 bits/sample</b> (<b>15.9×</b> smaller than raw <code>float64</code>,
+<b>2.6×</b> smaller than raw zstd), recover decimal, rational, and calibrated-ADC grids bit-exact,
+and decode at <b>2.5–5.0 GB/s</b> on a single MacBook Air M3 core. All 94 series passed
+<code>signewton.codec.verify.encode_group</code> with 0 errors.</p>
 <div class='snippet-box'><div class='snippet-head'>Quickstart: value compression</div><pre><code>import signewton.codec as sc
 
 group = sc.encode_group(values, block_len=1000)      # default: ~5 bps, &lt;=0.003% RMSE

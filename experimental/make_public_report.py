@@ -592,6 +592,10 @@ def build_values_expo() -> str:
         fig = plot_zoom_expo(rows, comp_color=color, comp_label=comp_label)
         img = save_fig(fig, OUT, f"values-expo-{slug_name}", f"Values Data Expo: {pill_label}")
         if slug_name == "default":
+            # Also save a compact 3-row hero visual for index.html (ECG exact, Seismic continuous, Noisy Sine noise floor)
+            hero_rows = [rows[0], rows[1], rows[3]]
+            fig_hero = plot_zoom_expo(hero_rows, figsize_per_row=2.55, comp_color=color, comp_label=comp_label)
+            save_fig(fig_hero, OUT, "values-hero-quant", "Value compression and quantization on ECG, Seismic, and Noisy Sine")
             cap = (
                 "<b>Default (<code>Params()</code>):</b> MIT-BIH ECG snaps to its native 0.005 mV ADC grid and decodes "
                 "<b>bit-exact</b> (0 error); IRIS Seismic, UCI Power, and Noisy Sine stay tightly bounded within the noise "
@@ -656,7 +660,7 @@ def main() -> None:
     groups: dict[str, dict[str, float]] = results["groups"]
     series_rows: list[dict[str, Any]] = results["series"]
 
-    clean_outputs(OUT, ("values.html", "public.html", "public-*.svg", "values-expo-*.svg"))
+    clean_outputs(OUT, ("values.html", "public.html", "public-*.svg", "values-expo-*.svg", "values-hero-*.svg"))
 
     expo_html = build_values_expo()
     synth_table = render_synthetic_ratios_table()
@@ -673,12 +677,12 @@ def main() -> None:
     avg_raw = sum(float(d["raw"]) * int(d["n"]) for d in groups.values()) / tot_samples
 
     intro = f"""<p><code>signewton.codec</code> packs <code>float64</code> time-series values (64 bits/sample raw) into
-self-describing block groups with strict per-block error bounds. Across <b>{len(groups)} public dataset families</b>
-(<b>{tot_series} series</b>, <b>{tot_samples:,} samples</b>, {tot_mb:.1f} MB uncompressed), default settings compress values
-to a sample-weighted average of <b>{avg_def:.2f} bits/sample</b> (<b>{64.0 / avg_def:.1f}×</b> smaller than raw
-<code>float64</code>, <b>{avg_raw / avg_def:.1f}×</b> smaller than raw zstd), recover decimal, rational, and calibrated-ADC
-grids bit-exact, and decode at <b>2.5–5.0 GB/s</b> on a single core. Every block group passed
-<code>signewton.codec.verify.encode_group</code> with <b>0 errors</b>.</p>
+self-describing block groups with per-block error bounds. Across <b>{len(groups)} public dataset families</b>
+(<b>{tot_series} series</b>, <b>{tot_samples:,} samples</b>, {tot_mb:.1f} MB uncompressed), default settings average
+<b>{avg_def:.2f} bits/sample</b> (<b>{64.0 / avg_def:.1f}×</b> smaller than raw <code>float64</code>,
+<b>{avg_raw / avg_def:.1f}×</b> smaller than raw zstd), recover decimal, rational, and calibrated-ADC grids bit-exact,
+and decode at <b>2.5–5.0 GB/s</b> on a single MacBook Air M3 core. All {tot_series} series passed
+<code>signewton.codec.verify.encode_group</code> with 0 errors.</p>
 {code_snippet("Quickstart: value compression", '''import signewton.codec as sc
 
 group = sc.encode_group(values, block_len=1000)      # default: ~5 bps, <=0.003% RMSE

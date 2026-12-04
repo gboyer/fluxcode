@@ -77,129 +77,131 @@ hr{border:0;border-top:1px solid var(--line);margin:24px 0}
 </style></head><body>
 <header class='site-header'><a class='brand' href='index.html'>signewton</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html' class='active'>Overview</a><a href='values.html'>Values</a><a href='time.html'>Timestamps</a><a href='prune.html'>Prune</a><a href='series.html'>Multi-Series</a><a href='pipeline.html'>All Together</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
 <h1>signewton</h1>
-<p><code>signewton</code> provides two complementary tools for scientific and engineering time series:
-<b><code>signewton.codec</code></b> for fast, error-bounded storage compression and <b><code>signewton.prune</code></b>
-for linear-piecewise volume reduction. Use either one on its own, or chain them together—pruning a high-volume
-stream first and packing the surviving <code>(time, value)</code> vertices across many channels into a single
-<code>signewton.codec</code> block group.</p>
+<p><code>signewton</code> contains two time-series libraries:
+<b><code>signewton.codec</code></b> for error-bounded float64/timestamp compression and
+<b><code>signewton.prune</code></b> for linear-piecewise point reduction. They can be used independently or chained
+together—pruning a series first and packing the kept <code>(time, value)</code> vertices across multiple channels into
+a single block group.</p>
 <div class='kpi-grid'>
   <div class='kpi'>
-    <div class='kpi-val'>15.9× smaller</div>
-    <div class='kpi-label'>Float64 value compression</div>
-    <div class='kpi-sub'>4.03 bits/sample avg across 14 public families (~29M samples); exact on ADC/decimal/rational grids</div>
+    <div class='kpi-val'>4.03 bps (15.9×)</div>
+    <div class='kpi-label'>Mean value size</div>
+    <div class='kpi-sub'>Sample-weighted across 14 public families (~29M float64 samples); exact on ADC/decimal/rational grids</div>
   </div>
   <div class='kpi'>
     <div class='kpi-val'>2.5–5.0 GB/s</div>
-    <div class='kpi-label'>Single-core decode speed</div>
-    <div class='kpi-sub'>Rust core (<code>signewton-rs</code>) with zero-copy block groups and lazy per-tag slicing</div>
+    <div class='kpi-label'>Single-core decode (MacBook Air M3)</div>
+    <div class='kpi-sub'>Rust core (<code>signewton-rs</code>) with zero-copy block groups and lazy per-tag views</div>
   </div>
   <div class='kpi'>
-    <div class='kpi-val'>65–98% fewer pts</div>
+    <div class='kpi-val'>2–35% pts kept</div>
     <div class='kpi-label'>Linear-piecewise pruning</div>
-    <div class='kpi-sub'>65–90% dropped on active public waves; 95–98% on slow process tags (within 4–6% of DP optimum)</div>
+    <div class='kpi-sub'>Depends on signal complexity (~2–4% on slow process tags, ~7–35% on denser public series; within 4–6% of DP optimum)</div>
   </div>
   <div class='kpi'>
-    <div class='kpi-val'>60–400× total</div>
+    <div class='kpi-val'>0.3–2.8 bps</div>
     <div class='kpi-label'>Prune + multi-series codec</div>
-    <div class='kpi-sub'>0.3–2.0 bits per original sample on multi-channel PLC, smart-meter &amp; SCADA telemetry</div>
+    <div class='kpi-sub'>Bits per original 128-bit <code>(t, v)</code> sample on multi-channel PLC and smart-meter bundles</div>
   </div>
 </div>
-<div class='snippet-box'><div class='snippet-head'>Quickstart: compress values, timestamps, or prune first</div><pre><code>import signewton.codec as sc, signewton.prune as sp
+<div class='snippet-box'><div class='snippet-head'>Quickstart</div><pre><code>import signewton.codec as sc, signewton.prune as sp
 
 # Compress float64 values (+ optional timestamps) directly:
 payload = sc.encode_group(values, times=times, block_len=1000).payload
 decoded = sc.decode_group(payload)                    # .values, .times
 
-# Or prune slow/oversampled series first, then pack many tags together:
-p = sp.prune(times, values)                           # keeps ~2-4% of points
+# Or prune redundant points first, then pack multiple tagged series together:
+p = sp.prune(times, values)                           # linear-piecewise vertices (2-35% kept)
 bundle = sc.encode_tagged({&quot;sensor_1&quot;: sc.SeriesInput(p.values, p.times)}).payload</code></pre></div>
 <h2 id='explore'>Explore signewton</h2>
 <div class='card-grid'>
 <a class='card' href='values.html'>
   <span class='tag'>Value compression</span>
   <h3>Values</h3>
-  <p>Zoomed-out &amp; zoomed-in quantization demos, real-world size-vs-error scatterplots, synthetic stress ratios,
-  hidden ADC/rational grid recovery, and throughput across 14 dataset families (~29M samples).</p>
+  <p>Multi-order delta coding, noise-floor quantization, and binary/decimal/rational/ADC grid detection across 14 public dataset families.</p>
 </a>
 <a class='card' href='time.html'>
   <span class='tag'>Time compression</span>
   <h3>Timestamps</h3>
-  <p>Watch real phone-clock and synthetic jitter collapse under <code>time_error=0.05</code> while irregular exchange
-  ticks stay exact, plus gap costs and bit-plane mechanics.</p>
+  <p>GCD-factored clock grids, per-block bit-plane residuals, and grid-snapping <code>time_error</code> quantization.</p>
 </a>
 <a class='card' href='prune.html'>
   <span class='tag'>Cardinality reduction</span>
   <h3>Prune</h3>
-  <p>Linear-piecewise point selection on public datasets, log-log error-vs-size curves with diagonal θ stopping lines,
-  noise floor, optimality against DP, and speed.</p>
+  <p>Bottom-up L2 point ranking with refinement, amortized θ stopping, noise-floor gating, and <code>max_error</code> bounds.</p>
 </a>
 <a class='card' href='series.html'>
   <span class='tag'>Multi-series packing</span>
   <h3>Multi-Series</h3>
-  <p>Packing tens to thousands of tagged sensors into a single block group with shape-based ordering, gated flushes,
-  and lazy per-tag decoding (up to −71% on sparse tags).</p>
+  <p>Tagged block groups with shape-based series ordering, gated zstd flushes, and lazy per-tag decoding.</p>
 </a>
 <a class='card' href='pipeline.html'>
-  <span class='tag'>End-to-end pipeline</span>
+  <span class='tag'>Combined pipeline</span>
   <h3>All Together</h3>
-  <p>Chaining <code>signewton.prune</code> &rarr; multi-series <code>signewton.codec</code> on real multi-channel
-  datasets, decomposing prune vs. codec error, and when <em>not</em> to prune.</p>
+  <p>Chaining <code>prune</code> into multi-series <code>codec</code>: error decomposition, compounding sizes, and when not to prune.</p>
 </a>
 <a class='card' href='spec.html'>
   <span class='tag'>Reference</span>
   <h3>Format Specification</h3>
-  <p>The normative binary layout and design rationale for <code>signewton.codec</code> block groups
-  (<code>docs/SPEC.md</code>).</p>
+  <p>Normative binary wire layout and design rationale for <code>signewton.codec</code> block groups (<code>docs/SPEC.md</code>).</p>
 </a>
 <a class='card' href='experiments.html'>
   <span class='tag'>Deep dives</span>
   <h3>Experiments &amp; Case Studies</h3>
-  <p>All 34 codecs on 12 synthetic stress signals, a swinging-door historian (SDT) case study, and rate-control
-  experiments.</p>
+  <p>34-codec synthetic stress matrix, swinging-door historian (SDT) study, and rate-control experiments.</p>
 </a>
-</div><h2 id='prune-overview'>Prune in action: linear-piecewise cardinality reduction</h2>
+</div><h2 id='values-overview'>Values: quantization &amp; exact grid recovery</h2>
+<figure class='figure-card'>
+  <a href='values.html#expo'><img src='values-hero-quant.svg' alt='Value compression on MIT-BIH ECG, IRIS Seismic, and Noisy Sine'></a>
+  <figcaption>Zoomed-out overviews (left) and zoomed-in reconstructions with residuals (right) at default settings.
+  MIT-BIH ECG snaps to its 0.005 mV ADC grid and decodes bit-exact; IRIS Seismic stays within 3.7×10<sup>−9</sup> m/s;
+  Noisy Sine quantizes within its estimated white-noise floor.
+  <a href='values.html'>Explore Values &amp; interactive B=8 / B=6 comparison &rarr;</a></figcaption>
+</figure>
+
+<h2 id='prune-overview'>Prune: linear-piecewise point reduction</h2>
 <figure class='figure-card'>
   <a href='prune.html#expo'><img src='prune-hero-piecewise.svg' alt='Linear-piecewise pruning on UCI Power, UCI Hydraulic, and MIT-BIH ECG'></a>
   <figcaption>Zoomed-out overviews (left) and zoomed-in linear-piecewise fits with kept vertices and chord residuals
-  (right) on three real public datasets at default settings. <code>signewton.prune</code> drops 65–90% of points on
-  these active windows (and 95–98% on slower hourly process tags) while preserving steps, cycles, and sharp ECG QRS peaks.
+  (right) at default settings. Kept point counts adapt to signal complexity (9.9% on hydraulic cycles, 22.6% on 360 Hz
+  ECG, 35.4% on noisy 1-min power; ~2–4% on slower hourly process tags).
   <a href='prune.html'>Explore Prune &rarr;</a></figcaption>
 </figure>
 
-<h2 id='size-vs-error'>Values in action: size vs. error on real-world data</h2>
+<h2 id='size-vs-error'>Size vs. error across codecs on real-world data</h2>
 <figure class='figure-card'>
   <a href='values.html#scatter'><img src='public-scatter.svg' alt='Real-world mean bits per sample vs mean RMSE across codecs'></a>
-  <figcaption>Equal-weighted mean bits per sample vs. mean RMSE (log) across 9 diverse public datasets. The purple
-  curve sweeps <code>signewton.codec</code> from B = 6 to 16; the dark diamond marks default settings (~5.0 bits/sample,
-  ~0.003% mean RMSE).
-  <a href='values.html'>Explore Values &amp; zoomed waveform demos &rarr;</a></figcaption>
+  <figcaption>Equal-weighted mean bits per sample vs. mean RMSE (log) across 9 public datasets. The purple curve sweeps
+  <code>signewton.codec</code> from B = 6 to 16; the dark diamond marks default settings (~5.0 bits/sample, ~0.003%
+  mean RMSE).
+  <a href='values.html#scatter'>View full codec comparison &rarr;</a></figcaption>
 </figure>
 
-<h2 id='which-tool'>Which tool should I use?</h2>
+<h2 id='which-tool'>Which tool for which workload</h2>
 <table class='decision-table'>
-  <tr><th class='l'>Workload</th><th class='l'>Recommended setup</th><th class='l'>What you get</th><th class='l'>See</th></tr>
+  <tr><th class='l'>Workload</th><th class='l'>Suggested setup</th><th class='l'>Observed behavior</th><th class='l'>Details</th></tr>
   <tr>
     <td class='l'><b>High-frequency waveforms</b><br><span class='muted'>Vibration, ECG, seismic, audio</span></td>
     <td class='l'><code>signewton.codec</code> only (default <code>Params()</code>)</td>
-    <td class='l'>4–9 bps (7–15× smaller), 0–0.003% RMSE, 2.5–5 GB/s decode</td>
+    <td class='l'>4–9 bps (7–15× smaller), 0–0.003% RMSE, 2.5–5 GB/s decode (M3)</td>
     <td class='l'><a href='values.html'>Values &rarr;</a></td>
   </tr>
   <tr>
     <td class='l'><b>Jittered IoT / host clocks</b><br><span class='muted'>Smartphone IMU, arrival timestamps</span></td>
     <td class='l'><code>Params(time_error=0.05)</code> (or <code>0.15</code> for heavy jitter)</td>
-    <td class='l'>Snaps jitter to clean grid; irregular events stay exact</td>
+    <td class='l'>Snaps periodic jitter to a grid; leaves irregular events exact</td>
     <td class='l'><a href='time.html'>Timestamps &rarr;</a></td>
   </tr>
   <tr>
     <td class='l'><b>Slow / oversampled telemetry</b><br><span class='muted'>PLC, smart meters, SCADA, weather</span></td>
     <td class='l'><code>signewton.prune</code> &rarr; <code>signewton.codec.encode_tagged</code></td>
-    <td class='l'>90–98% fewer points; 0.3–2.0 bits/orig-sample (60–400×)</td>
+    <td class='l'>0.3–2.8 bits per original 128-bit <code>(t, v)</code> sample</td>
     <td class='l'><a href='pipeline.html'>All Together &rarr;</a></td>
   </tr>
   <tr>
     <td class='l'><b>Many tagged sensors / sparse archives</b><br><span class='muted'>Tens to thousands of channels</span></td>
     <td class='l'><code>signewton.codec.encode_tagged</code> (shape order, default)</td>
-    <td class='l'>Up to −71% smaller on sparse tags; lazy per-tag decode</td>
+    <td class='l'>Up to −71% smaller on sparse tags; lazy per-tag slicing</td>
     <td class='l'><a href='series.html'>Multi-Series &rarr;</a></td>
   </tr>
 </table>
