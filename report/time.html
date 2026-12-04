@@ -1,30 +1,30 @@
 <!doctype html>
-<html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>signewton.codec timestamps: the time axis</title><style>
-:root{--bg:#fff;--fg:#1a1a1a;--muted:#666;--line:#ddd;--surface:#f7f7f8;--surface-hover:#eeeef0;--accent:#2a5bd7;--accent-bg:#eaf0ff;--hl:#dcefdc;--l1:#e8f3e8;--l2:#fff3cc;--l3:#ffe0cc;--l4:#ffcccc}
-@media (prefers-color-scheme:dark){:root{--bg:#161616;--fg:#e8e8e8;--muted:#999;--line:#333;--surface:#202022;--surface-hover:#2a2a2e;--accent:#7aa2ff;--accent-bg:#1c2740;--hl:#254025;--l1:#1f2e1f;--l2:#3a3418;--l3:#40291a;--l4:#452020}}
+<html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Timestamps: compressing the time axis</title><style>
+:root{--bg:#fff;--fg:#1a1a1a;--muted:#5c6370;--line:#dde0e4;--surface:#f7f8fa;--surface-hover:#eceef2;--accent:#4c2a85;--accent-2:#2a5bd7;--accent-bg:#efeaf8;--hl:#dcefdc;--l1:#e8f3e8;--l2:#fff3cc;--l3:#ffe0cc;--l4:#ffcccc}
+@media (prefers-color-scheme:dark){:root{--bg:#151618;--fg:#e8eaed;--muted:#9aa0a6;--line:#2f3237;--surface:#1e2024;--surface-hover:#282b30;--accent:#b695f8;--accent-2:#7aa2ff;--accent-bg:#2a223b;--hl:#254025;--l1:#1f2e1f;--l2:#3a3418;--l3:#40291a;--l4:#452020}}
 *{box-sizing:border-box}
-body{background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,sans-serif;max-width:1200px;margin:0 auto;padding:0 20px 48px}
-a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+body{background:var(--bg);color:var(--fg);font:15px/1.58 system-ui,-apple-system,sans-serif;max-width:1200px;margin:0 auto;padding:0 20px 56px}
+a{color:var(--accent-2);text-decoration:none}a:hover{text-decoration:underline}
 header.site-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;margin-bottom:20px;border-bottom:1px solid var(--line)}
-header.site-header .brand{font-weight:700;font-size:16px;color:var(--fg);letter-spacing:-0.01em}
+header.site-header .brand{font-weight:700;font-size:17px;color:var(--fg);letter-spacing:-0.02em}
 header.site-header .brand:hover{text-decoration:none}
 nav.site-nav{display:flex;flex-wrap:wrap;gap:4px}
-nav.site-nav a{padding:4px 10px;border-radius:6px;font-size:13.5px;color:var(--muted);font-weight:500}
+nav.site-nav a{padding:5px 10px;border-radius:6px;font-size:13.5px;color:var(--muted);font-weight:500}
 nav.site-nav a:hover{background:var(--surface-hover);color:var(--fg);text-decoration:none}
 nav.site-nav a.active{background:var(--accent-bg);color:var(--accent);font-weight:600}
 h1{font-size:28px;line-height:1.2;margin:8px 0 12px;letter-spacing:-0.02em}
-h2{margin-top:36px;border-top:1px solid var(--line);padding-top:16px;font-size:20px}
+h2{margin-top:38px;border-top:1px solid var(--line);padding-top:16px;font-size:20px;letter-spacing:-0.01em}
 h3{margin-top:24px;font-size:16.5px}
-table{border-collapse:collapse;margin:8px 0 12px;font-size:13.5px;font-variant-numeric:tabular-nums;display:block;overflow-x:auto}
-th,td{border:1px solid var(--line);padding:4px 8px;text-align:right;white-space:nowrap}
-th{background:var(--surface)}
+table{border-collapse:collapse;margin:8px 0 14px;font-size:13.5px;font-variant-numeric:tabular-nums;display:block;overflow-x:auto}
+th,td{border:1px solid var(--line);padding:5px 9px;text-align:right;white-space:nowrap}
+th{background:var(--surface);font-weight:600}
 th:first-child,td:first-child,td.l,th.l{text-align:left}
 td.best{background:var(--hl);font-weight:600}
 td.r1{background:var(--l1)}td.r2{background:var(--l2)}td.r3{background:var(--l3)}td.r4{background:var(--l4)}
 tr.fam td:first-child{border-left:4px solid var(--c,var(--line))}
-img{max-width:100%;height:auto;background:#fff;border-radius:4px}
+img{max-width:100%;height:auto;background:#fff;border:1px solid var(--line);border-radius:6px;display:block}
 nav.toc{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:18px 0 24px}
-nav.toc h2{margin:0 0 8px;padding:0;border:0;font-size:14px;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted)}
+nav.toc h2{margin:0 0 8px;padding:0;border:0;font-size:13px;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted)}
 nav.toc ul{columns:2;list-style:none;padding-left:0;margin:0;font-size:14px}
 nav.toc li{margin:3px 0;break-inside:avoid}
 nav.toc ul ul{columns:1;padding-left:16px;font-size:13px}
@@ -34,19 +34,40 @@ details.data-table>summary{cursor:pointer;padding:8px 12px;font-size:13.5px;font
 details.data-table>summary:hover{color:var(--fg)}
 details.data-table[open]>summary{border-bottom:1px solid var(--line);color:var(--fg)}
 details.data-table>.table-wrap{padding:8px 12px;background:var(--bg);border-radius:0 0 6px 6px}
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:18px 0 22px}
+.kpi{padding:14px 16px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.kpi .kpi-val{font-size:24px;font-weight:700;letter-spacing:-0.02em;color:var(--accent);line-height:1.15}
+.kpi .kpi-label{font-size:13.5px;font-weight:600;color:var(--fg);margin-top:4px}
+.kpi .kpi-sub{font-size:12.5px;color:var(--muted);margin-top:2px;line-height:1.4}
 .two-col{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin:18px 0 20px}
 .pillar{padding:16px 18px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
 .pillar h3{margin:0 0 6px;font-size:17px}
 .pillar p{margin:0;font-size:14px;color:var(--muted);line-height:1.5}
 .pillar p strong,.pillar p b{color:var(--fg)}
-.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px;margin:20px 0 28px}
-.card{display:block;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);transition:border-color 0.15s}
+.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;margin:18px 0 26px}
+.card{display:block;padding:15px 16px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);transition:border-color 0.15s}
 .card:hover{border-color:var(--accent);text-decoration:none}
-.card .tag{display:inline-block;font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);margin-bottom:4px}
+.card .tag{display:inline-block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);margin-bottom:4px}
 .card h3{margin:0 0 6px;font-size:16px;color:var(--accent)}
 .card p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.45}
-.figure-card{margin:18px 0 24px;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
-.figure-card figcaption{margin-top:8px;font-size:13.5px;color:var(--muted)}
+.figure-card{margin:16px 0 24px;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.figure-card figcaption{margin-top:8px;font-size:13.5px;color:var(--muted);line-height:1.45}
+.compare-box{margin:16px 0 24px;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.compare-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.compare-title{font-size:13.5px;font-weight:600;color:var(--fg)}
+.compare-pills{display:flex;flex-wrap:wrap;gap:6px}
+.compare-pills button{appearance:none;border:1px solid var(--line);background:var(--bg);color:var(--muted);padding:4px 11px;border-radius:999px;font-size:12.5px;font-weight:500;cursor:pointer;transition:all 0.12s}
+.compare-pills button:hover{color:var(--fg);border-color:var(--accent)}
+.compare-pills button.active{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
+.compare-panel{display:none}
+.compare-panel.active{display:block}
+.compare-caption{margin-top:8px;font-size:13.5px;color:var(--muted);line-height:1.45}
+.snippet-box{margin:14px 0 20px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
+.snippet-head{padding:6px 12px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);border-bottom:1px solid var(--line)}
+.snippet-box pre{margin:0;border:0;border-radius:0;background:transparent;padding:10px 14px}
+.callout{margin:16px 0;padding:12px 15px;border-left:3px solid var(--accent);background:var(--surface);border-radius:0 6px 6px 0;font-size:14px}
+.decision-table{display:table;width:100%}
+.decision-table td,.decision-table th{white-space:normal}
 pre{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto;font-size:13px;line-height:1.45}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.9em}
 pre code{font-size:13px}
@@ -54,70 +75,74 @@ blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--line);colo
 hr{border:0;border-top:1px solid var(--line);margin:24px 0}
 .muted{color:var(--muted)}
 </style></head><body>
-<header class='site-header'><a class='brand' href='index.html'>signewton</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html'>Overview</a><a href='public.html'>Benchmarks</a><a href='time.html' class='active'>Timestamps</a><a href='series.html'>Multi-Series</a><a href='prune.html'>Prune</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
-<h1>signewton.codec timestamps: the time axis</h1>
+<header class='site-header'><a class='brand' href='index.html'>signewton</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html'>Overview</a><a href='values.html'>Values</a><a href='time.html' class='active'>Timestamps</a><a href='prune.html'>Prune</a><a href='series.html'>Multi-Series</a><a href='pipeline.html'>All Together</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
+<h1>Timestamps: compressing the time axis</h1>
 <p>Storing 64-bit timestamps alongside sensor values (64 bits/sample raw) can easily cost more than
 the values themselves—especially on jittered host clocks. <code>signewton.codec</code>'s time axis
 (<a href="spec.html#3-time-axis">SPEC §3</a>) compresses regular and gapped clocks to <b>&lt;0.03 bits/sample</b>
-(56 bytes for 60,000 samples). When minor clock jitter is just acquisition noise rather than signal, we
-recommend setting <b><code>Params(time_error=0.05)</code></b> (5% of the sample interval): it snaps typical jittered
-clocks onto clean grids while leaving clean grids and irregular event streams untouched. Exact timestamps
-(<code>time_error=0</code>) remain the API default when bit-exact clocks are required.</p>
-<p>Every synthetic measurement below isolates the time axis by taking the difference between encoding a 60,000-sample
-block group (60 blocks of 1,000 samples at a nominal 1 kHz, int64 nanosecond ticks) with timestamps and encoding the
-same values without them (4.12 Hz sine wave: 17,887 bytes, 289 µs encode,
-80 µs decode). We show <code>time_error=0.05</code> alongside exact timestamps throughout, and
-cover the full mechanics of <code>time_error</code> in the <a href="#rounding">deep dive</a> at the end.</p>
-<p class='muted'><b>Regenerate:</b> <code>cd experimental &amp;&amp; uv run python make_time_report.py</code>.</p>
-<nav class='toc'><h2 id='contents'>Contents</h2><ul><li><a href='#shapes'>The common shapes</a></li><li><a href='#real-clocks'>Real-world clocks</a></li><li><a href='#gaps'>Cost per gap</a></li><li><a href='#harder'>Harder shapes</a></li><li><a href='#how'>How timestamps are stored</a></li><li><a href='#rounding'>Deep dive: Params.time_error</a></li></ul></nav>
-<h2 id="shapes">The common shapes</h2>
-<p>In practice, most time series fall on either a perfect grid or a grid with occasional gaps. A noisy clock—such as
-host arrival timestamps—is the third common case, and the only one where exact timestamps take more space than the
-values themselves (about 2.5× as much here). Setting <code>time_error=0.05</code> cuts typical 1% jittered clocks by
-two orders of magnitude, while the heavy 2% (σ = 20 µs) noisy clock below drops from 54,051 B to
-2,564 B at 5% and 23 B at 10%.</p>
-<img src='time-shapes.svg' alt='Sample interval over one minute for each clock shape'>
-<table><tr><th class='l'>shape</th><th class='l'>what it is</th><th>exact: bytes (bps)</th><th>exact: vs values</th><th>time_error=0.05: bytes (bps)</th><th>5%: vs values</th><th>irregular blocks</th><th>encode added (exact)</th><th>decode added (exact)</th></tr><tr><td>Perfect grid</td><td class='l'>Every interval exactly 1 ms: hardware-clocked acquisition, resampled or synthesized series.</td><td>56 (0.007)</td><td>+0.3%</td><td>56 (0.007)</td><td>+0.3%</td><td>0/60</td><td>+14 µs (+5%)</td><td>+15 µs (+19%)</td></tr><tr><td>Grid with a few gaps</td><td class='l'>A perfect grid that sometimes skips: dropped packets, reconnects, a paused logger (Poisson, mean 2 gaps per minute, each 5 ms to 3 s).</td><td>64 (0.009)</td><td>+0.4%</td><td>64 (0.009)</td><td>+0.4%</td><td>2/60</td><td>+29 µs (+10%)</td><td>+20 µs (+25%)</td></tr><tr><td>Noisy clock</td><td class='l'>Host timestamps on arrival: 1 ms nominal, σ = 20 µs jitter, µs resolution.</td><td>54,051 (7.207)</td><td>+302.2%</td><td>2,564 (0.342)</td><td>+14.3%</td><td>60/60</td><td>+430 µs (+149%)</td><td>+170 µs (+213%)</td></tr></table><p class='muted'>Each example is the median-size block group across 64 seeds for that shape. Timings are single-threaded, best of 30 runs on an Apple M3; added-time percentages are relative to the values-only encode (289 µs) and decode (80 µs). <i>vs values</i> shows timestamp bytes as a percentage added over the 17,887 value bytes.</p>
-<ul>
-<li><b>Perfect grid</b> takes 56 bytes for 60,000 timestamps regardless of the start time, step size, or tick
-unit. Most of the decode time is simply writing out the 60,000 int64 ticks.</li>
-<li><b>A few gaps</b> turn only the affected blocks irregular. Because all but one interval in each affected block equals
-1, its bit planes are almost entirely zero, adding roughly 20 to 60 bytes per gap (see <a href="#gaps">Cost per gap</a>).</li>
-<li><b>Noisy clock</b> jitter is genuine entropy that no lossless coder can eliminate. At µs resolution, σ = 20 µs (2% of
-the 1 ms interval) carries about 6.4 bits of entropy per sample, and the exact block group uses 7.1 bits. When that
-jitter is measurement noise rather than signal, <code>Params(time_error=0.05)</code> trims most of it and
-<code>0.1</code> snaps it cleanly onto the grid (<a href="#rounding">deep dive below</a>).</li>
-</ul>
-<h2 id="real-clocks">Real-world clocks</h2>
-<p>Across real public datasets (regular 1-min/1-h/10-min grids, gapped buoys and PLCs, jittered ~50 Hz smartphone IMUs,
-and irregular millisecond exchange trades), this chart compares the extra bits/sample added by exact timestamps,
+(56 bytes for 60,000 samples). When minor clock jitter is just acquisition noise rather than signal,
+setting <b><code>Params(time_error=0.05)</code></b> snaps typical jittered clocks onto clean grids while leaving
+clean grids and irregular event streams untouched.</p>
+<div class='snippet-box'><div class='snippet-head'>Quickstart: compressing timestamps</div><pre><code>import signewton.codec as sc
+
+# Exact timestamps (default): &lt;0.03 bps on regular/gapped clocks
+grp = sc.encode_group(values, times=times, block_len=1000)
+# Recommended for jittered clocks: snap jitter within 5% of nominal interval
+grp = sc.encode_group(values, params=sc.Params(time_error=0.05), times=times)</code></pre></div>
+<p class='muted'>Synthetic timing measurements isolate the time axis over 60,000 samples (60 blocks of 1,000 at 1 kHz)
+relative to values-only (17,887 B, 547 µs encode, 148 µs decode).</p>
+<nav class='toc'><h2 id='contents'>Contents</h2><ul><li><a href='#expo'>1. Data expo: see the jitter collapse</a></li><li><a href='#rounding'>2. Error vs. size tradeoffs</a><ul><li><a href='#real-clocks'>Real-world clocks</a></li></ul></li><li><a href='#shapes'>3. Other metrics: clock shapes, gaps &amp; harder patterns</a><ul><li><a href='#gaps'>Cost per gap</a></li><li><a href='#harder'>Harder shapes</a></li></ul></li><li><a href='#how'>4. Deep dive: how timestamps &amp; time_error work</a><ul><li><a href='#time-error-mechanics'>Params.time_error mechanics</a></li></ul></li></ul></nav>
+<h2 id="expo">1. Data expo: see the jitter collapse</h2>
+<p>Sample intervals (<code>dt</code>) zoomed out (left) and zoomed in with a synchronized <code>dt_decoded − dt_raw</code>
+residual strip (right) across three real-world clocks and a synthetic 2% noisy clock. Flip between <b>Exact</b>,
+<b>0.05</b>, and <b>0.15</b> to watch acquisition jitter snap onto a clean grid while irregular Binance trade arrivals
+stay untouched.</p>
+<div class='compare-box'><div class='compare-bar'><span class='compare-title'>Compare timestamp rounding in place:</span><div class='compare-pills' role='group'><button type='button' class='active' data-idx='0' aria-pressed='true'>Exact (time_error=0)</button><button type='button' class='' data-idx='1' aria-pressed='false'>Recommended (time_error=0.05)</button><button type='button' class='' data-idx='2' aria-pressed='false'>Coarse (time_error=0.15)</button></div></div><div class='compare-panel active' data-idx='0'><img src='time-expo-exact.svg' alt='Timestamps Data Expo: Exact (time_error=0)'><div class='compare-caption'><b>Exact (<code>time_error=0</code>):</b> Every timestamp decodes bit-for-bit identically. Switch to <b>0.05</b> or <b>0.15</b> above to watch measurement jitter flatten onto a clean grid while irregular Binance trades stay untouched.</div></div><div class='compare-panel' data-idx='1'><img src='time-expo-t05.svg' alt='Timestamps Data Expo: Recommended (time_error=0.05)'><div class='compare-caption'><b>Recommended (<code>time_error=0.05</code>):</b> Smooths small clock jitter within 5% of the interval while leaving irregular exchange arrivals (Binance) unmodified.</div></div><div class='compare-panel' data-idx='2'><img src='time-expo-t15.svg' alt='Timestamps Data Expo: Coarse (time_error=0.15)'><div class='compare-caption'><b>Coarse (<code>time_error=0.15</code>):</b> The synthetic 2% noisy clock collapses completely onto a flat 1.000 ms grid (+0.004 bps), and real Smartphone IMU jitter shrinks by ~1.7 bps.</div></div></div>
+<h2 id="rounding">2. Error vs. size tradeoffs</h2>
+<p>Sweeping <code>Params.time_error</code> from 0 to 0.10 and plotting the <b>realized</b> maximum timestamp shift
+(% of mean interval, log — down is less error) against timestamp size added (bits/sample, linear — left is smaller).
+Each distinct marker is a discrete 1-2-5 grid or custom lattice chosen by the encoder; deadband logging sits at a single
+exact point because no coarser step satisfies its local-interval bound below <code>time_error=0.5</code>.</p>
+<img src='time-rounding.svg' alt='Realized timestamp error (%) vs bits per sample added'>
+<h3 id="real-clocks">Real-world clocks</h3>
+<p>Across real public datasets (regular grids, gapped buoys and PLCs, jittered ~50 Hz smartphone IMUs, and irregular
+millisecond exchange trades), this chart compares the extra bits/sample added by exact timestamps,
 <code>time_error=0.05</code> (recommended), and <code>time_error=0.15</code>.</p>
 <img src='time-real-clocks.svg' alt='Timestamp bits/sample added across real-world clocks'>
 <table><tr><th class='l'>dataset (channel)</th><th>N</th><th class='l'>clock type</th><th>values only</th><th>+ exact times</th><th>exact cost</th><th>+ time_error=0.05</th><th>5% cost</th><th>+ time_error=0.15</th></tr><tr><td>UCI Power / <code>Global_active_power</code></td><td>2,075,259</td><td class='l'>1-min regular</td><td>5.93</td><td>5.94</td><td>+0.006</td><td>5.94</td><td>+0.006</td><td>5.94</td></tr><tr><td>UCI AirQuality / <code>T</code></td><td>9,357</td><td class='l'>1-h regular</td><td>5.90</td><td>5.93</td><td>+0.032</td><td>5.93</td><td>+0.032</td><td>5.93</td></tr><tr><td>UCI Appliances / <code>T1</code></td><td>19,735</td><td class='l'>10-min regular</td><td>3.21</td><td>3.23</td><td>+0.023</td><td>3.23</td><td>+0.023</td><td>3.23</td></tr><tr><td>SKAB Industrial / <code>Pressure</code></td><td>9,405</td><td class='l'>1-s PLC regular</td><td>2.70</td><td>3.47</td><td>+0.773</td><td>3.47</td><td>+0.773</td><td>3.47</td></tr><tr><td>ERA5 Weather / <code>temp_2m</code></td><td>8,760</td><td class='l'>1-h regular</td><td>4.91</td><td>4.95</td><td>+0.037</td><td>4.95</td><td>+0.037</td><td>4.95</td></tr><tr><td>NOAA Buoy / <code>WSPD_raw</code></td><td>52,523</td><td class='l'>10-min w/ gaps</td><td>4.54</td><td>4.57</td><td>+0.039</td><td>4.57</td><td>+0.039</td><td>4.57</td></tr><tr><td>Smartphone IMU / <code>walk_ax</code></td><td>1,008</td><td class='l'>~50 Hz jittered ms</td><td>8.26</td><td>16.18</td><td>+7.921</td><td>16.18</td><td>+7.921</td><td class='best'>14.50</td></tr><tr><td>Smartphone IMU / <code>run_ax</code></td><td>761</td><td class='l'>~50 Hz jittered ms</td><td>8.09</td><td>17.07</td><td>+8.978</td><td>17.07</td><td>+8.978</td><td class='best'>15.43</td></tr><tr><td>Binance Trades / <code>BTCUSDT_price</code></td><td>1,114,623</td><td class='l'>irregular ms ticks</td><td>3.02</td><td>8.96</td><td>+5.942</td><td>8.96</td><td>+5.942</td><td>8.96</td></tr></table>
 <ul>
 <li><b>Regular and gapped clocks add minimal overhead:</b> UCI Power (2.08M rows, 1-min), UCI AirQuality (1-h),
-UCI Appliances (10-min), ERA5 (1-h), and NOAA Buoy (10-min with gaps) add only <b>+0.006 to +0.028 bps</b>.
-SKAB's 1 Hz industrial PLC clock has occasional drops and drift, adding <b>+0.863 bps</b>.</li>
+UCI Appliances (10-min), ERA5 (1-h), and NOAA Buoy (10-min with gaps) add only <b>+0.006 to +0.039 bps</b>.
+SKAB's 1 Hz industrial PLC clock has occasional drops and drift, adding <b>+0.773 bps</b>.</li>
 <li><b>Jittered smartphone IMU clocks benefit from <code>time_error</code>:</b> Real ~50 Hz phone clocks
-(<code>dt</code> 16–177 ms—far more jitter than 1%) cost <b>+7.92 to +8.98 bps</b> when stored exactly. Setting
-<code>Params(time_error=0.15)</code> smooths out the hardware jitter and saves <b>~1.65–1.68 bps</b> while
-preserving sample order and keeping every timestamp within tolerance.</li>
-<li><b>Irregular event clocks are left exact (Binance trades):</b> Without timestamps, Binance trades average
-<b>4.14 bps</b> across price and quantity, with <code>BTCUSDT_price</code> at <b>3.02 bps bit-exact</b> on
-the $0.01 grid. Adding 1.11M exact irregular millisecond arrival timestamps adds <b>+5.94 bps</b>
-(<b>8.96 bps</b> total for exact cent prices and millisecond timestamps). Because trade arrivals have no
-periodic cadence, <code>time_error=0.05</code> and <code>0.15</code> leave them unmodified instead of
-distorting event timing.</li>
+(<code>dt</code> 16–177 ms) cost <b>+7.92 to +8.98 bps</b> exact; <code>Params(time_error=0.15)</code> smooths out
+hardware jitter and saves <b>~1.65–1.68 bps</b>.</li>
+<li><b>Irregular event clocks stay exact (Binance trades):</b> 1.11M irregular millisecond trade ticks add
+<b>+5.94 bps</b> (<b>8.96 bps</b> total with exact cent prices). Because trade arrivals have no periodic cadence,
+<code>time_error=0.05</code> and <code>0.15</code> leave them unmodified.</li>
+</ul>
+<h2 id="shapes">3. Other metrics: common clock shapes, gaps &amp; harder patterns</h2>
+<p>In practice, most time series fall on either a perfect grid or a grid with occasional gaps. A noisy clock—such as
+host arrival timestamps—is the third common case, and the only one where exact timestamps take more space than the
+values themselves. Setting <code>time_error=0.05</code> cuts typical 1% jittered clocks by two orders of magnitude, while
+the heavy 2% (σ = 20 µs) noisy clock drops from 54,051 B to 2,564 B
+at 5% and 23 B at 10%.</p>
+<img src='time-shapes.svg' alt='Sample interval over one minute for each clock shape'>
+<table><tr><th class='l'>shape</th><th class='l'>what it is</th><th>exact: bytes (bps)</th><th>exact: vs values</th><th>time_error=0.05: bytes (bps)</th><th>5%: vs values</th><th>irregular blocks</th><th>encode added (exact)</th><th>decode added (exact)</th></tr><tr><td>Perfect grid</td><td class='l'>Every interval exactly 1 ms: hardware-clocked acquisition, resampled or synthesized series.</td><td>56 (0.007)</td><td>+0.3%</td><td>56 (0.007)</td><td>+0.3%</td><td>0/60</td><td>+45 µs (+8%)</td><td>+31 µs (+21%)</td></tr><tr><td>Grid with a few gaps</td><td class='l'>A perfect grid that sometimes skips: dropped packets, reconnects, a paused logger (Poisson, mean 2 gaps per minute, each 5 ms to 3 s).</td><td>64 (0.009)</td><td>+0.4%</td><td>64 (0.009)</td><td>+0.4%</td><td>2/60</td><td>+65 µs (+12%)</td><td>+33 µs (+22%)</td></tr><tr><td>Noisy clock</td><td class='l'>Host timestamps on arrival: 1 ms nominal, σ = 20 µs jitter, µs resolution.</td><td>54,051 (7.207)</td><td>+302.2%</td><td>2,564 (0.342)</td><td>+14.3%</td><td>60/60</td><td>+821 µs (+150%)</td><td>+319 µs (+215%)</td></tr></table><p class='muted'>Each example is the median-size block group across 64 seeds for that shape. Timings are single-threaded, best of 5 runs on an Apple M3; added-time percentages are relative to the values-only encode (547 µs) and decode (148 µs). <i>vs values</i> shows timestamp bytes as a percentage added over the 17,887 value bytes.</p>
+<ul>
+<li><b>Perfect grid</b> takes 56 bytes for 60,000 timestamps regardless of start time, step size, or tick unit.</li>
+<li><b>A few gaps</b> turn only the affected blocks irregular, adding roughly 20 to 60 bytes per gap (<a href="#gaps">Cost per gap</a>).</li>
+<li><b>Noisy clock</b> jitter at σ = 20 µs carries ~6.4 bits of entropy/sample (exact uses 7.1 bits); <code>time_error=0.1</code> snaps it cleanly onto the grid.</li>
 </ul>
 <h2 id='gaps'>Cost per gap</h2><p>A 1 ms grid of <b>60,000 samples</b> (60 blocks of 1,000) with <i>k</i> gaps inserted (each lasting 5 ms to 3 s), showing the median across 16 block groups per row. Every row has the same 60,000 samples so bits/sample and bytes per gap stay directly comparable as gap density increases.</p><table><tr><th>gaps (in 60,000 samples)</th><th>avg samples / gap</th><th>irregular blocks</th><th>bytes</th><th>bits/sample</th><th>bytes per gap</th></tr><tr><td>0</td><td>—</td><td>0/60</td><td>52</td><td>0.007</td><td>—</td></tr><tr><td>1</td><td>60,000</td><td>1/60</td><td>44</td><td>0.006</td><td>-8</td></tr><tr><td>2</td><td>30,000</td><td>2/60</td><td>68</td><td>0.009</td><td>8</td></tr><tr><td>5</td><td>12,000</td><td>5/60</td><td>505</td><td>0.067</td><td>91</td></tr><tr><td>10</td><td>6,000</td><td>9/60</td><td>610</td><td>0.081</td><td>56</td></tr><tr><td>20</td><td>3,000</td><td>17/60</td><td>822</td><td>0.110</td><td>38</td></tr><tr><td>60</td><td>1,000</td><td>38/60</td><td>1,040</td><td>0.139</td><td>16</td></tr></table>
 <h2 id="harder">Harder shapes</h2>
 <p>For comparison, here are patterns from <code>bench/time_axis.py</code> that produce many more irregular blocks. Only
 patterns with random intervals end up larger than the values—and with <code>time_error=0.05</code>, the 1% jittered
 clock collapses from 120 KB down to a regular grid. Percentages under <i>vs values</i> are relative to the values-only
-size; timing percentages are relative to values-only encode and decode times.</p><table><tr><th class='l'>timestamps</th><th>exact: bytes (bps)</th><th>exact: vs values</th><th>time_error=0.05: bytes (bps)</th><th>5%: vs values</th><th>irregular blocks</th><th>encode added (exact)</th><th>decode added (exact)</th></tr><tr><td>1 kHz, 20 gaps</td><td>790 (0.105)</td><td>+4.4%</td><td>790 (0.105)</td><td>+4.4%</td><td>19/60</td><td>+162 µs (+56%)</td><td>+69 µs (+86%)</td></tr><tr><td>1 kHz, 1% dropped</td><td>1,252 (0.167)</td><td>+7.0%</td><td>1,252 (0.167)</td><td>+7.0%</td><td>60/60</td><td>+380 µs (+132%)</td><td>+145 µs (+182%)</td></tr><tr><td>drifting clock (0.99998 ms)</td><td>169 (0.023)</td><td>+0.9%</td><td>62 (0.008)</td><td>+0.3%</td><td>60/60</td><td>+269 µs (+93%)</td><td>+134 µs (+167%)</td></tr><tr><td>jitter σ=10 µs, ns resolution</td><td>121,275 (16.170)</td><td>+678.0%</td><td>52 (0.007)</td><td>+0.3%</td><td>60/60</td><td>+495 µs (+172%)</td><td>+193 µs (+242%)</td></tr><tr><td>jitter σ=10 µs, µs resolution</td><td>46,336 (6.178)</td><td>+259.0%</td><td>52 (0.007)</td><td>+0.3%</td><td>60/60</td><td>+423 µs (+146%)</td><td>+166 µs (+209%)</td></tr><tr><td>Poisson events, mean 1 ms, µs</td><td>87,872 (11.716)</td><td>+491.3%</td><td>73,952 (9.860)</td><td>+413.4%</td><td>60/60</td><td>+349 µs (+121%)</td><td>+200 µs (+251%)</td></tr><tr><td>Poisson events, mean 1 ms, ns</td><td>165,409 (22.055)</td><td>+924.7%</td><td>74,256 (9.901)</td><td>+415.1%</td><td>60/60</td><td>+405 µs (+140%)</td><td>+163 µs (+204%)</td></tr><tr><td>deadband logging, ms grid</td><td>56,079 (7.477)</td><td>+313.5%</td><td>56,079 (7.477)</td><td>+313.5%</td><td>60/60</td><td>+565 µs (+196%)</td><td>+250 µs (+314%)</td></tr><tr><td>bursts 10 kHz / idle</td><td>3 (0.000)</td><td>+0.0%</td><td>3 (0.000)</td><td>+0.0%</td><td>60/60</td><td>+152 µs (+53%)</td><td>+132 µs (+166%)</td></tr></table><p class='muted'>A 1% drop rate and a drifting clock stay compact because their intervals only take
+size; timing percentages are relative to values-only encode and decode times.</p><table><tr><th class='l'>timestamps</th><th>exact: bytes (bps)</th><th>exact: vs values</th><th>time_error=0.05: bytes (bps)</th><th>5%: vs values</th><th>irregular blocks</th><th>encode added (exact)</th><th>decode added (exact)</th></tr><tr><td>1 kHz, 20 gaps</td><td>790 (0.105)</td><td>+4.4%</td><td>790 (0.105)</td><td>+4.4%</td><td>19/60</td><td>+338 µs (+62%)</td><td>+128 µs (+86%)</td></tr><tr><td>1 kHz, 1% dropped</td><td>1,252 (0.167)</td><td>+7.0%</td><td>1,252 (0.167)</td><td>+7.0%</td><td>60/60</td><td>+729 µs (+133%)</td><td>+273 µs (+184%)</td></tr><tr><td>drifting clock (0.99998 ms)</td><td>169 (0.023)</td><td>+0.9%</td><td>62 (0.008)</td><td>+0.3%</td><td>60/60</td><td>+518 µs (+95%)</td><td>+257 µs (+173%)</td></tr><tr><td>jitter σ=10 µs, ns resolution</td><td>121,275 (16.170)</td><td>+678.0%</td><td>52 (0.007)</td><td>+0.3%</td><td>60/60</td><td>+921 µs (+169%)</td><td>+367 µs (+247%)</td></tr><tr><td>jitter σ=10 µs, µs resolution</td><td>46,336 (6.178)</td><td>+259.0%</td><td>52 (0.007)</td><td>+0.3%</td><td>60/60</td><td>+803 µs (+147%)</td><td>+314 µs (+212%)</td></tr><tr><td>Poisson events, mean 1 ms, µs</td><td>87,872 (11.716)</td><td>+491.3%</td><td>73,952 (9.860)</td><td>+413.4%</td><td>60/60</td><td>+680 µs (+124%)</td><td>+382 µs (+258%)</td></tr><tr><td>Poisson events, mean 1 ms, ns</td><td>165,409 (22.055)</td><td>+924.7%</td><td>74,256 (9.901)</td><td>+415.1%</td><td>60/60</td><td>+784 µs (+144%)</td><td>+306 µs (+207%)</td></tr><tr><td>deadband logging, ms grid</td><td>56,079 (7.477)</td><td>+313.5%</td><td>56,079 (7.477)</td><td>+313.5%</td><td>60/60</td><td>+1098 µs (+201%)</td><td>+476 µs (+321%)</td></tr><tr><td>bursts 10 kHz / idle</td><td>3 (0.000)</td><td>+0.0%</td><td>3 (0.000)</td><td>+0.0%</td><td>60/60</td><td>+299 µs (+55%)</td><td>+249 µs (+168%)</td></tr></table><p class='muted'>A 1% drop rate and a drifting clock stay compact because their intervals only take
 two or three distinct values. Jitter, Poisson events, and deadband logging have random intervals, and nanosecond
 resolution costs more than microsecond resolution whenever the jitter actually extends down to nanoseconds.</p>
-<h2 id="how">How timestamps are stored</h2>
+<h2 id="how">4. Deep dive: how timestamps &amp; <code>time_error</code> work</h2>
 <ul>
 <li>Each block records a start timestamp, a step, and a reference. The step is the GCD of the block's intervals, and
 dividing each interval by that step produces a quotient written as the reference plus a residual. When all 999 intervals
@@ -135,7 +160,7 @@ stored in nanoseconds, microseconds, or milliseconds.</li>
 <li>Block starts are delta-encoded from the previous block's start, so the 60 starts of a regular block group compress
 to just a few bytes.</li>
 </ul>
-<h2 id="rounding">Deep dive: Params.time_error</h2>
+<h3 id="time-error-mechanics">Params.time_error mechanics &amp; full sweep table</h3>
 <p>When timestamp jitter is just measurement noise, <code>Params(time_error=e)</code> allows signewton.codec to round
 timestamps (<i>e</i> ranges from 0 to 0.5, with 0 keeping them exact). Each block gets a coarse, consistent step where
 at least 95% of timestamps stay within <i>e</i> of their own adjacent interval and no timestamp moves more than <i>e</i>
@@ -160,12 +185,9 @@ each finer 1-2-5 grid becomes eligible, so even a small tolerance still helps.</
 <li><b>No-op on clean grids.</b> Regular blocks are skipped entirely, and timestamps already on a grid are never
 altered.</li>
 <li><b>Ordering and mutations.</b> Timestamp order is preserved across blocks and block groups, and within time blocks
-every sample stays in its original block (a timestamp that would round past the end is clamped to the end). Rounding
-happens once during encoding: <code>update_time_blocks</code> stores newly added timestamps exactly, whereas
-<code>replace_time_blocks</code> re-encodes whole blocks from the supplied samples.</li>
+every sample stays in its original block (a timestamp that would round past the end is clamped to the end).</li>
 </ul>
-<img src='time-rounding.svg' alt='Bits per sample added by timestamps against time error (%)'>
-<table><tr><th class='l'>timestamps</th><th>exact</th><th>e = 0.02</th><th>e = 0.05</th><th>e = 0.1</th></tr><tr><td>Perfect grid</td><td>56 B · 0/60<br><span class='muted'>+18 µs (+6%)</span></td><td>56 B · 0/60<br><span class='muted'>+37 µs (+13%) · max 0.000</span></td><td>56 B · 0/60<br><span class='muted'>+38 µs (+13%) · max 0.000</span></td><td>56 B · 0/60<br><span class='muted'>+38 µs (+13%) · max 0.000</span></td></tr><tr><td>Grid with a few gaps</td><td>64 B · 2/60<br><span class='muted'>+30 µs (+11%)</span></td><td>64 B · 2/60<br><span class='muted'>+55 µs (+19%) · max 0.000</span></td><td>64 B · 2/60<br><span class='muted'>+55 µs (+19%) · max 0.000</span></td><td>64 B · 2/60<br><span class='muted'>+54 µs (+19%) · max 0.000</span></td></tr><tr><td>Noisy clock</td><td>54,051 B · 60/60<br><span class='muted'>+434 µs (+150%)</span></td><td>21,105 B · 60/60<br><span class='muted'>+578 µs (+200%) · max 0.010</span></td><td>2,564 B · 60/60<br><span class='muted'>+566 µs (+196%) · max 0.050</span></td><td>23 B · 0/60<br><span class='muted'>+88 µs (+31%) · max 0.098</span></td></tr><tr><td>Jitter σ = 10 µs (1%), ns, on round times</td><td>121,275 B · 60/60<br><span class='muted'>+531 µs (+184%)</span></td><td>14,202 B · 60/60<br><span class='muted'>+536 µs (+186%) · max 0.010</span></td><td>52 B · 0/60<br><span class='muted'>+88 µs (+30%) · max 0.046</span></td><td>52 B · 0/60<br><span class='muted'>+89 µs (+31%) · max 0.046</span></td></tr><tr><td>The same, free-running: 50 µs off the epoch's grid</td><td>121,087 B · 60/60<br><span class='muted'>+509 µs (+176%)</span></td><td>14,089 B · 60/60<br><span class='muted'>+546 µs (+189%) · max 0.010</span></td><td>57 B · 0/60<br><span class='muted'>+88 µs (+30%) · max 0.044</span></td><td>56 B · 0/60<br><span class='muted'>+88 µs (+31%) · max 0.054</span></td></tr><tr><td>Drifting clock (0.99998 ms)</td><td>169 B · 60/60<br><span class='muted'>+271 µs (+94%)</span></td><td>68 B · 0/60<br><span class='muted'>+98 µs (+34%) · max 0.020</span></td><td>62 B · 0/60<br><span class='muted'>+98 µs (+34%) · max 0.049</span></td><td>60 B · 0/60<br><span class='muted'>+92 µs (+32%) · max 0.098</span></td></tr><tr><td>Drift and jitter σ = 10 µs, 37 µs off</td><td>121,069 B · 60/60<br><span class='muted'>+473 µs (+164%)</span></td><td>14,092 B · 60/60<br><span class='muted'>+552 µs (+191%) · max 0.010</span></td><td>10 B · 1/60<br><span class='muted'>+120 µs (+41%) · max 0.050</span></td><td>68 B · 0/60<br><span class='muted'>+97 µs (+34%) · max 0.100</span></td></tr><tr><td>Poisson events, mean 1 ms, ns</td><td>165,409 B · 60/60<br><span class='muted'>+400 µs (+139%)</span></td><td>83,464 B · 60/60<br><span class='muted'>+499 µs (+173%) · max 0.001</span></td><td>74,256 B · 60/60<br><span class='muted'>+526 µs (+182%) · max 0.002</span></td><td>68,283 B · 60/60<br><span class='muted'>+524 µs (+181%) · max 0.005</span></td></tr><tr><td>Deadband logging, ms grid</td><td>56,079 B · 60/60<br><span class='muted'>+567 µs (+197%)</span></td><td>56,079 B · 60/60<br><span class='muted'>+665 µs (+230%) · max 0.000</span></td><td>56,079 B · 60/60<br><span class='muted'>+670 µs (+232%) · max 0.000</span></td><td>56,079 B · 60/60<br><span class='muted'>+693 µs (+240%) · max 0.000</span></td></tr><tr><td>1024 Hz clock, jitter 0.5% (no 1-2-5 step divides the period)</td><td>113,104 B · 60/60<br><span class='muted'>+520 µs (+180%)</span></td><td>8,769 B · 49/60<br><span class='muted'>+507 µs (+176%) · max 0.020</span></td><td>102 B · 0/60<br><span class='muted'>+146 µs (+50%) · max 0.050</span></td><td>82 B · 0/60<br><span class='muted'>+146 µs (+51%) · max 0.101</span></td></tr><tr><td>60 Hz clock, jitter 0.5% (no 1-2-5 step divides the period)</td><td>145,307 B · 60/60<br><span class='muted'>+584 µs (+202%)</span></td><td>5,056 B · 48/60<br><span class='muted'>+528 µs (+183%) · max 0.020</span></td><td>135 B · 0/60<br><span class='muted'>+165 µs (+57%) · max 0.051</span></td><td>90 B · 0/60<br><span class='muted'>+157 µs (+54%) · max 0.102</span></td></tr></table><p class='muted'>Each cell shows the bytes added by timestamps and the number of irregular blocks out of 60, followed by the added encode time (as a percentage of the 289 µs values-only encode) and the largest timestamp shift in mean intervals. Timings are single-threaded, best of 30 runs on an Apple M3. The chart samples <i>e</i> every 0.0025.</p>
+<details class='data-table'><summary>Show full Params.time_error sweep table (11 clock patterns)</summary><div class='table-wrap'><table><tr><th class='l'>timestamps</th><th>exact</th><th>e = 0.02</th><th>e = 0.05</th><th>e = 0.1</th></tr><tr><td>Perfect grid</td><td>56 B · 0/60<br><span class='muted'>+42 µs (+8%)</span></td><td>56 B · 0/60<br><span class='muted'>+79 µs (+14%) · max 0.000</span></td><td>56 B · 0/60<br><span class='muted'>+79 µs (+14%) · max 0.000</span></td><td>56 B · 0/60<br><span class='muted'>+79 µs (+14%) · max 0.000</span></td></tr><tr><td>Grid with a few gaps</td><td>64 B · 2/60<br><span class='muted'>+66 µs (+12%)</span></td><td>64 B · 2/60<br><span class='muted'>+109 µs (+20%) · max 0.000</span></td><td>64 B · 2/60<br><span class='muted'>+108 µs (+20%) · max 0.000</span></td><td>64 B · 2/60<br><span class='muted'>+103 µs (+19%) · max 0.000</span></td></tr><tr><td>Noisy clock</td><td>54,051 B · 60/60<br><span class='muted'>+808 µs (+148%)</span></td><td>21,105 B · 60/60<br><span class='muted'>+1023 µs (+187%) · max 0.010</span></td><td>2,564 B · 60/60<br><span class='muted'>+1053 µs (+193%) · max 0.050</span></td><td>23 B · 0/60<br><span class='muted'>+180 µs (+33%) · max 0.098</span></td></tr><tr><td>Jitter σ = 10 µs (1%), ns, on round times</td><td>121,275 B · 60/60<br><span class='muted'>+906 µs (+166%)</span></td><td>14,202 B · 60/60<br><span class='muted'>+995 µs (+182%) · max 0.010</span></td><td>52 B · 0/60<br><span class='muted'>+171 µs (+31%) · max 0.046</span></td><td>52 B · 0/60<br><span class='muted'>+166 µs (+30%) · max 0.046</span></td></tr><tr><td>The same, free-running: 50 µs off the epoch's grid</td><td>121,087 B · 60/60<br><span class='muted'>+882 µs (+161%)</span></td><td>14,089 B · 60/60<br><span class='muted'>+986 µs (+181%) · max 0.010</span></td><td>57 B · 0/60<br><span class='muted'>+170 µs (+31%) · max 0.044</span></td><td>56 B · 0/60<br><span class='muted'>+166 µs (+30%) · max 0.054</span></td></tr><tr><td>Drifting clock (0.99998 ms)</td><td>169 B · 60/60<br><span class='muted'>+498 µs (+91%)</span></td><td>68 B · 0/60<br><span class='muted'>+186 µs (+34%) · max 0.020</span></td><td>62 B · 0/60<br><span class='muted'>+187 µs (+34%) · max 0.049</span></td><td>60 B · 0/60<br><span class='muted'>+174 µs (+32%) · max 0.098</span></td></tr><tr><td>Drift and jitter σ = 10 µs, 37 µs off</td><td>121,069 B · 60/60<br><span class='muted'>+879 µs (+161%)</span></td><td>14,092 B · 60/60<br><span class='muted'>+990 µs (+181%) · max 0.010</span></td><td>10 B · 1/60<br><span class='muted'>+225 µs (+41%) · max 0.050</span></td><td>68 B · 0/60<br><span class='muted'>+194 µs (+35%) · max 0.100</span></td></tr><tr><td>Poisson events, mean 1 ms, ns</td><td>165,409 B · 60/60<br><span class='muted'>+753 µs (+138%)</span></td><td>83,464 B · 60/60<br><span class='muted'>+932 µs (+170%) · max 0.001</span></td><td>74,256 B · 60/60<br><span class='muted'>+991 µs (+181%) · max 0.002</span></td><td>68,283 B · 60/60<br><span class='muted'>+980 µs (+179%) · max 0.005</span></td></tr><tr><td>Deadband logging, ms grid</td><td>56,079 B · 60/60<br><span class='muted'>+1059 µs (+194%)</span></td><td>56,079 B · 60/60<br><span class='muted'>+1255 µs (+230%) · max 0.000</span></td><td>56,079 B · 60/60<br><span class='muted'>+1249 µs (+228%) · max 0.000</span></td><td>56,079 B · 60/60<br><span class='muted'>+1236 µs (+226%) · max 0.000</span></td></tr><tr><td>1024 Hz clock, jitter 0.5% (no 1-2-5 step divides the period)</td><td>113,104 B · 60/60<br><span class='muted'>+853 µs (+156%)</span></td><td>8,769 B · 49/60<br><span class='muted'>+929 µs (+170%) · max 0.020</span></td><td>102 B · 0/60<br><span class='muted'>+217 µs (+40%) · max 0.050</span></td><td>82 B · 0/60<br><span class='muted'>+209 µs (+38%) · max 0.101</span></td></tr><tr><td>60 Hz clock, jitter 0.5% (no 1-2-5 step divides the period)</td><td>145,307 B · 60/60<br><span class='muted'>+983 µs (+180%)</span></td><td>5,056 B · 48/60<br><span class='muted'>+872 µs (+160%) · max 0.020</span></td><td>135 B · 0/60<br><span class='muted'>+241 µs (+44%) · max 0.051</span></td><td>90 B · 0/60<br><span class='muted'>+230 µs (+42%) · max 0.102</span></td></tr></table><p class='muted'>Each cell shows the bytes added by timestamps and the number of irregular blocks out of 60, followed by the added encode time (as a percentage of the 547 µs values-only encode) and the largest timestamp shift in mean intervals. Timings are single-threaded, best of 5 runs on an Apple M3. The chart samples <i>e</i> every 0.0025.</p></div></details>
 <ul>
 <li><b>Jittered clocks</b> drop from roughly 120 KB to 52–57 bytes once <i>e</i>
 reaches about 5σ (0.05 here), whether aligned to round times or free-running. When drift is also present, the phase
@@ -173,8 +195,8 @@ tracks the clock block by block, reaching 10 bytes at 0.05 and 68 bytes at 0.1.
 Becoming regular speeds up encoding as well because regular blocks skip residual coding.</li>
 <li><b>Non-1-2-5 clocks</b> snap to their own custom lattices once <i>e</i> covers the jitter (around 5σ):
 1024 Hz clock: 113,104 → 102 bytes at 0.05 and 82 at 0.1; 60 Hz clock: 145,307 → 135 bytes at 0.05 and 90 at 0.1.</li>
-<li><b>Already-regular grids</b> do not change, though verifying them has a small CPU cost: +19 µs (+7%)
-per block group on a perfect grid (checking order and regularity) and +24 µs (+8%) when there
+<li><b>Already-regular grids</b> do not change, though verifying them has a small CPU cost: +36 µs (+7%)
+per block group on a perfect grid (checking order and regularity) and +42 µs (+8%) when there
 are a few gaps (attempting to round the irregular blocks).</li>
 <li><b>The noisy clock</b> (σ = 20 µs, or 2%) needs <i>e</i> = 0.1 to land cleanly on its grid; at 0.05, about 1% of its
 timestamps still fall onto a neighboring grid point.</li>
@@ -183,10 +205,25 @@ timestamps still fall onto a neighboring grid point.</li>
 timestamps must stay within <i>e</i> of their local interval, they get a finer step than a periodic clock at the same
 <i>e</i>. Deadband timestamps already sit on a 1 ms grid mostly a few milliseconds apart, so any coarser step violates
 the local-interval bound for too many points; below <i>e</i> = 0.5 it saves nothing and costs
-+103 µs (+36%)
++190 µs (+35%)
 per block group at 0.05 to check.</li>
 </ul>
 <p class='muted'>For the measurements behind these design choices (1-2-5 steps over powers of two, no value
 interpolation or resampling, and per-block phases), see
 <a href="https://github.com/gboyer/fluxcode/blob/main/docs/TUNING.md#time-error">docs/TUNING.md (Time error)</a>.</p>
+<script>
+document.addEventListener('click', function(e) {
+  var btn = e.target.closest('.compare-pills button');
+  if (!btn) return;
+  var box = btn.closest('.compare-box');
+  var idx = btn.getAttribute('data-idx');
+  box.querySelectorAll('.compare-pills button').forEach(function(b) {
+    b.classList.toggle('active', b === btn);
+    b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+  });
+  box.querySelectorAll('.compare-panel').forEach(function(p) {
+    p.classList.toggle('active', p.getAttribute('data-idx') === idx);
+  });
+});
+</script>
 </body></html>

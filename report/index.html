@@ -1,30 +1,30 @@
 <!doctype html>
 <html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>signewton</title><style>
-:root{--bg:#fff;--fg:#1a1a1a;--muted:#666;--line:#ddd;--surface:#f7f7f8;--surface-hover:#eeeef0;--accent:#2a5bd7;--accent-bg:#eaf0ff;--hl:#dcefdc;--l1:#e8f3e8;--l2:#fff3cc;--l3:#ffe0cc;--l4:#ffcccc}
-@media (prefers-color-scheme:dark){:root{--bg:#161616;--fg:#e8e8e8;--muted:#999;--line:#333;--surface:#202022;--surface-hover:#2a2a2e;--accent:#7aa2ff;--accent-bg:#1c2740;--hl:#254025;--l1:#1f2e1f;--l2:#3a3418;--l3:#40291a;--l4:#452020}}
+:root{--bg:#fff;--fg:#1a1a1a;--muted:#5c6370;--line:#dde0e4;--surface:#f7f8fa;--surface-hover:#eceef2;--accent:#4c2a85;--accent-2:#2a5bd7;--accent-bg:#efeaf8;--hl:#dcefdc;--l1:#e8f3e8;--l2:#fff3cc;--l3:#ffe0cc;--l4:#ffcccc}
+@media (prefers-color-scheme:dark){:root{--bg:#151618;--fg:#e8eaed;--muted:#9aa0a6;--line:#2f3237;--surface:#1e2024;--surface-hover:#282b30;--accent:#b695f8;--accent-2:#7aa2ff;--accent-bg:#2a223b;--hl:#254025;--l1:#1f2e1f;--l2:#3a3418;--l3:#40291a;--l4:#452020}}
 *{box-sizing:border-box}
-body{background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,sans-serif;max-width:1200px;margin:0 auto;padding:0 20px 48px}
-a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+body{background:var(--bg);color:var(--fg);font:15px/1.58 system-ui,-apple-system,sans-serif;max-width:1200px;margin:0 auto;padding:0 20px 56px}
+a{color:var(--accent-2);text-decoration:none}a:hover{text-decoration:underline}
 header.site-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;margin-bottom:20px;border-bottom:1px solid var(--line)}
-header.site-header .brand{font-weight:700;font-size:16px;color:var(--fg);letter-spacing:-0.01em}
+header.site-header .brand{font-weight:700;font-size:17px;color:var(--fg);letter-spacing:-0.02em}
 header.site-header .brand:hover{text-decoration:none}
 nav.site-nav{display:flex;flex-wrap:wrap;gap:4px}
-nav.site-nav a{padding:4px 10px;border-radius:6px;font-size:13.5px;color:var(--muted);font-weight:500}
+nav.site-nav a{padding:5px 10px;border-radius:6px;font-size:13.5px;color:var(--muted);font-weight:500}
 nav.site-nav a:hover{background:var(--surface-hover);color:var(--fg);text-decoration:none}
 nav.site-nav a.active{background:var(--accent-bg);color:var(--accent);font-weight:600}
 h1{font-size:28px;line-height:1.2;margin:8px 0 12px;letter-spacing:-0.02em}
-h2{margin-top:36px;border-top:1px solid var(--line);padding-top:16px;font-size:20px}
+h2{margin-top:38px;border-top:1px solid var(--line);padding-top:16px;font-size:20px;letter-spacing:-0.01em}
 h3{margin-top:24px;font-size:16.5px}
-table{border-collapse:collapse;margin:8px 0 12px;font-size:13.5px;font-variant-numeric:tabular-nums;display:block;overflow-x:auto}
-th,td{border:1px solid var(--line);padding:4px 8px;text-align:right;white-space:nowrap}
-th{background:var(--surface)}
+table{border-collapse:collapse;margin:8px 0 14px;font-size:13.5px;font-variant-numeric:tabular-nums;display:block;overflow-x:auto}
+th,td{border:1px solid var(--line);padding:5px 9px;text-align:right;white-space:nowrap}
+th{background:var(--surface);font-weight:600}
 th:first-child,td:first-child,td.l,th.l{text-align:left}
 td.best{background:var(--hl);font-weight:600}
 td.r1{background:var(--l1)}td.r2{background:var(--l2)}td.r3{background:var(--l3)}td.r4{background:var(--l4)}
 tr.fam td:first-child{border-left:4px solid var(--c,var(--line))}
-img{max-width:100%;height:auto;background:#fff;border-radius:4px}
+img{max-width:100%;height:auto;background:#fff;border:1px solid var(--line);border-radius:6px;display:block}
 nav.toc{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:18px 0 24px}
-nav.toc h2{margin:0 0 8px;padding:0;border:0;font-size:14px;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted)}
+nav.toc h2{margin:0 0 8px;padding:0;border:0;font-size:13px;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted)}
 nav.toc ul{columns:2;list-style:none;padding-left:0;margin:0;font-size:14px}
 nav.toc li{margin:3px 0;break-inside:avoid}
 nav.toc ul ul{columns:1;padding-left:16px;font-size:13px}
@@ -34,19 +34,40 @@ details.data-table>summary{cursor:pointer;padding:8px 12px;font-size:13.5px;font
 details.data-table>summary:hover{color:var(--fg)}
 details.data-table[open]>summary{border-bottom:1px solid var(--line);color:var(--fg)}
 details.data-table>.table-wrap{padding:8px 12px;background:var(--bg);border-radius:0 0 6px 6px}
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:18px 0 22px}
+.kpi{padding:14px 16px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.kpi .kpi-val{font-size:24px;font-weight:700;letter-spacing:-0.02em;color:var(--accent);line-height:1.15}
+.kpi .kpi-label{font-size:13.5px;font-weight:600;color:var(--fg);margin-top:4px}
+.kpi .kpi-sub{font-size:12.5px;color:var(--muted);margin-top:2px;line-height:1.4}
 .two-col{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin:18px 0 20px}
 .pillar{padding:16px 18px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
 .pillar h3{margin:0 0 6px;font-size:17px}
 .pillar p{margin:0;font-size:14px;color:var(--muted);line-height:1.5}
 .pillar p strong,.pillar p b{color:var(--fg)}
-.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px;margin:20px 0 28px}
-.card{display:block;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);transition:border-color 0.15s}
+.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;margin:18px 0 26px}
+.card{display:block;padding:15px 16px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);transition:border-color 0.15s}
 .card:hover{border-color:var(--accent);text-decoration:none}
-.card .tag{display:inline-block;font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);margin-bottom:4px}
+.card .tag{display:inline-block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);margin-bottom:4px}
 .card h3{margin:0 0 6px;font-size:16px;color:var(--accent)}
 .card p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.45}
-.figure-card{margin:18px 0 24px;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
-.figure-card figcaption{margin-top:8px;font-size:13.5px;color:var(--muted)}
+.figure-card{margin:16px 0 24px;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.figure-card figcaption{margin-top:8px;font-size:13.5px;color:var(--muted);line-height:1.45}
+.compare-box{margin:16px 0 24px;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.compare-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.compare-title{font-size:13.5px;font-weight:600;color:var(--fg)}
+.compare-pills{display:flex;flex-wrap:wrap;gap:6px}
+.compare-pills button{appearance:none;border:1px solid var(--line);background:var(--bg);color:var(--muted);padding:4px 11px;border-radius:999px;font-size:12.5px;font-weight:500;cursor:pointer;transition:all 0.12s}
+.compare-pills button:hover{color:var(--fg);border-color:var(--accent)}
+.compare-pills button.active{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
+.compare-panel{display:none}
+.compare-panel.active{display:block}
+.compare-caption{margin-top:8px;font-size:13.5px;color:var(--muted);line-height:1.45}
+.snippet-box{margin:14px 0 20px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
+.snippet-head{padding:6px 12px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);border-bottom:1px solid var(--line)}
+.snippet-box pre{margin:0;border:0;border-radius:0;background:transparent;padding:10px 14px}
+.callout{margin:16px 0;padding:12px 15px;border-left:3px solid var(--accent);background:var(--surface);border-radius:0 6px 6px 0;font-size:14px}
+.decision-table{display:table;width:100%}
+.decision-table td,.decision-table th{white-space:normal}
 pre{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto;font-size:13px;line-height:1.45}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.9em}
 pre code{font-size:13px}
@@ -54,86 +75,137 @@ blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--line);colo
 hr{border:0;border-top:1px solid var(--line);margin:24px 0}
 .muted{color:var(--muted)}
 </style></head><body>
-<header class='site-header'><a class='brand' href='index.html'>signewton</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html' class='active'>Overview</a><a href='public.html'>Benchmarks</a><a href='time.html'>Timestamps</a><a href='series.html'>Multi-Series</a><a href='prune.html'>Prune</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
+<header class='site-header'><a class='brand' href='index.html'>signewton</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html' class='active'>Overview</a><a href='values.html'>Values</a><a href='time.html'>Timestamps</a><a href='prune.html'>Prune</a><a href='series.html'>Multi-Series</a><a href='pipeline.html'>All Together</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
 <h1>signewton</h1>
-<p>This repository contains two complementary tools for scientific and engineering time series:
-<b><code>signewton.codec</code></b> for storage compression and <b><code>signewton.prune</code></b> for volume reduction. You can use
-either one on its own, or chain them together—pruning a high-volume series first and then packing the remaining
-<code>(time, value)</code> points with <code>signewton.codec</code>.</p>
-<div class='two-col'>
-  <div class='pillar'>
-    <h3><code>signewton.codec</code> — reduce storage with minimal loss</h3>
-    <p>Packs <code>float64</code> values and optional exact <code>int64</code> timestamps into self-describing block
-    groups. Every sample is preserved within a strict error bound, exact binary, decimal, and rational/ADC grids decode
-    bit-for-bit, and decoding runs at multi-GB/s on a single core.</p>
+<p><code>signewton</code> contains two time-series libraries:
+<b><code>signewton.codec</code></b> for error-bounded float64/timestamp compression and
+<b><code>signewton.prune</code></b> for linear-piecewise point reduction. They can be used independently or chained
+together—pruning a series first and packing the kept <code>(time, value)</code> vertices across multiple channels into
+a single block group.</p>
+<div class='kpi-grid'>
+  <div class='kpi'>
+    <div class='kpi-val'>4.03 bps (15.9×)</div>
+    <div class='kpi-label'>Mean value size</div>
+    <div class='kpi-sub'>Sample-weighted across 14 public families (~29M float64 samples); exact on ADC/decimal/rational grids</div>
   </div>
-  <div class='pillar'>
-    <h3><code>signewton.prune</code> — reduce data volume itself</h3>
-    <p>A pre-pass downsampler that drops redundant points and keeps the subset that carries a series' shape for linear
-    interpolation. Fewer stored points means faster scans, plots, and downstream analytics.</p>
+  <div class='kpi'>
+    <div class='kpi-val'>2.5–5.0 GB/s</div>
+    <div class='kpi-label'>Single-core decode (MacBook Air M3)</div>
+    <div class='kpi-sub'>Rust core (<code>signewton-rs</code>) with zero-copy block groups and lazy per-tag views</div>
+  </div>
+  <div class='kpi'>
+    <div class='kpi-val'>2–35% pts kept</div>
+    <div class='kpi-label'>Linear-piecewise pruning</div>
+    <div class='kpi-sub'>Depends on signal complexity (~2–4% on slow process tags, ~7–35% on denser public series; within 4–6% of DP optimum)</div>
+  </div>
+  <div class='kpi'>
+    <div class='kpi-val'>0.3–2.8 bps</div>
+    <div class='kpi-label'>Prune + multi-series codec</div>
+    <div class='kpi-sub'>Bits per original 128-bit <code>(t, v)</code> sample on multi-channel PLC and smart-meter bundles</div>
   </div>
 </div>
-<h2 id='explore'>Four dimensions, plus spec &amp; experiments</h2>
+<div class='snippet-box'><div class='snippet-head'>Quickstart</div><pre><code>import signewton.codec as sc, signewton.prune as sp
+
+# Compress float64 values (+ optional timestamps) directly:
+payload = sc.encode_group(values, times=times, block_len=1000).payload
+decoded = sc.decode_group(payload)                    # .values, .times
+
+# Or prune redundant points first, then pack multiple tagged series together:
+p = sp.prune(times, values)                           # linear-piecewise vertices (2-35% kept)
+bundle = sc.encode_tagged({&quot;sensor_1&quot;: sc.SeriesInput(p.values, p.times)}).payload</code></pre></div>
+<h2 id='explore'>Explore signewton</h2>
 <div class='card-grid'>
-<a class='card' href='public.html'>
+<a class='card' href='values.html'>
   <span class='tag'>Value compression</span>
-  <h3>Benchmarks</h3>
-  <p>Real-world size-vs-error scatterplots comparing <code>signewton.codec</code> against competing codecs on public datasets,
-  plus hidden ADC/rational grid recovery and throughput across 14 dataset families (~29M samples).</p>
+  <h3>Values</h3>
+  <p>Multi-order delta coding, noise-floor quantization, and binary/decimal/rational/ADC grid detection across 14 public dataset families.</p>
 </a>
 <a class='card' href='time.html'>
   <span class='tag'>Time compression</span>
   <h3>Timestamps</h3>
-  <p>Real-world and synthetic clock benchmarks—regular grids, gapped clocks, jittered sensors, and irregular event
-  streams—comparing exact storage against recommended <code>time_error=0.05</code> rounding.</p>
-</a>
-<a class='card' href='series.html'>
-  <span class='tag'>Multi-series packing</span>
-  <h3>Multi-Series</h3>
-  <p>Packing tens to thousands of tagged sensors (temperature, pressure, flow, vibration, status) into a single
-  <code>signewton.codec</code> block group with shape-based ordering, gated flushes, and lazy per-tag decoding.</p>
+  <p>GCD-factored clock grids, per-block bit-plane residuals, and grid-snapping <code>time_error</code> quantization.</p>
 </a>
 <a class='card' href='prune.html'>
   <span class='tag'>Cardinality reduction</span>
   <h3>Prune</h3>
-  <p>Point-selection quality, stopping rules, noise floor, and speed compared against optimal DP, swinging-door
-  trending, Visvalingam-Whyatt, and LTTB.</p>
+  <p>Bottom-up L2 point ranking with refinement, amortized θ stopping, noise-floor gating, and <code>max_error</code> bounds.</p>
+</a>
+<a class='card' href='series.html'>
+  <span class='tag'>Multi-series packing</span>
+  <h3>Multi-Series</h3>
+  <p>Tagged block groups with shape-based series ordering, gated zstd flushes, and lazy per-tag decoding.</p>
+</a>
+<a class='card' href='pipeline.html'>
+  <span class='tag'>Combined pipeline</span>
+  <h3>All Together</h3>
+  <p>Chaining <code>prune</code> into multi-series <code>codec</code>: error decomposition, compounding sizes, and when not to prune.</p>
 </a>
 <a class='card' href='spec.html'>
   <span class='tag'>Reference</span>
   <h3>Format Specification</h3>
-  <p>The normative binary layout and design rationale for <code>signewton.codec</code> block groups
-  (<code>docs/SPEC.md</code>).</p>
+  <p>Normative binary wire layout and design rationale for <code>signewton.codec</code> block groups (<code>docs/SPEC.md</code>).</p>
 </a>
 <a class='card' href='experiments.html'>
   <span class='tag'>Deep dives</span>
   <h3>Experiments &amp; Case Studies</h3>
-  <p>Synthetic and edge-case codec stress tests, a swinging-door historian (SDT) case study showing how pruning and
-  <code>signewton.codec</code> interact, and rate-control experiments.</p>
+  <p>34-codec synthetic stress matrix, swinging-door historian (SDT) study, and rate-control experiments.</p>
 </a>
-</div><h2 id='size-vs-error'>Size vs. error on real-world data</h2>
+</div><h2 id='values-overview'>Values: quantization &amp; exact grid recovery</h2>
 <figure class='figure-card'>
-  <a href='public.html#scatter'><img src='public-scatter.svg' alt='Real-world mean bits per sample vs mean RMSE across codecs'></a>
-  <figcaption>Equal-weighted mean bits per sample vs. mean RMSE across 9 diverse public datasets (vibration, ECG, PPG,
-  seismic, hydraulic PLC, smart meters, weather, and trades). The purple curve sweeps <code>signewton.codec</code> from B = 6
-  to 16; the dark diamond marks default settings (~5.0 bits/sample, ~0.003% mean RMSE).
-  <a href='public.html#scatter'>View full benchmarks &rarr;</a></figcaption>
+  <a href='values.html#expo'><img src='values-hero-quant.svg' alt='Value compression on MIT-BIH ECG, IRIS Seismic, and Noisy Sine'></a>
+  <figcaption>Zoomed-out overviews (left) and zoomed-in reconstructions with residuals (right) at default settings.
+  MIT-BIH ECG snaps to its 0.005 mV ADC grid and decodes bit-exact; IRIS Seismic stays within 3.7×10<sup>−9</sup> m/s;
+  Noisy Sine quantizes within its estimated white-noise floor.
+  <a href='values.html'>Explore Values &amp; interactive B=8 / B=6 comparison &rarr;</a></figcaption>
 </figure>
-<h2 id='size-across-families'>Size across 14 public dataset families</h2>
+
+<h2 id='prune-overview'>Prune: linear-piecewise point reduction</h2>
 <figure class='figure-card'>
-  <a href='public.html#summary'><img src='public-bps.svg' alt='Bits per sample across 14 public dataset families'></a>
-  <figcaption>Sample-weighted bits per sample across all 14 public dataset families (~29M float64 samples) compared
-  against raw zstd and byte-shuffled zstd.
-  <a href='public.html#summary'>View all 14 families &rarr;</a></figcaption>
+  <a href='prune.html#expo'><img src='prune-hero-piecewise.svg' alt='Linear-piecewise pruning on UCI Power, UCI Hydraulic, and MIT-BIH ECG'></a>
+  <figcaption>Zoomed-out overviews (left) and zoomed-in linear-piecewise fits with kept vertices and chord residuals
+  (right) at default settings. Kept point counts adapt to signal complexity (9.9% on hydraulic cycles, 22.6% on 360 Hz
+  ECG, 35.4% on noisy 1-min power; ~2–4% on slower hourly process tags).
+  <a href='prune.html'>Explore Prune &rarr;</a></figcaption>
 </figure>
-<h2 id='prune-overview'>Prune: Linear-piecewise cardinality reduction</h2>
+
+<h2 id='size-vs-error'>Size vs. error across codecs on real-world data</h2>
 <figure class='figure-card'>
-  <a href='prune.html#curves'><img src='prune-curves.svg' alt='Prune error vs percentage of points kept'></a>
-  <figcaption>Reconstruction RMSE vs. percentage of points kept across 12 industrial and synthetic signals (1 h of 1 s
-  scans), with diagonal <code>error_per_point</code> (θ) stopping lines for default and coarse settings. Default
-  settings retain ~2–4% of points while staying within 4–6% of the global DP optimum.
-  <a href='prune.html'>View prune results &rarr;</a></figcaption>
+  <a href='values.html#scatter'><img src='public-scatter.svg' alt='Real-world mean bits per sample vs mean RMSE across codecs'></a>
+  <figcaption>Equal-weighted mean bits per sample vs. mean RMSE (log) across 9 public datasets. The purple curve sweeps
+  <code>signewton.codec</code> from B = 6 to 16; the dark diamond marks default settings (~5.0 bits/sample, ~0.003%
+  mean RMSE).
+  <a href='values.html#scatter'>View full codec comparison &rarr;</a></figcaption>
 </figure>
+
+<h2 id='which-tool'>Which tool for which workload</h2>
+<table class='decision-table'>
+  <tr><th class='l'>Workload</th><th class='l'>Suggested setup</th><th class='l'>Observed behavior</th><th class='l'>Details</th></tr>
+  <tr>
+    <td class='l'><b>High-frequency waveforms</b><br><span class='muted'>Vibration, ECG, seismic, audio</span></td>
+    <td class='l'><code>signewton.codec</code> only (default <code>Params()</code>)</td>
+    <td class='l'>4–9 bps (7–15× smaller), 0–0.003% RMSE, 2.5–5 GB/s decode (M3)</td>
+    <td class='l'><a href='values.html'>Values &rarr;</a></td>
+  </tr>
+  <tr>
+    <td class='l'><b>Jittered IoT / host clocks</b><br><span class='muted'>Smartphone IMU, arrival timestamps</span></td>
+    <td class='l'><code>Params(time_error=0.05)</code> (or <code>0.15</code> for heavy jitter)</td>
+    <td class='l'>Snaps periodic jitter to a grid; leaves irregular events exact</td>
+    <td class='l'><a href='time.html'>Timestamps &rarr;</a></td>
+  </tr>
+  <tr>
+    <td class='l'><b>Slow / oversampled telemetry</b><br><span class='muted'>PLC, smart meters, SCADA, weather</span></td>
+    <td class='l'><code>signewton.prune</code> &rarr; <code>signewton.codec.encode_tagged</code></td>
+    <td class='l'>0.3–2.8 bits per original 128-bit <code>(t, v)</code> sample</td>
+    <td class='l'><a href='pipeline.html'>All Together &rarr;</a></td>
+  </tr>
+  <tr>
+    <td class='l'><b>Many tagged sensors / sparse archives</b><br><span class='muted'>Tens to thousands of channels</span></td>
+    <td class='l'><code>signewton.codec.encode_tagged</code> (shape order, default)</td>
+    <td class='l'>Up to −71% smaller on sparse tags; lazy per-tag slicing</td>
+    <td class='l'><a href='series.html'>Multi-Series &rarr;</a></td>
+  </tr>
+</table>
+
 <h2 id='docs'>Source &amp; documentation</h2>
 <ul>
   <li><a href='https://github.com/gboyer/fluxcode'>GitHub repository</a> — Python package (<code>signewton</code>: <code>signewton.codec</code>, <code>signewton.prune</code>), Rust codec (<code>signewton-codec</code> / <code>signewton-rs</code>), and test suite.</li>

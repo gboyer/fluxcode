@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>All Together: prune + multi-series codec</title><style>
+:root{--bg:#fff;--fg:#1a1a1a;--muted:#5c6370;--line:#dde0e4;--surface:#f7f8fa;--surface-hover:#eceef2;--accent:#4c2a85;--accent-2:#2a5bd7;--accent-bg:#efeaf8;--hl:#dcefdc;--l1:#e8f3e8;--l2:#fff3cc;--l3:#ffe0cc;--l4:#ffcccc}
+@media (prefers-color-scheme:dark){:root{--bg:#151618;--fg:#e8eaed;--muted:#9aa0a6;--line:#2f3237;--surface:#1e2024;--surface-hover:#282b30;--accent:#b695f8;--accent-2:#7aa2ff;--accent-bg:#2a223b;--hl:#254025;--l1:#1f2e1f;--l2:#3a3418;--l3:#40291a;--l4:#452020}}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:15px/1.58 system-ui,-apple-system,sans-serif;max-width:1200px;margin:0 auto;padding:0 20px 56px}
+a{color:var(--accent-2);text-decoration:none}a:hover{text-decoration:underline}
+header.site-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;margin-bottom:20px;border-bottom:1px solid var(--line)}
+header.site-header .brand{font-weight:700;font-size:17px;color:var(--fg);letter-spacing:-0.02em}
+header.site-header .brand:hover{text-decoration:none}
+nav.site-nav{display:flex;flex-wrap:wrap;gap:4px}
+nav.site-nav a{padding:5px 10px;border-radius:6px;font-size:13.5px;color:var(--muted);font-weight:500}
+nav.site-nav a:hover{background:var(--surface-hover);color:var(--fg);text-decoration:none}
+nav.site-nav a.active{background:var(--accent-bg);color:var(--accent);font-weight:600}
+h1{font-size:28px;line-height:1.2;margin:8px 0 12px;letter-spacing:-0.02em}
+h2{margin-top:38px;border-top:1px solid var(--line);padding-top:16px;font-size:20px;letter-spacing:-0.01em}
+h3{margin-top:24px;font-size:16.5px}
+table{border-collapse:collapse;margin:8px 0 14px;font-size:13.5px;font-variant-numeric:tabular-nums;display:block;overflow-x:auto}
+th,td{border:1px solid var(--line);padding:5px 9px;text-align:right;white-space:nowrap}
+th{background:var(--surface);font-weight:600}
+th:first-child,td:first-child,td.l,th.l{text-align:left}
+td.best{background:var(--hl);font-weight:600}
+td.r1{background:var(--l1)}td.r2{background:var(--l2)}td.r3{background:var(--l3)}td.r4{background:var(--l4)}
+tr.fam td:first-child{border-left:4px solid var(--c,var(--line))}
+img{max-width:100%;height:auto;background:#fff;border:1px solid var(--line);border-radius:6px;display:block}
+nav.toc{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:18px 0 24px}
+nav.toc h2{margin:0 0 8px;padding:0;border:0;font-size:13px;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted)}
+nav.toc ul{columns:2;list-style:none;padding-left:0;margin:0;font-size:14px}
+nav.toc li{margin:3px 0;break-inside:avoid}
+nav.toc ul ul{columns:1;padding-left:16px;font-size:13px}
+@media (max-width:640px){nav.toc ul{columns:1}}
+details.data-table{margin:12px 0 18px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+details.data-table>summary{cursor:pointer;padding:8px 12px;font-size:13.5px;font-weight:500;color:var(--muted);user-select:none}
+details.data-table>summary:hover{color:var(--fg)}
+details.data-table[open]>summary{border-bottom:1px solid var(--line);color:var(--fg)}
+details.data-table>.table-wrap{padding:8px 12px;background:var(--bg);border-radius:0 0 6px 6px}
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:18px 0 22px}
+.kpi{padding:14px 16px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.kpi .kpi-val{font-size:24px;font-weight:700;letter-spacing:-0.02em;color:var(--accent);line-height:1.15}
+.kpi .kpi-label{font-size:13.5px;font-weight:600;color:var(--fg);margin-top:4px}
+.kpi .kpi-sub{font-size:12.5px;color:var(--muted);margin-top:2px;line-height:1.4}
+.two-col{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin:18px 0 20px}
+.pillar{padding:16px 18px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.pillar h3{margin:0 0 6px;font-size:17px}
+.pillar p{margin:0;font-size:14px;color:var(--muted);line-height:1.5}
+.pillar p strong,.pillar p b{color:var(--fg)}
+.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;margin:18px 0 26px}
+.card{display:block;padding:15px 16px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);transition:border-color 0.15s}
+.card:hover{border-color:var(--accent);text-decoration:none}
+.card .tag{display:inline-block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);margin-bottom:4px}
+.card h3{margin:0 0 6px;font-size:16px;color:var(--accent)}
+.card p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.45}
+.figure-card{margin:16px 0 24px;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.figure-card figcaption{margin-top:8px;font-size:13.5px;color:var(--muted);line-height:1.45}
+.compare-box{margin:16px 0 24px;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.compare-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.compare-title{font-size:13.5px;font-weight:600;color:var(--fg)}
+.compare-pills{display:flex;flex-wrap:wrap;gap:6px}
+.compare-pills button{appearance:none;border:1px solid var(--line);background:var(--bg);color:var(--muted);padding:4px 11px;border-radius:999px;font-size:12.5px;font-weight:500;cursor:pointer;transition:all 0.12s}
+.compare-pills button:hover{color:var(--fg);border-color:var(--accent)}
+.compare-pills button.active{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
+.compare-panel{display:none}
+.compare-panel.active{display:block}
+.compare-caption{margin-top:8px;font-size:13.5px;color:var(--muted);line-height:1.45}
+.snippet-box{margin:14px 0 20px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
+.snippet-head{padding:6px 12px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);border-bottom:1px solid var(--line)}
+.snippet-box pre{margin:0;border:0;border-radius:0;background:transparent;padding:10px 14px}
+.callout{margin:16px 0;padding:12px 15px;border-left:3px solid var(--accent);background:var(--surface);border-radius:0 6px 6px 0;font-size:14px}
+.decision-table{display:table;width:100%}
+.decision-table td,.decision-table th{white-space:normal}
+pre{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto;font-size:13px;line-height:1.45}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.9em}
+pre code{font-size:13px}
+blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--line);color:var(--muted)}
+hr{border:0;border-top:1px solid var(--line);margin:24px 0}
+.muted{color:var(--muted)}
+</style></head><body>
+<header class='site-header'><a class='brand' href='index.html'>signewton</a><nav class='site-nav' aria-label='Site navigation'><a href='index.html'>Overview</a><a href='values.html'>Values</a><a href='time.html'>Timestamps</a><a href='prune.html'>Prune</a><a href='series.html'>Multi-Series</a><a href='pipeline.html' class='active'>All Together</a><a href='spec.html'>Spec</a><a href='experiments.html'>Experiments</a></nav></header>
+<h1>All Together: prune + multi-series codec</h1>
+<p><code>signewton.prune</code> and <code>signewton.codec</code> address two separate stages of
+time-series storage: <b>pruning</b> drops redundant points prior to encoding, and <b>multi-series packing</b> encodes
+the kept irregular <code>(time, value)</code> vertices across multiple channels into one block group. On multi-channel
+PLC and smart-meter bundles below, chaining them reaches <b>0.3–2.8 bits per original 128-bit <code>(t, v)</code>
+sample</b>.</p>
+<div class='snippet-box'><div class='snippet-head'>Quickstart</div><pre><code>import signewton.prune as sp, signewton.codec as sc
+
+# 1. Prune each channel to its linear-piecewise vertices
+pruned = {tag: sc.SeriesInput(r.values, r.times)
+          for tag, (t, x) in channels.items() for r in [sp.prune(t, x)]}
+# 2. Pack all pruned channels + timestamps into one multi-series block group
+payload = sc.encode_tagged(pruned).payload</code></pre></div>
+<nav class='toc'><h2 id='contents'>Contents</h2><ul><li><a href='#expo'>1. Data expo: see the end-to-end error</a></li><li><a href='#tradeoff'>2. Error vs. size tradeoffs &amp; compounding reduction</a></li><li><a href='#metrics'>3. Other metrics: error decomposition &amp; when not to prune</a></li><li><a href='#which-tool'>4. Deep dive: which tool should I use?</a></li></ul></nav>
+<h2 id='expo'>1. Data expo: see the end-to-end error</h2>
+<p>Zoomed-out overviews (left) and zoomed-in reconstructions with synchronized residuals (right) across three real
+multi-channel public datasets. Flip between <b>Default Prune + Codec</b>, <b>Coarse Prune + Codec</b>, and
+<b>Codec Only</b> to see how pruning shapes the approximation while the codec adds virtually zero extra distortion.</p>
+<div class='compare-box'><div class='compare-bar'><span class='compare-title'>Compare pipeline stages in place:</span><div class='compare-pills' role='group'><button type='button' class='active' data-idx='0' aria-pressed='true'>Default Prune + Codec</button><button type='button' class='' data-idx='1' aria-pressed='false'>Coarse Prune (θ=1e-3) + Codec</button><button type='button' class='' data-idx='2' aria-pressed='false'>Codec Only (no prune)</button></div></div><div class='compare-panel active' data-idx='0'><img src='pipeline-expo-default.svg' alt='All Together Data Expo: Default Prune + Codec'><div class='compare-caption'><b>Default Prune + Codec:</b> Drops 65–93% of redundant samples on these active windows first, then packs the surviving <code>(time, value)</code> vertices with <code>signewton.codec</code>—reaching <b>1.2–5.3 bits/orig-sample</b> here (and <b>0.3–2.8 bps</b> across full multi-channel bundles below). Virtually 100% of the residual comes from the linear-piecewise chord approximation; the codec adds ~0% extra error.</div></div><div class='compare-panel' data-idx='1'><img src='pipeline-expo-coarse.svg' alt='All Together Data Expo: Coarse Prune (θ=1e-3) + Codec'><div class='compare-caption'><b>Coarse Prune (<code>θ=1e-3</code>) + Codec:</b> Pushes storage even lower (~0.2–0.9 bits/original sample), visibly simplifying small fluctuations into straight chords while preserving every step and peak.</div></div><div class='compare-panel' data-idx='2'><img src='pipeline-expo-codec.svg' alt='All Together Data Expo: Codec Only (no prune)'><div class='compare-caption'><b>Codec Only (no prune):</b> Keeps 100% of timestamps and values (exact on UCI Power &amp; Hydraulic), at ~2.5–5.5 bits/sample. Compare against Prune + Codec to see the exact storage-vs-fidelity tradeoff.</div></div></div>
+
+<h2 id='tradeoff'>2. Error vs. size tradeoffs &amp; compounding reduction</h2>
+<p>Bits per <em>original</em> sample across the full multi-channel bundles (all channels + timestamps packed together),
+compared against raw <code>zstd</code> and <code>signewton.codec</code> without pruning.</p>
+<img src='pipeline-waterfall.svg' alt='Compounding bits per original sample across pipeline stages'>
+<p>Sweeping <code>error_per_point</code> (θ) from 10<sup>−5</sup> to 10<sup>−2</sup> traces the end-to-end Pareto
+frontier (vertical axis: RMSE % log, down is less error; horizontal axis: bits per original sample, linear, left is smaller).</p>
+<img src='pipeline-rd.svg' alt='End-to-end error vs bits per original sample for prune + multi-series codec'>
+
+<h2 id='metrics'>3. Other metrics: error decomposition &amp; when not to prune</h2>
+<p>Because pruned points sit on the original sensor grids, <code>signewton.codec</code> stores the surviving vertices
+nearly or completely bit-exact (<code>+codec RMSE ≈ 0%</code>). The total end-to-end error is therefore governed almost
+entirely by <code>signewton.prune</code>'s linear-interpolation chord error.</p>
+<table><tr><th class='l'>multi-channel bundle</th><th>ch</th><th>orig samples</th><th>raw zstd</th><th>codec only</th><th>prune+codec (def)</th><th>ratio vs 128b</th><th>pts kept</th><th>prune RMSE</th><th>+codec RMSE</th><th>total RMSE</th></tr><tr><td class='l'><b>UCI Power (7 ch, 1 min)</b></td><td>7</td><td>20,160</td><td>17.30 bps</td><td>3.62 bps</td><td><b>2.78 bps</b></td><td><b>46×</b></td><td>26.4%</td><td>0.699%</td><td>0%</td><td><b>0.699%</b></td></tr><tr><td class='l'><b>UCI Hydraulic (5 ch, 1–100 Hz)</b></td><td>5</td><td>38,160</td><td>23.31 bps</td><td>3.53 bps</td><td><b>1.18 bps</b></td><td><b>109×</b></td><td>8.5%</td><td>1.02%</td><td>0%</td><td><b>1.02%</b></td></tr><tr><td class='l'><b>SKAB Industrial (7 ch, 1 Hz)</b></td><td>7</td><td>25,200</td><td>32.88 bps</td><td>6.46 bps</td><td><b>1.73 bps</b></td><td><b>74×</b></td><td>12.2%</td><td>9.66%</td><td>0.000161%</td><td><b>9.66%</b></td></tr><tr><td class='l'><b>CWRU Vibration (2 ch, 48 kHz — counter-example)</b></td><td>2</td><td>24,000</td><td>31.12 bps</td><td>9.45 bps</td><td><b>7.79 bps</b></td><td><b>16×</b></td><td>64.2%</td><td>0.799%</td><td>1.48e-15%</td><td><b>0.799%</b></td></tr></table>
+<div class='callout'>
+  <b>Counter-example — CWRU Vibration (48 kHz):</b> High-frequency oscillatory waveforms have few straight-line stretches,
+  so default pruning still retains ~64% of points and trims size by only ~18% (9.45 &rarr; 7.79 bps) while introducing
+  ~0.80% RMSE distortion on a waveform where <code>signewton.codec</code> alone is lossless/near-exact. For high-frequency
+  waveforms, audio, or white-noise-dominated signals, skip pruning and go straight to <code>signewton.codec</code>.
+</div>
+
+<h2 id='which-tool'>4. Deep dive: which tool should I use?</h2>
+<table class='decision-table'>
+  <tr><th class='l'>Workload</th><th class='l'>Recommended pipeline</th><th class='l'>Typical result</th><th class='l'>Explore</th></tr>
+  <tr>
+    <td class='l'><b>High-frequency waveforms</b><br><span class='muted'>Vibration, ECG, seismic, audio</span></td>
+    <td class='l'><code>signewton.codec</code> only (default <code>Params()</code>)</td>
+    <td class='l'>4–9 bps (7–15× smaller), 0–0.003% RMSE, 2.5–5 GB/s decode</td>
+    <td class='l'><a href='values.html'>Values &rarr;</a></td>
+  </tr>
+  <tr>
+    <td class='l'><b>Jittered IoT / host clocks</b><br><span class='muted'>Smartphone IMU, arrival timestamps</span></td>
+    <td class='l'><code>Params(time_error=0.05)</code> (or <code>0.15</code> for heavy phone jitter)</td>
+    <td class='l'>Snaps jitter to clean grid; irregular events stay exact</td>
+    <td class='l'><a href='time.html'>Timestamps &rarr;</a></td>
+  </tr>
+  <tr>
+    <td class='l'><b>Slow / oversampled telemetry</b><br><span class='muted'>PLC, smart meters, SCADA, weather</span></td>
+    <td class='l'><code>signewton.prune</code> &rarr; <code>signewton.codec.encode_tagged</code></td>
+    <td class='l'>90–98% fewer points; 0.3–2.0 bits/orig-sample (60–400×)</td>
+    <td class='l'><a href='prune.html'>Prune &rarr;</a></td>
+  </tr>
+  <tr>
+    <td class='l'><b>Many tagged sensors / sparse archives</b><br><span class='muted'>Tens to thousands of channels</span></td>
+    <td class='l'><code>signewton.codec.encode_tagged</code> (shape order, default)</td>
+    <td class='l'>Up to −71% smaller on sparse tags; lazy per-tag decode</td>
+    <td class='l'><a href='series.html'>Multi-Series &rarr;</a></td>
+  </tr>
+</table>
+<script>
+document.addEventListener('click', function(e) {
+  var btn = e.target.closest('.compare-pills button');
+  if (!btn) return;
+  var box = btn.closest('.compare-box');
+  var idx = btn.getAttribute('data-idx');
+  box.querySelectorAll('.compare-pills button').forEach(function(b) {
+    b.classList.toggle('active', b === btn);
+    b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+  });
+  box.querySelectorAll('.compare-panel').forEach(function(p) {
+    p.classList.toggle('active', p.getAttribute('data-idx') === idx);
+  });
+});
+</script>
+</body></html>
