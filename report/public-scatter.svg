@@ -1272,10 +1272,10 @@ z
     <text style="font-size: 7.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="276.676265" y="148.186966" transform="rotate(-0 276.676265 148.186966)">delta0123-zstd-12</text>
    </g>
    <g id="text_33">
-    <text style="font-size: 7.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="247.370754" y="181.911913" transform="rotate(-0 247.370754 181.911913)">signewton (default)</text>
+    <text style="font-size: 7.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="247.370754" y="181.911913" transform="rotate(-0 247.370754 181.911913)">SigNewton (default)</text>
    </g>
    <g id="text_34">
-    <text style="font-size: 7.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="380.856293" y="216.600811" transform="rotate(-0 380.856293 216.600811)">signewton (binary grid)</text>
+    <text style="font-size: 7.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="380.856293" y="216.600811" transform="rotate(-0 380.856293 216.600811)">SigNewton (binary grid)</text>
    </g>
    <g id="text_35">
     <!-- 0*: lossless (RMSE ≤ $10^{-7}$%) -->
@@ -1468,7 +1468,7 @@ L 602.177729 29.252037
      </g>
     </g>
     <g id="text_37">
-     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="608.977729" y="32.227037" transform="rotate(-0 608.977729 32.227037)">signewton (B = 6..16, nf=0)</text>
+     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="608.977729" y="32.227037" transform="rotate(-0 608.977729 32.227037)">SigNewton (B = 6..16, nf=0)</text>
     </g>
     <g id="line2d_171">
      <defs>
@@ -1484,7 +1484,7 @@ z
      </g>
     </g>
     <g id="text_38">
-     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="608.977729" y="44.977701" transform="rotate(-0 608.977729 44.977701)">signewton (default)</text>
+     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="608.977729" y="44.977701" transform="rotate(-0 608.977729 44.977701)">SigNewton (default)</text>
     </g>
     <g id="line2d_172">
      <defs>
@@ -1500,7 +1500,7 @@ z
      </g>
     </g>
     <g id="text_39">
-     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="608.977729" y="57.728365" transform="rotate(-0 608.977729 57.728365)">signewton (binary grid, nf=0)</text>
+     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="608.977729" y="57.728365" transform="rotate(-0 608.977729 57.728365)">SigNewton (binary grid, nf=0)</text>
     </g>
     <g id="line2d_173">
      <defs>
