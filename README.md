@@ -4,7 +4,7 @@ Bounded-error compression (`signewton.codec`) and cardinality reduction (`signew
 
 `signewton.codec` compresses float64 streams into self-describing block groups with a hard per-sample error bound, while automatically detecting and preserving values on exact binary, decimal, or rational-step grids (such as `0.01`, `0.05`, thirds, or calibrated ADC counts) whenever the bit range allows. `signewton.prune` provides piecewise-linear downsampling as an optional prepass.
 
-**Live benchmarks & documentation:** [gboyer.github.io/fluxcode/report/](https://gboyer.github.io/fluxcode/report/) — covering value compression ([Benchmarks](https://gboyer.github.io/fluxcode/report/public.html)), time compression ([Timestamps](https://gboyer.github.io/fluxcode/report/time.html)), multi-series packing ([Multi-Series](https://gboyer.github.io/fluxcode/report/series.html)), cardinality reduction ([Prune](https://gboyer.github.io/fluxcode/report/prune.html)), the [Format Specification](https://gboyer.github.io/fluxcode/report/spec.html), and [Experiments & Case Studies](https://gboyer.github.io/fluxcode/report/experiments.html) (synthetic edge cases, swinging-door historian, and rate control).
+**Live benchmarks & documentation:** [gboyer.github.io/signewton/report/](https://gboyer.github.io/signewton/report/) — covering value compression ([Benchmarks](https://gboyer.github.io/signewton/report/public.html)), time compression ([Timestamps](https://gboyer.github.io/signewton/report/time.html)), multi-series packing ([Multi-Series](https://gboyer.github.io/signewton/report/series.html)), cardinality reduction ([Prune](https://gboyer.github.io/signewton/report/prune.html)), the [Format Specification](https://gboyer.github.io/signewton/report/spec.html), and [Experiments & Case Studies](https://gboyer.github.io/signewton/report/experiments.html) (synthetic edge cases, swinging-door historian, and rate control).
 
 ## Key properties
 
@@ -28,9 +28,9 @@ Bounded-error compression (`signewton.codec`) and cardinality reduction (`signew
 ## Install
 
 ```sh
-pip install git+https://github.com/gboyer/fluxcode
+pip install git+https://github.com/gboyer/signewton
 # or
-uv add git+https://github.com/gboyer/fluxcode
+uv add git+https://github.com/gboyer/signewton
 ```
 
 Requires Python 3.10+ (`numpy`, `numba`, `zstandard`, and `signewton-rs`, built in Rust from [rust/](rust/)).
@@ -167,11 +167,11 @@ Timestamps must be naive (store UTC) and non-decreasing; duplicate timestamps ar
 | **all 15 signals (1.00 GiB)** | **4.76** | | **5.12** | **1.79** |
 | random walk on thirds (not in the 15) | 3.97 | 0% (exact) | 10.82 | 2.36 |
 
-Clean signals keep 16-bit range precision (≤ 0.0015% error); exact decimal and rational-step signals decode bit for bit; noisy blocks coarsen to 0.25σ (bounded by `min_quantize_bits` to < 1.6% of range). On untagged groups, efforts `3–8` share the same plane-flushed default compression policy (on multi-series tagged groups, efforts `5–8` add per-series layout selection and gated entropy flushing, `effort=1–2` skip the layout trial for faster encoding, and `effort=9` also tries zstd level 9; the table above is from the historical pre-flush snapshot in [bench/RESULTS.md](bench/RESULTS.md)). Byte planes gain more at lower `max_quantize_bits` (see [Codec Comparison](https://gboyer.github.io/fluxcode/report/codecs.html#scatter-kinds)). Across 4 threads on M3, throughput reaches ~5.6 GB/s encode and ~20.4 GB/s decode on `bench_gb.py` (~6.5 GB/s encode and ~27.1 GB/s decode on the 1,000-channel × 1-day stress run; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
+Clean signals keep 16-bit range precision (≤ 0.0015% error); exact decimal and rational-step signals decode bit for bit; noisy blocks coarsen to 0.25σ (bounded by `min_quantize_bits` to < 1.6% of range). On untagged groups, efforts `3–8` share the same plane-flushed default compression policy (on multi-series tagged groups, efforts `5–8` add per-series layout selection and gated entropy flushing, `effort=1–2` skip the layout trial for faster encoding, and `effort=9` also tries zstd level 9; the table above is from the historical pre-flush snapshot in [bench/RESULTS.md](bench/RESULTS.md)). Byte planes gain more at lower `max_quantize_bits` (see [Codec Comparison](https://gboyer.github.io/signewton/report/codecs.html#scatter-kinds)). Across 4 threads on M3, throughput reaches ~5.6 GB/s encode and ~20.4 GB/s decode on `bench_gb.py` (~6.5 GB/s encode and ~27.1 GB/s decode on the 1,000-channel × 1-day stress run; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
 
 ### Real-world public datasets
 
-Evaluated across **94 series** (**29.2M float64 samples**, 233.8 MB uncompressed) spanning **14 public dataset families** — CWRU bearing vibration, MIT-BIH ECG, IRIS seismic, BIDMC clinical monitors, UCI household power, hydraulics, SKAB industrial, air quality, appliances, NOAA buoys, ERA5 weather, Binance trades, smartphone IMU, and the Elf corpus. Across these families, default `signewton.codec` averages **3.01–9.03 bits/sample** (7.1×–21.3× compression vs. float64), beating both raw zstd and byte-shuffled zstd on every family, with exact decimal/rational grid detection saving up to 55% over binary-only quantization (e.g. MIT-BIH ECG at 4.04 bits/sample, exact). See the [Public Datasets report](https://gboyer.github.io/fluxcode/report/public.html) and [experimental/public_datasets/RESULTS.md](experimental/public_datasets/RESULTS.md) for full per-series tables and timestamp-axis results.
+Evaluated across **94 series** (**29.2M float64 samples**, 233.8 MB uncompressed) spanning **14 public dataset families** — CWRU bearing vibration, MIT-BIH ECG, IRIS seismic, BIDMC clinical monitors, UCI household power, hydraulics, SKAB industrial, air quality, appliances, NOAA buoys, ERA5 weather, Binance trades, smartphone IMU, and the Elf corpus. Across these families, default `signewton.codec` averages **3.01–9.03 bits/sample** (7.1×–21.3× compression vs. float64), beating both raw zstd and byte-shuffled zstd on every family, with exact decimal/rational grid detection saving up to 55% over binary-only quantization (e.g. MIT-BIH ECG at 4.04 bits/sample, exact). See the [Public Datasets report](https://gboyer.github.io/signewton/report/public.html) and [experimental/public_datasets/RESULTS.md](experimental/public_datasets/RESULTS.md) for full per-series tables and timestamp-axis results.
 
 ## Guarantees
 
@@ -207,7 +207,7 @@ Per block (details and pseudocode in [docs/ENCODER.md](docs/ENCODER.md)):
 
 ## Documentation
 
-- [Live report & spec site](https://gboyer.github.io/fluxcode/report/): interactive benchmarks, public dataset results, and rendered spec.
+- [Live report & spec site](https://gboyer.github.io/signewton/report/): interactive benchmarks, public dataset results, and rendered spec.
 - [docs/SPEC.md](docs/SPEC.md): wire format v1 layout, decoding rules, and conformance tests.
 - [docs/ENCODER.md](docs/ENCODER.md): reference encoder algorithm, parameters, guarantees, and verification.
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md): throughput, day-scale stress run, and Rust/SIMD notes.

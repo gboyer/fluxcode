@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""Differential fuzzer comparing the production Rust codec (`fluxcode`) against the
+"""Differential fuzzer comparing the production Rust codec (`signewton.codec`) against the
 independent pure-Python reference decoder (`signewton.codec._reference_decoder`) and
 post-hoc verifier (`signewton.codec.verify`) across randomized signals, parameters, updates,
 time blocks, and corrupt payloads.

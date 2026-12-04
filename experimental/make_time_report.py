@@ -638,7 +638,7 @@ per block group at 0.05 to check.</li>
 </ul>
 <p class='muted'>For the measurements behind these design choices (1-2-5 steps over powers of two, no value
 interpolation or resampling, and per-block phases), see
-<a href="https://github.com/gboyer/fluxcode/blob/main/docs/TUNING.md#time-error">docs/TUNING.md (Time error)</a>.</p>""")
+<a href="https://github.com/gboyer/signewton/blob/main/docs/TUNING.md#time-error">docs/TUNING.md (Time error)</a>.</p>""")
     toc = [
         ("expo", "1. Data expo: see the jitter collapse", []),
         ("rounding", "2. Error vs. size tradeoffs", [("real-clocks", "Real-world clocks")] if ts_rows else []),

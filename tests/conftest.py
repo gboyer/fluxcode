@@ -5,7 +5,7 @@ import os
 import shutil
 import tempfile
 
-# Compile fluxprune's numba kernels from source on each run (fluxcode itself is pure Rust).
+# Compile signewton.prune's numba kernels from source on each run (signewton.codec itself is pure Rust).
 # numba's cache=True checks only the timestamp of the file defining a function, not the constants
 # and helpers it uses from other modules, so a warm cache can keep testing stale code. Must be set
 # before numba is imported.

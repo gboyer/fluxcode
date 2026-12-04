@@ -1,4 +1,4 @@
-# fluxcode on Public Real-World Datasets
+# signewton.codec on Public Real-World Datasets
 
 Total: **94 series**, **29,221,196 float64 samples** (233.8 MB uncompressed) across 14 dataset families.
 
@@ -217,5 +217,5 @@ Comparing values-only vs values + exact timestamps vs `time_error=0.05` and `tim
 | Smartphone IMU / run_ax | 761 | ~50 Hz jittered ms | 8.09 | 17.07 | +8.978 | 17.07 | 15.43 |
 | Binance Trades / BTCUSDT_price | 1,114,623 | irregular ms ticks | 3.02 | 8.96 | +5.942 | 8.96 | 8.96 |
 
-## Verification: ALL PASSED (`fluxcode.verify.encode_group` returned 0 errors on all tested groups, including timestamped & `time_error` runs)
+## Verification: ALL PASSED (`signewton.codec.verify.encode_group` returned 0 errors on all tested groups, including timestamped & `time_error` runs)
 

@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 OUT = HERE / "report"
 SPEC_MD = REPO / "docs" / "SPEC.md"
-GITHUB_BLOB = "https://github.com/gboyer/fluxcode/blob/main/"
+GITHUB_BLOB = "https://github.com/gboyer/signewton/blob/main/"
 
 
 def slugify(text: str) -> str:
@@ -253,9 +253,9 @@ def write_spec() -> None:
     body, toc = markdown_to_html(md)
     intro = (
         "<p class='muted'>Rendered from "
-        "<a href='https://github.com/gboyer/fluxcode/blob/main/docs/SPEC.md'><code>docs/SPEC.md</code></a>. "
-        "See also <a href='https://github.com/gboyer/fluxcode/blob/main/docs/ENCODER.md'><code>ENCODER.md</code></a> "
-        "and <a href='https://github.com/gboyer/fluxcode/blob/main/docs/TUNING.md'><code>TUNING.md</code></a>.</p>"
+        "<a href='https://github.com/gboyer/signewton/blob/main/docs/SPEC.md'><code>docs/SPEC.md</code></a>. "
+        "See also <a href='https://github.com/gboyer/signewton/blob/main/docs/ENCODER.md'><code>ENCODER.md</code></a> "
+        "and <a href='https://github.com/gboyer/signewton/blob/main/docs/TUNING.md'><code>TUNING.md</code></a>.</p>"
     )
     (OUT / "spec.html").write_text(
         shell("signewton.codec Format Specification", intro, toc, body, active="spec"),
@@ -432,11 +432,11 @@ bundle = sc.encode_tagged({"sensor_1": sc.SeriesInput(p.values, p.times)}).paylo
 
 <h2 id='docs'>Source &amp; documentation</h2>
 <ul>
-  <li><a href='https://github.com/gboyer/fluxcode'>GitHub repository</a> — Python package (<code>signewton</code>: <code>signewton.codec</code>, <code>signewton.prune</code>), Rust codec (<code>signewton-codec</code> / <code>signewton-rs</code>), and test suite.</li>
+  <li><a href='https://github.com/gboyer/signewton'>GitHub repository</a> — Python package (<code>signewton</code>: <code>signewton.codec</code>, <code>signewton.prune</code>), Rust codec (<code>signewton-codec</code> / <code>signewton-rs</code>), and test suite.</li>
   <li><a href='spec.html'>Format specification</a> (<code>docs/SPEC.md</code>) — normative binary layout and design rationale.</li>
-  <li><a href='https://github.com/gboyer/fluxcode/blob/main/docs/ENCODER.md'>Encoder design</a> (<code>docs/ENCODER.md</code>) — grid detection, noise floor, and predictor selection.</li>
-  <li><a href='https://github.com/gboyer/fluxcode/blob/main/docs/TUNING.md'>Tuning guide</a> (<code>docs/TUNING.md</code>) — choosing <code>effort</code>, <code>noise_floor_sigma</code>, <code>time_error</code>, and grid modes.</li>
-  <li><a href='https://github.com/gboyer/fluxcode/blob/main/docs/PERFORMANCE.md'>Performance notes</a> (<code>docs/PERFORMANCE.md</code>) — throughput measurements and architecture notes.</li>
+  <li><a href='https://github.com/gboyer/signewton/blob/main/docs/ENCODER.md'>Encoder design</a> (<code>docs/ENCODER.md</code>) — grid detection, noise floor, and predictor selection.</li>
+  <li><a href='https://github.com/gboyer/signewton/blob/main/docs/TUNING.md'>Tuning guide</a> (<code>docs/TUNING.md</code>) — choosing <code>effort</code>, <code>noise_floor_sigma</code>, <code>time_error</code>, and grid modes.</li>
+  <li><a href='https://github.com/gboyer/signewton/blob/main/docs/PERFORMANCE.md'>Performance notes</a> (<code>docs/PERFORMANCE.md</code>) — throughput measurements and architecture notes.</li>
 </ul>"""
 
     (OUT / "index.html").write_text(

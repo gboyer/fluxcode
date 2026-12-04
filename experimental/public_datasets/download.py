@@ -28,7 +28,7 @@ from typing import Any
 
 MANIFEST_PATH = Path(__file__).resolve().parent / "datasets.json"
 DEFAULT_DATA_DIR = Path(__file__).resolve().parent / "data"
-USER_AGENT = "fluxcode-public-datasets/0.3"
+USER_AGENT = "signewton-public-datasets/0.3"
 
 
 def resolve_data_dir(override: Path | None = None) -> Path:

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""How do the fluxcode prototype's options trade size against error and speed?
+"""How do the signewton.codec prototype's options trade size against error and speed?
 
 Method: fluxproto (tslab/flux/proto.py) on continuous and discretized minutes: a B sweep with a
 re-encode idempotence check, field vs per-block layout, zstd level, order 1 vs orders 0-3 (and
@@ -96,7 +96,7 @@ def profile(mins):
 
 def ideal_quantum(mins, bitshuffle=True):
     """Lossless reference for discretized data: the same pipeline with step = the data's quantum
-    (bit-shuffled planes by default, as in fluxcode's docs/SPEC.md)."""
+    (bit-shuffled planes by default, as in signewton's docs/SPEC.md)."""
     zc = zstandard.ZstdCompressor(level=3, write_checksum=False)
     total, nblocks = 0, 0
     r, u = np.empty(1000, np.int32), np.empty(1000, np.uint16)

@@ -161,7 +161,7 @@ planes (3.902 / 4.048 / 5.153 bits/sample on the three sets):
   pooled/blocks (−2.9% either way).
 - **Blocks need no format change.** The body bytes and the one-frame container are identical, and a
   standard decoder reads the frame as before. `flush_blocks.py` re-frames real block groups with a flush
-  after the columns and after each plane: `fluxcode.decode` returns identical values for every block group,
+  after the columns and after each plane: `signewton.codec.decode` returns identical values for every block group,
   and the sizes (best of bit/byte per block group, header included, 3 minutes × 20 signals) are:
 
 | flush after | total size vs today |

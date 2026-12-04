@@ -34,9 +34,9 @@ classifiers = [
 signewton-rs = { path = "rust" }  # until it is on PyPI: `uv sync` builds it (needs a Rust toolchain)
 
 [project.urls]
-Homepage = "https://github.com/gboyer/fluxcode"
-Repository = "https://github.com/gboyer/fluxcode"
-Issues = "https://github.com/gboyer/fluxcode/issues"
+Homepage = "https://github.com/gboyer/signewton"
+Repository = "https://github.com/gboyer/signewton"
+Issues = "https://github.com/gboyer/signewton/issues"
 
 [dependency-groups]
 dev = [

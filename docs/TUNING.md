@@ -228,7 +228,7 @@ true noise σ, against the input and against the same signal generated without n
   gets the floor only if at least 90% of its intervals are one scan. A swinging-door archive keeps
   only the points a straight line can't predict, so its sparse points look like white noise to the
   gate: measured on them, σ came out 4× the sensor's. On the simulated archives of
-  [sdt.html](https://gboyer.github.io/fluxcode/report/sdt.html):
+  [sdt.html](https://gboyer.github.io/signewton/report/sdt.html):
   - at each tag's own CompDev no archive gets the floor: temperature, flow and pH keep under 40%
     of intervals one scan and their decimals decode exactly, and motor-current keeps 80–84%;
   - motor-current, whose noise (1 A) is far above its CompDev (0.2 A), gets it at half its CompDev

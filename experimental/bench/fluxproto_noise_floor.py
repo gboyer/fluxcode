@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""What does the noise floor cost and save in the fluxcode prototype?
+"""What does the noise floor cost and save in the signewton.codec prototype?
 
 Method: fluxproto (orders 0-3, decimal detect, bit-shuffle, B = 16) with the noise floor off and at
 f = 0.25 .. 2. The step becomes max(B-bit step, 2^floor(log2(f * sigma))) on blocks whose second

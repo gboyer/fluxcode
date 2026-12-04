@@ -200,7 +200,7 @@ def best(f, reps):
 
 
 def bit_planes(x):
-    """(groups' 16 x G planes) for a series, from real fluxcode block groups."""
+    """(groups' 16 x G planes) for a series, from real `signewton.codec` block groups."""
     with forced_layout("bit", flush=False):
         groups, *_ = signewton.codec.encode(x)
     for u in groups:

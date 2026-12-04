@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bench"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 
-import _fresh_numba_cache  # noqa: F401,E402  (before fluxcode)
+import _fresh_numba_cache  # noqa: F401,E402  (before signewton.codec)
 import numpy as np  # noqa: E402
 from signewton.codec import Params, encode_group  # noqa: E402
 from signewton.codec._format import BLOCK_FLAG_DECIMAL  # noqa: E402

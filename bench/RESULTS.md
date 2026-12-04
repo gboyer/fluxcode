@@ -1,4 +1,4 @@
-# fluxcode gigabyte benchmark (bench/bench_gb.py, 2026-11-01, AC power; decode is per block group, as rows are read)
+# signewton.codec gigabyte benchmark (bench/bench_gb.py, 2026-11-01, AC power; decode is per block group, as rows are read)
 
 One complete run of the scaled grids (`grids="rational"`, the default) and, in the same session, of `main` at b48c7a3
 (the encoder before them). The 15 signals are the same size, except under `target 6`: the random walk on 0.01 is

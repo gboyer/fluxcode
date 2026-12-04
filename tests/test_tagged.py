@@ -506,7 +506,7 @@ def test_multi_series_escaped_values_match_separate_encode(order):
 
 
 def test_verify_tagged_single_and_multi_series():
-    """fluxcode.verify supports tag= on single-series APIs, encode_tagged, and
+    """signewton.codec.verify supports tag= on single-series APIs, encode_tagged, and
     fixed_point on both 1-series and multi-series tagged groups."""
     x = np.round(np.random.default_rng(11).normal(20, 1, 500), 2)
     t = (T0 + np.arange(500) * NS).view("datetime64[ns]")

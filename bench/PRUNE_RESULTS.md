@@ -1,4 +1,4 @@
-# fluxprune speed (bench/prune.py, 2026-12-02, AC power)
+# signewton.prune speed (bench/prune.py, 2026-12-02, AC power)
 
 arm64, Darwin 25.6.0, Python 3.11.13, numpy 2.4.6; one thread, best of 5, 1 s scans (datetime64[ns] times).
 

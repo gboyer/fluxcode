@@ -1196,7 +1196,7 @@ pub fn estimate_block_noise(
 
 /// Estimates a series' white-noise standard deviation and whiteness gate share.
 ///
-/// Standalone entry point for callers outside the block encoder (such as `fluxprune`).
+/// Standalone entry point for callers outside the block encoder (such as `signewton.prune`).
 /// Automatically detects regular vs. irregular timestamps from `ticks` (pass `&[]` for
 /// regular/untimed data), masks non-finite values with forward-held finite values, and
 /// delegates to [`estimate_block_noise`] with `min_sigma = 0.0`.

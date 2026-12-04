@@ -10,7 +10,7 @@ which speeds the whole call up by roughly 1.2–1.3×, and it makes the planes 1
 larger. A custom format also costs complexity that a well-known codec doesn't. Not for the spec.
 
 - Data: the report's synthetic signals (`tests/_signals.py`), 2 minutes of each of 14 kinds, real
-  fluxcode block groups with `planes="bit"`. Only the residual planes field is coded (120,000 raw bytes
+  `signewton.codec` block groups with `planes="bit"`. Only the residual planes field is coded (120,000 raw bytes
   per 60,000-sample block group, 16 bits/sample); the rest of the body and the header aren't.
 - Timings: best of N, one thread, numba coders against python-zstandard, which has a little call
   overhead on ~100 µs jobs. Round trips are checked in every script.

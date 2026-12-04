@@ -1,4 +1,4 @@
-# fluxcode update benchmark (bench/update.py, 2026-11-01, AC power, single thread)
+# signewton.codec update benchmark (bench/update.py, 2026-11-01, AC power, single thread)
 
 With the scaled grids, default params (effort 4: both layouts compressed, one block run). Each update against encoding
 the same series from scratch. The append row's update builds a block group of 61 blocks and is compared with encoding

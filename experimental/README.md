@@ -124,6 +124,6 @@ holds the GIL in a block flush); it became the optional `fluxcode[rust]` extensi
 writer doesn't know; what it found became `Params.grids` and scaled grids (`docs/ENCODER.md §5.4`).
 [value/](value/LOG.md) holds the `value-exp` experiment log and scripts (`corpus.py`, `harness.py`, `sizes.py`, etc.) investigating
 value-side compression, accuracy, the 12th-difference noise floor, escaped outliers, and `absolute_tolerance`.
-[public_datasets/](public_datasets/README.md) benchmarks and verifies `fluxcode` across 14 real-world public dataset families
+[public_datasets/](public_datasets/README.md) benchmarks and verifies `signewton.codec` across 14 real-world public dataset families
 (94 series, ~29.2M samples), with SHA-256-verified downloads (`download.py`), analysis (`analyze.py`), and results (`RESULTS.md`,
 `results.json`).

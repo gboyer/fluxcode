@@ -477,7 +477,7 @@ sensitive to jitter, and a jittered clock's slope must cancel.
 - **Irregular times: only blocks with a cadence, and consecutive scans only.** A historian's
   swinging-door (SDT) or deadband archive keeps only the points a straight line or the last value
   can't predict, so its points look like white noise without being noise: on the simulated
-  archives of [sdt.html](https://gboyer.github.io/fluxcode/report/sdt.html) the plain estimate put
+  archives of [sdt.html](https://gboyer.github.io/signewton/report/sdt.html) the plain estimate put
   σ at 4× the sensor's. One that kept nearly every scan is the sensor's raw samples. The rule is
   all or nothing: an unanticipated spread of intervals gets no floor rather than a wrong one.
   - The scan interval is the median of 15 evenly spaced intervals. Where 90% of the intervals are

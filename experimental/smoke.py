@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""Smoke test for the research code that reaches into fluxcode's private modules (_format,
-_reference_decoder) and fluxprune's (_api): run each such path on a tiny input, so a rename or
+"""Smoke test for the research code that reaches into signewton.codec's private modules (_format,
+_reference_decoder) and signewton.prune's (_api): run each such path on a tiny input, so a rename or
 layout change in the package fails CI here instead of when the report is next regenerated.
 
     uv run --project experimental python experimental/smoke.py

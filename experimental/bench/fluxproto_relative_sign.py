@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""Does a relative-sign zigzag shrink the fluxcode prototype's block groups?
+"""Does a relative-sign zigzag shrink the signewton.codec prototype's block groups?
 
 Relative-sign zigzag: negate each residual when the last nonzero residual was negative, then
 zigzag, so the sign bit (and zigzag's sign-copied low bits) record "same/opposite sign as before".

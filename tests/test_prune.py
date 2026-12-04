@@ -374,8 +374,8 @@ def test_noise_estimate(times):
     assert rank(t, with_gap).noise == pytest.approx(r.noise, rel=0.02)
 
 
-def test_noise_matches_fluxcode_and_rejects_smooth():
-    """fluxprune uses fluxcode's Rust noise estimator directly."""
+def test_noise_matches_codec_and_rejects_smooth():
+    """signewton.prune uses signewton.codec's Rust noise estimator directly."""
     import signewton_rs
 
     rng = np.random.default_rng(42)

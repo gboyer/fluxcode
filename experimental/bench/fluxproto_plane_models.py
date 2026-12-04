@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""Could a per-bit-plane probability model beat bit-shuffle + zstd-3 on the fluxcode prototype's residuals?
+"""Could a per-bit-plane probability model beat bit-shuffle + zstd-3 on the signewton.codec prototype's residuals?
 
 Method: fluxproto (orders 0-3, decimal detect, B = 16) residual bit planes, costed under several
 models against the real bit-shuffle + zstd-3 size.

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""Analyze fluxcode performance on real-world public time-series datasets.
+"""Analyze signewton.codec performance on real-world public time-series datasets.
 
 First download the datasets once into the gitignored data/ folder:
     uv run python experimental/public_datasets/download.py
@@ -634,7 +634,7 @@ def main() -> None:
         print(s)
         lines.append(s)
 
-    emit("# fluxcode on Public Real-World Datasets\n")
+    emit("# signewton.codec on Public Real-World Datasets\n")
     emit(f"Total: **{len(all_series)} series**, **{sum(len(s.values) for s in all_series):,} float64 samples** "
          f"({8 * sum(len(s.values) for s in all_series) / 1e6:.1f} MB uncompressed) across 14 dataset families.\n")
     emit("Columns: `raw zstd` (zstd L3 on float64 bytes), `bshuf zstd` (byte-shuffled float64 + zstd L3; note that on "

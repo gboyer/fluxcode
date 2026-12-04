@@ -1,4 +1,4 @@
-# fluxcode day-scale stress test (bench/stress.py, 2026-11-01, 4 threads, AC power)
+# signewton.codec day-scale stress test (bench/stress.py, 2026-11-01, 4 threads, AC power)
 
 One run of each with the scaled grids (`grids="rational"`, the default), on AC power with a 45 s pause before each step
 and the load average below 2.0, and of the two full targets on `main` at b48c7a3 (the encoder before them) in the same

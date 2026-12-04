@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""How do fluxcode's options (delta orders, decimal detection) trade size against error, B = 9..16?
+"""How do signewton.codec's options (delta orders, decimal detection) trade size against error, B = 9..16?
 
-Method: the real fluxcode package in four versions (order 1 or orders 0-3, with or without decimal
+Method: the real signewton.codec package in four versions (order 1 or orders 0-3, with or without decimal
 detection) at B = 9..16 on continuous and discretized minutes, and the discretized signals at
 B = 16 against the lossless ideal (the same pipeline told the quantum). Single thread; µs per
 1000-sample block, best of 3. Sizes are whole block groups (header, per-block anchors, zstd frame). Errors

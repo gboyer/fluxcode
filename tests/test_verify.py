@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""fluxcode.verify: every API call's result passes, and a result that breaks a guarantee is caught
+"""signewton.codec.verify: every API call's result passes, and a result that breaks a guarantee is caught
 by the check meant for it. The fuzz tests (test_fuzz.py) run it on random data."""
 
 from dataclasses import replace

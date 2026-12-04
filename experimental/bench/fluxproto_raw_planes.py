@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""Does storing near-random bit planes raw (instead of through zstd) help the fluxcode prototype?
+"""Does storing near-random bit planes raw (instead of through zstd) help the signewton.codec prototype?
 
 Method: bit-shuffled fluxproto block groups with near-random planes stored raw instead of through zstd.
 

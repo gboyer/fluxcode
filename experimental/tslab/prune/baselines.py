@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Garry Boyer
-"""What fluxprune's bottom-up ranking is compared with, each picking k of n points (sorted indices):
+"""What signewton.prune's bottom-up ranking is compared with, each picking k of n points (sorted indices):
 
 - top_down: greedy splitting, the reverse direction: start from the required points and add the
   point whose insertion lowers the time-weighted squared error most (O(n log n) on balanced splits,
@@ -49,7 +49,7 @@ def exact_rmse(t, x, keep, max_err=False):
 @njit(cache=True)
 def _chord_errors_from(tau, y, a, b, forward):
     """Errors of the chords a -> m for every m in (a, b] (forward), or m -> b for m in [a, b) (backward),
-    indexed by m - a: fluxprune's own kernel."""
+    indexed by m - a: signewton.prune's own kernel."""
     out = np.zeros(b - a + 1)
     chord_errors(tau, y, a, b, out, forward)
     return out
@@ -211,7 +211,7 @@ def _optimal_with(tau, y, k, req):
 
 
 # ---------------------------------------------------------------------------
-# The max_error pass's alternatives, against fluxprune's farthest reach (signewton.prune._guard.max_error_kernel)
+# The max_error pass's alternatives, against signewton.prune's farthest reach (signewton.prune._guard.max_error_kernel)
 # ---------------------------------------------------------------------------
 
 @njit(cache=True)
@@ -285,7 +285,7 @@ def _fewest_segment(tau, y, a, b, tol, out, m):
 @njit(cache=True)
 def other_max_error_pass(tau, y, keep, tol, fewest):
     """keep with each segment that strays more than tol split by swinging door's rule, or (fewest) by the fewest
-    points: what fluxprune's farthest reach is measured against."""
+    points: what signewton.prune's farthest reach is measured against."""
     out = np.empty(len(tau), np.int64)
     m = 0
     for s in range(len(keep) - 1):

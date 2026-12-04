@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bench"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-import _fresh_numba_cache  # noqa: F401,E402  (before fluxcode)
+import _fresh_numba_cache  # noqa: F401,E402  (before signewton.codec)
 import numpy as np  # noqa: E402
 import zstandard  # noqa: E402
 from _signals import DISCRETE, KINDS, MINUTE, discrete_minute, minute  # noqa: E402

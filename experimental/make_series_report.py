@@ -352,8 +352,8 @@ temp_view = sc.decode_group(enc.payload).series()["PLANT1.U3.TI-101A.PV"]''')}
 <a href='pipeline.html'>All Together</a>. You can also tag a single series with <code>tag=...</code> on
 <code>encode_group</code>, <code>encode_blocks</code>, and <code>encode_time_blocks</code>. Measured with the Rust codec
 (<code>signewton-rs</code> release build) on Apple M3 (AC power) from
-<a href='https://github.com/gboyer/fluxcode/blob/main/bench/MULTISERIES_RESULTS.md'><code>bench/MULTISERIES_RESULTS.md</code></a>.
-Design rationale in <a href='https://github.com/gboyer/fluxcode/blob/main/docs/design/multi-series.md'><code>docs/design/multi-series.md</code></a>.</p>"""
+<a href='https://github.com/gboyer/signewton/blob/main/bench/MULTISERIES_RESULTS.md'><code>bench/MULTISERIES_RESULTS.md</code></a>.
+Design rationale in <a href='https://github.com/gboyer/signewton/blob/main/docs/design/multi-series.md'><code>docs/design/multi-series.md</code></a>.</p>"""
 
     toc = [
         ("compression", "Compressing together vs. separately", []),
