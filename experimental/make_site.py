@@ -305,9 +305,9 @@ stream first and packing the surviving <code>(time, value)</code> vertices acros
 <code>signewton.codec</code> block group.</p>
 <div class='kpi-grid'>
   <div class='kpi'>
-    <div class='kpi-val'>~14× smaller</div>
+    <div class='kpi-val'>15.9× smaller</div>
     <div class='kpi-label'>Float64 value compression</div>
-    <div class='kpi-sub'>~4.6 bits/sample across 14 public families (~29M samples); exact on ADC/decimal/rational grids</div>
+    <div class='kpi-sub'>4.03 bits/sample avg across 14 public families (~29M samples); exact on ADC/decimal/rational grids</div>
   </div>
   <div class='kpi'>
     <div class='kpi-val'>2.5–5.0 GB/s</div>
@@ -315,9 +315,9 @@ stream first and packing the surviving <code>(time, value)</code> vertices acros
     <div class='kpi-sub'>Rust core (<code>signewton-rs</code>) with zero-copy block groups and lazy per-tag slicing</div>
   </div>
   <div class='kpi'>
-    <div class='kpi-val'>95–98% fewer pts</div>
+    <div class='kpi-val'>65–98% fewer pts</div>
     <div class='kpi-label'>Linear-piecewise pruning</div>
-    <div class='kpi-sub'>Within 4–6% of global DP optimum; 1.3–2.5× lower RMSE than swinging door &amp; LTTB</div>
+    <div class='kpi-sub'>65–90% dropped on active public waves; 95–98% on slow process tags (within 4–6% of DP optimum)</div>
   </div>
   <div class='kpi'>
     <div class='kpi-val'>60–400× total</div>
@@ -385,8 +385,8 @@ bundle = sc.encode_tagged({"sensor_1": sc.SeriesInput(p.values, p.times)}).paylo
 <figure class='figure-card'>
   <a href='prune.html#expo'><img src='prune-hero-piecewise.svg' alt='Linear-piecewise pruning on UCI Power, UCI Hydraulic, and MIT-BIH ECG'></a>
   <figcaption>Zoomed-out overviews (left) and zoomed-in linear-piecewise fits with kept vertices and chord residuals
-  (right) on three real public datasets at default settings. <code>signewton.prune</code> drops 85–97% of points
-  while preserving steps, cycles, and sharp ECG QRS peaks.
+  (right) on three real public datasets at default settings. <code>signewton.prune</code> drops 65–90% of points on
+  these active windows (and 95–98% on slower hourly process tags) while preserving steps, cycles, and sharp ECG QRS peaks.
   <a href='prune.html'>Explore Prune &rarr;</a></figcaption>
 </figure>
 

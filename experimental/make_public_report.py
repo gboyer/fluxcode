@@ -559,7 +559,7 @@ def build_values_expo() -> str:
             span = float(np.max(x[finite]) - np.min(x[finite])) or 1.0
             rmse_pct = 100.0 * float(np.sqrt(np.mean(diff**2))) / span
             max_err = float(np.max(diff))
-            err_str = "exact (0 error)" if max_err == 0.0 else f"RMSE {rmse_pct:.3g}% · max {max_err:.3g} {s.unit}"
+            err_str = "exact" if max_err == 0.0 else f"RMSE {rmse_pct:.3g}%"
 
             o0, o1 = s.overview_slice
             z0, z1 = s.zoom_slice
@@ -570,10 +570,11 @@ def build_values_expo() -> str:
             t_zm = (s.times_ns[z0:z1] - s.times_ns[z0]) / zm_scale
             z_span_ov = ((s.times_ns[z0] - t0) / ov_scale, (s.times_ns[z1 - 1] - t0) / ov_scale)
 
+            zm_err = "exact (0 error)" if max_err == 0.0 else f"max |err| {max_err:.3g} {s.unit}"
             rows.append(
                 {
                     "title": f"{s.label} — {bps:.2f} bps ({ratio:.1f}×) · {err_str}",
-                    "zoom_title": f"Zoomed in ({s.note}) · residual max {max_err:.3g} {s.unit}",
+                    "zoom_title": f"Zoomed in · {zm_err}",
                     "t_ov": t_ov,
                     "y_raw_ov": x[o0:o1],
                     "y_comp_ov": y[o0:o1],
@@ -592,9 +593,9 @@ def build_values_expo() -> str:
         img = save_fig(fig, OUT, f"values-expo-{slug_name}", f"Values Data Expo: {pill_label}")
         if slug_name == "default":
             cap = (
-                "<b>Default (<code>Params()</code>):</b> MIT-BIH ECG and UCI Power snap to their native grids and decode "
-                "<b>bit-exact</b> (0 error); IRIS Seismic and Noisy Sine stay tightly bounded within the noise floor while "
-                "shrinking 10–21×. Switch to <b>B=8</b> or <b>B=6</b> above to see quantization steps emerge."
+                "<b>Default (<code>Params()</code>):</b> MIT-BIH ECG snaps to its native 0.005 mV ADC grid and decodes "
+                "<b>bit-exact</b> (0 error); IRIS Seismic, UCI Power, and Noisy Sine stay tightly bounded within the noise "
+                "floor while shrinking 10–21×. Switch to <b>B=8</b> or <b>B=6</b> above to see quantization steps emerge."
             )
         elif slug_name == "b8":
             cap = (
@@ -685,7 +686,7 @@ decoded = sc.decode_group(group.payload).values      # 2.5-5.0 GB/s single-core
 # Aggressive quantization: sc.encode_group(values, params=sc.Params(max_quantize_bits=8, noise_floor_sigma=0))''')}
 <p class='muted'>For timestamp compression on these same clocks, see <a href='time.html'>Timestamps</a>.
 For pruning + multi-series packing end-to-end, see <a href='pipeline.html'>All Together</a>.
-For the full 34-codec synthetic stress matrix, see <a href='codecs.html'>Experiments</a>.</p>"""
+For the full 34-codec synthetic stress matrix, see <a href='codecs.html'>Synthetic codec comparison</a>.</p>"""
 
     body: list[str] = []
 

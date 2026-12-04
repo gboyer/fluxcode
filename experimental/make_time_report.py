@@ -460,8 +460,8 @@ millisecond exchange trades), this chart compares the extra bits/sample added by
 {render_real_clocks_table(ts_rows)}
 <ul>
 <li><b>Regular and gapped clocks add minimal overhead:</b> UCI Power (2.08M rows, 1-min), UCI AirQuality (1-h),
-UCI Appliances (10-min), ERA5 (1-h), and NOAA Buoy (10-min with gaps) add only <b>+0.006 to +0.028 bps</b>.
-SKAB's 1 Hz industrial PLC clock has occasional drops and drift, adding <b>+0.863 bps</b>.</li>
+UCI Appliances (10-min), ERA5 (1-h), and NOAA Buoy (10-min with gaps) add only <b>+0.006 to +0.039 bps</b>.
+SKAB's 1 Hz industrial PLC clock has occasional drops and drift, adding <b>+0.773 bps</b>.</li>
 <li><b>Jittered smartphone IMU clocks benefit from <code>time_error</code>:</b> Real ~50 Hz phone clocks
 (<code>dt</code> 16–177 ms) cost <b>+7.92 to +8.98 bps</b> exact; <code>Params(time_error=0.15)</code> smooths out
 hardware jitter and saves <b>~1.65–1.68 bps</b>.</li>

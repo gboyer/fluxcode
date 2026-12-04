@@ -1158,8 +1158,8 @@ def build_prune_expo():
             z_span_ov = ((t_zm_ns[0] - t0) / ov_scale, (t_zm_ns[-1] - t0) / ov_scale)
 
             row_dict = {
-                "title": f"{s.label} — kept {len(p):,}/{len(x_ov):,} pts ({kept_pct:.1f}%, {ratio:.1f}× fewer) · RMSE {rmse_pct:.2g}% · max {p.max_error:.3g} {s.unit}",
-                "zoom_title": f"Zoomed linear-piecewise fit ({int(in_zm.sum())} kept vertices in window)",
+                "title": f"{s.label} — {kept_pct:.1f}% kept ({ratio:.1f}×) · RMSE {rmse_pct:.2g}%",
+                "zoom_title": f"Zoomed fit ({int(in_zm.sum())} pts · max {p.max_error:.3g} {s.unit})",
                 "t_ov": t_ov,
                 "y_raw_ov": x_ov,
                 "y_comp_ov": y_interp_ov,
@@ -1185,9 +1185,9 @@ def build_prune_expo():
         img = save_fig(fig, OUT, f"{PREFIX}expo-{slug_name}", f"Prune Data Expo: {pill_label}")
         if slug_name == "default":
             cap = (
-                "<b>Default (<code>prune(t, x)</code>):</b> Keeps 2–15% of points depending on signal complexity, "
-                "tracing steps, hydraulic cycles, and sharp ECG QRS peaks while dropping flat/redundant stretches. "
-                "The residual strip shows the exact linear-interpolation chord error."
+                "<b>Default (<code>prune(t, x)</code>):</b> Drops 65–93% of points on these active public windows "
+                "(and 95–98% on slower hourly process tags), tracing steps, hydraulic cycles, and sharp ECG QRS peaks "
+                "while dropping flat stretches. The residual strip shows the exact linear-interpolation chord error."
             )
         elif slug_name == "coarse":
             cap = (

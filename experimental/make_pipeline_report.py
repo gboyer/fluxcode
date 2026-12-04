@@ -143,7 +143,8 @@ def eval_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
             kept_tot += len(res)
             finite = np.isfinite(v)
             span = float(np.max(v[finite]) - np.min(v[finite])) or 1.0
-            prune_rmses.append(res.rmse / span)
+            interp_pr = np.interp(t_ns.astype(np.float64), res.times.view(np.int64).astype(np.float64), res.values.astype(np.float64))
+            prune_rmses.append(float(np.sqrt(np.mean((interp_pr[finite] - v[finite]) ** 2))) / span)
 
         grp = sc.encode_tagged(pruned_inputs)
         enc_s = time.perf_counter() - t0
@@ -274,8 +275,8 @@ def build_pipeline_expo() -> str:
             z_span_ov = ((t_zm_ns[0] - t0) / ov_scale, (t_zm_ns[-1] - t0) / ov_scale)
 
             row_d: dict[str, Any] = {
-                "title": f"{s.label} — {bps_orig:.2f} bits/orig-sample ({ratio_128:.0f}× vs 128b raw) · {err_str}",
-                "zoom_title": f"Zoomed in ({kept_n:,}/{len(x_ov):,} pts stored = {100.0 * kept_n / len(x_ov):.1f}%)",
+                "title": f"{s.label} — {bps_orig:.2f} bps ({ratio_128:.0f}×) · RMSE {rmse_pct:.2g}%",
+                "zoom_title": f"Zoomed ({kept_n:,}/{len(x_ov):,} pts = {100.0 * kept_n / len(x_ov):.1f}% · max {max_err:.3g} {s.unit})",
                 "t_ov": t_ov,
                 "y_raw_ov": x_ov,
                 "y_comp_ov": y_rec_ov,
@@ -301,10 +302,10 @@ def build_pipeline_expo() -> str:
         img = save_fig(fig, OUT, f"pipeline-expo-{slug_name}", f"All Together Data Expo: {pill_label}")
         if slug_name == "default":
             cap = (
-                "<b>Default Prune + Codec:</b> Drops 85–97% of redundant samples first, then packs the surviving "
-                "<code>(time, value)</code> vertices with <code>signewton.codec</code>—reaching <b>0.3–1.8 bits per "
-                "original sample</b> (70×–400× smaller than raw 128-bit <code>(t, v)</code>). Virtually 100% of the "
-                "residual comes from the linear-piecewise chord approximation; the codec stores the vertices nearly bit-exact."
+                "<b>Default Prune + Codec:</b> Drops 65–93% of redundant samples on these active windows first, then packs "
+                "the surviving <code>(time, value)</code> vertices with <code>signewton.codec</code>—reaching <b>1.2–5.3 "
+                "bits/orig-sample</b> here (and <b>0.3–2.8 bps</b> across full multi-channel bundles below). Virtually "
+                "100% of the residual comes from the linear-piecewise chord approximation; the codec adds ~0% extra error."
             )
         elif slug_name == "coarse":
             cap = (
@@ -350,7 +351,7 @@ def plot_waterfall(stats: list[dict[str, Any]]) -> str:
     ax.text(122.0, -0.45, "raw float64+int64 (128 bps)", ha="right", va="bottom", fontsize=7.8, color="#666")
     ax.set_xlabel("bits per original sample (log scale — left is smaller; ratios vs 128-bit raw)")
     ax.set_title("Compounding compression: raw zstd → multi-series codec → prune + multi-series codec", loc="left", fontsize=10.5, fontweight="bold")
-    ax.legend(frameon=False, loc="lower right", fontsize=8.5)
+    fig.legend(loc="outside upper right", ncols=2, frameon=False, fontsize=8.4)
     tidy_ax(ax)
     return save_fig(fig, OUT, "pipeline-waterfall", "Compounding bits per original sample across pipeline stages")
 
@@ -443,9 +444,9 @@ entirely by <code>signewton.prune</code>'s linear-interpolation chord error.</p>
 {decomp_tbl}
 <div class='callout'>
   <b>Counter-example — CWRU Vibration (48 kHz):</b> High-frequency oscillatory waveforms have few straight-line stretches,
-  so pruning keeps most points and turns a clean 48 kHz regular clock into an irregular one—making
-  <code>prune + codec</code> <em>larger</em> than <code>codec</code> alone! For high-frequency waveforms, audio, or
-  white-noise-dominated signals, skip pruning and go straight to <code>signewton.codec</code>.
+  so default pruning still retains ~64% of points and trims size by only ~18% (9.45 &rarr; 7.79 bps) while introducing
+  ~0.80% RMSE distortion on a waveform where <code>signewton.codec</code> alone is lossless/near-exact. For high-frequency
+  waveforms, audio, or white-noise-dominated signals, skip pruning and go straight to <code>signewton.codec</code>.
 </div>
 
 <h2 id='which-tool'>4. Deep dive: which tool should I use?</h2>

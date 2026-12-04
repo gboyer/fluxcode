@@ -355,7 +355,7 @@ def plot_zoom_expo(
     """
     nrows = len(rows)
     fig = plt.figure(figsize=(width, figsize_per_row * nrows + 0.45), layout="constrained")
-    outer = fig.add_gridspec(nrows, 2, width_ratios=[1.25, 1.35], hspace=0.38, wspace=0.18)
+    outer = fig.add_gridspec(nrows, 2, width_ratios=[1.22, 1.38], hspace=0.40, wspace=0.22)
 
     for i, r in enumerate(rows):
         ax_ov = fig.add_subplot(outer[i, 0])
@@ -380,7 +380,7 @@ def plot_zoom_expo(
         ax_ov.set_ylabel(r["ylabel"], fontsize=8.5)
         ax_ov.set_xlabel(r["ov_xlabel"], fontsize=8)
         title_color = C_SYNTH if r.get("is_synthetic") else "#1a1a1a"
-        ax_ov.set_title(r["title"], loc="left", fontsize=9.2, fontweight="bold", color=title_color)
+        ax_ov.set_title(r["title"], loc="left", fontsize=8.6, fontweight="bold", color=title_color)
         ax_ov.tick_params(labelsize=7.8)
         tidy_ax(ax_ov)
 
@@ -405,22 +405,39 @@ def plot_zoom_expo(
         if r.get("y_ylim_zm") is not None:
             ax_zm.set_ylim(*r["y_ylim_zm"])
         ax_zm.set_xlim(float(r["t_zm"][0]), float(r["t_zm"][-1]))
-        ax_zm.set_title(r.get("zoom_title", "Zoomed in"), loc="left", fontsize=8.5, color="#444")
+        ax_zm.set_title(r.get("zoom_title", "Zoomed in"), loc="left", fontsize=8.2, color="#444")
         ax_zm.tick_params(labelsize=7.8, labelbottom=False)
         tidy_ax(ax_zm)
 
         # Residual strip
         res = r["y_comp_zm"] - r["y_raw_zm"]
+        f = res[np.isfinite(res)]
+        peak = float(np.max(np.abs(f))) if len(f) else 0.0
         ax_res.axhline(0.0, color="#666", lw=0.7, ls=":")
-        ax_res.fill_between(r["t_zm"], 0.0, res, color=C_ERR_FILL, alpha=0.85, zorder=1)
-        ax_res.plot(r["t_zm"], res, color=comp_color, lw=0.85, zorder=2)
-        if r.get("res_ylim") is not None:
-            ax_res.set_ylim(*r["res_ylim"])
+        if peak == 0.0 and r.get("res_ylim") is None:
+            ax_res.plot(r["t_zm"], res, color=comp_color, lw=1.0, zorder=2)
+            ax_res.set_ylim(-1.0, 1.0)
+            ax_res.set_yticks([0.0])
+            ax_res.set_yticklabels(["0"])
+            ax_res.text(
+                0.5,
+                0.68,
+                "exact (0 error)",
+                transform=ax_res.transAxes,
+                ha="center",
+                va="center",
+                fontsize=7.6,
+                fontweight="bold",
+                color=comp_color,
+            )
         else:
-            f = res[np.isfinite(res)]
-            peak = float(np.max(np.abs(f))) if len(f) else 0.0
-            pad = max(peak * 1.25, 1e-12)
-            ax_res.set_ylim(-pad, pad)
+            ax_res.fill_between(r["t_zm"], 0.0, res, color=C_ERR_FILL, alpha=0.85, zorder=1)
+            ax_res.plot(r["t_zm"], res, color=comp_color, lw=0.85, zorder=2)
+            if r.get("res_ylim") is not None:
+                ax_res.set_ylim(*r["res_ylim"])
+            else:
+                pad = max(peak * 1.25, 1e-12)
+                ax_res.set_ylim(-pad, pad)
         ax_res.set_ylabel("err", fontsize=7.5, color="#555")
         ax_res.set_xlabel(r["zm_xlabel"], fontsize=8)
         ax_res.tick_params(labelsize=7.5)
