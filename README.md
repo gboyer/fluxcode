@@ -1,5 +1,7 @@
 # SigNewton
 
+*Crush your signals with maximum force.*
+
 Bounded-error compression (`signewton.codec`) and cardinality reduction (`signewton.prune`) for float64 time series, built for scientific and engineering data.
 
 `signewton.codec` compresses float64 streams into self-describing block groups with a hard per-sample error bound, while automatically detecting and preserving values on exact binary, decimal, or rational-step grids (such as `0.01`, `0.05`, thirds, or calibrated ADC counts) whenever the bit range allows. `signewton.prune` provides piecewise-linear downsampling as an optional prepass.

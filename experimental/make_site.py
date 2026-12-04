@@ -298,7 +298,8 @@ cardinality benchmarks so you can dig into extreme behaviors and design history 
 
 
 def write_overview() -> None:
-    intro = f"""<p>SigNewton contains two time-series libraries:
+    intro = f"""<p><em>Crush your signals with maximum force.</em></p>
+<p>SigNewton contains two time-series libraries:
 <b><code>signewton.codec</code></b> for error-bounded float64/timestamp compression and
 <b><code>signewton.prune</code></b> for linear-piecewise point reduction. They can be used independently or chained
 together—pruning a series first and packing the kept <code>(time, value)</code> vertices across multiple channels into
