@@ -22,8 +22,19 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 import numpy as np
+import zstandard
 
-from tslab.report.page import clean_outputs, collapsible_table, save_fig, shell
+import signewton.codec as sc
+from tslab.common.datasets import minute as synth_minute
+from tslab.report.canonical import (
+    C_PRIMARY,
+    C_SECONDARY,
+    C_TERTIARY,
+    _time_scale,
+    load_canonical,
+    plot_zoom_expo,
+)
+from tslab.report.page import clean_outputs, code_snippet, collapsible_table, compare_tabs, save_fig, shell
 
 HERE = Path(__file__).resolve().parent
 PUB_DIR = HERE / "public_datasets"
@@ -515,13 +526,139 @@ def render_provenance_table(groups: dict[str, dict[str, float]], manifest: dict[
     return collapsible_table(f"Show dataset provenance & licenses ({len(groups)} families, {tot_files} files)", "".join(h))
 
 
+def build_values_expo() -> str:
+    """Render 3 in-place switchable Data Expo SVGs (Default, B=8, B=6) on 5 canonical signals."""
+    keys = ["ecg", "seismic", "power", "noisy-sine", "impulses"]
+    loaded = [load_canonical(k) for k in keys]
+    settings = [
+        ("default", "Default (B=16, nf=0.25)", sc.Params(), C_PRIMARY, "signewton default"),
+        ("b8", "Coarse (B=8)", sc.Params(max_quantize_bits=8, noise_floor_sigma=0.0), C_SECONDARY, "signewton B=8"),
+        ("b6", "Aggressive (B=6)", sc.Params(max_quantize_bits=6, noise_floor_sigma=0.0), C_TERTIARY, "signewton B=6"),
+    ]
+    # Precompute locked zoomed y-limits per signal so tabs don't jump
+    y_ylims: list[tuple[float, float]] = []
+    for s in loaded:
+        z0, z1 = s.zoom_slice
+        seg = s.values[z0:z1]
+        f = seg[np.isfinite(seg)]
+        lo, hi = float(f.min()), float(f.max())
+        pad = 0.08 * (hi - lo or 1.0)
+        y_ylims.append((lo - pad, hi + pad))
+
+    tab_items: list[tuple[str, str, str]] = []
+    for slug_name, pill_label, params, color, comp_label in settings:
+        rows: list[dict[str, Any]] = []
+        for s, y_ylim in zip(loaded, y_ylims):
+            x = s.values
+            grp = sc.encode_group(x, block_len=1000, params=params)
+            y = sc.decode_group(grp.payload).values
+            bps = 8.0 * len(grp.payload) / len(x)
+            ratio = 64.0 / bps
+            finite = np.isfinite(x)
+            diff = np.abs(y[finite] - x[finite])
+            span = float(np.max(x[finite]) - np.min(x[finite])) or 1.0
+            rmse_pct = 100.0 * float(np.sqrt(np.mean(diff**2))) / span
+            max_err = float(np.max(diff))
+            err_str = "exact (0 error)" if max_err == 0.0 else f"RMSE {rmse_pct:.3g}% · max {max_err:.3g} {s.unit}"
+
+            o0, o1 = s.overview_slice
+            z0, z1 = s.zoom_slice
+            t0 = s.times_ns[o0]
+            ov_scale = _time_scale(s.time_unit)
+            zm_scale = _time_scale(s.zoom_time_unit)
+            t_ov = (s.times_ns[o0:o1] - t0) / ov_scale
+            t_zm = (s.times_ns[z0:z1] - s.times_ns[z0]) / zm_scale
+            z_span_ov = ((s.times_ns[z0] - t0) / ov_scale, (s.times_ns[z1 - 1] - t0) / ov_scale)
+
+            rows.append(
+                {
+                    "title": f"{s.label} — {bps:.2f} bps ({ratio:.1f}×) · {err_str}",
+                    "zoom_title": f"Zoomed in ({s.note}) · residual max {max_err:.3g} {s.unit}",
+                    "t_ov": t_ov,
+                    "y_raw_ov": x[o0:o1],
+                    "y_comp_ov": y[o0:o1],
+                    "t_zm": t_zm,
+                    "y_raw_zm": x[z0:z1],
+                    "y_comp_zm": y[z0:z1],
+                    "zoom_span_ov": z_span_ov,
+                    "ov_xlabel": f"time ({s.time_unit})",
+                    "zm_xlabel": f"zoomed window ({s.zoom_time_unit})",
+                    "ylabel": s.unit,
+                    "y_ylim_zm": y_ylim,
+                    "is_synthetic": s.is_synthetic,
+                }
+            )
+        fig = plot_zoom_expo(rows, comp_color=color, comp_label=comp_label)
+        img = save_fig(fig, OUT, f"values-expo-{slug_name}", f"Values Data Expo: {pill_label}")
+        if slug_name == "default":
+            cap = (
+                "<b>Default (<code>Params()</code>):</b> MIT-BIH ECG and UCI Power snap to their native grids and decode "
+                "<b>bit-exact</b> (0 error); IRIS Seismic and Noisy Sine stay tightly bounded within the noise floor while "
+                "shrinking 10–21×. Switch to <b>B=8</b> or <b>B=6</b> above to see quantization steps emerge."
+            )
+        elif slug_name == "b8":
+            cap = (
+                "<b>Coarse (<code>max_quantize_bits=8, noise_floor_sigma=0</code>):</b> Quantization error becomes clearly visible in the "
+                "residual strip underneath each zoomed waveform while sharp ECG QRS peaks and +500 synthetic impulses remain intact."
+            )
+        else:
+            cap = (
+                "<b>Aggressive (<code>max_quantize_bits=6, noise_floor_sigma=0</code>):</b> Distinct 6-bit quantization staircases appear "
+                "directly on the zoomed waveforms (e.g., ECG baseline, seismic wave, and noisy sine), pushing compression to ~20–30×."
+            )
+        tab_items.append((pill_label, img, cap))
+    return compare_tabs("Compare quantization settings in place:", tab_items)
+
+
+def render_synthetic_ratios_table() -> str:
+    """Compression ratios and RMSE on diagnostic synthetic 1 kHz stress signals (60,000 samples each)."""
+    specs = [
+        ("noisy-sine", "Noisy Sine (9.87 Hz + σ=5)", "Noise-floor separation"),
+        ("impulses", "Impulses (+500 spikes)", "Single-sample outlier preservation"),
+        ("gauss-spikes", "Gaussian Spikes", "Smooth pulses over uniform floor"),
+        ("chirp", "Chirp (√2 → 32π Hz)", "Sweeping frequency / predictor adaptation"),
+        ("square-2.24hz", "Square Wave (2.24 Hz)", "Discontinuous steps (exact 2-level grid)"),
+    ]
+    zcomp = zstandard.ZstdCompressor(level=3)
+    h = [
+        "<table><tr><th class='l'>synthetic signal (60k @ 1 kHz)</th><th class='l'>stress test</th>"
+        "<th>raw zstd</th><th>default bps</th><th>default ratio</th><th>default RMSE</th>"
+        "<th>B=8 bps</th><th>B=8 ratio</th><th>B=6 bps</th><th>B=6 ratio</th></tr>"
+    ]
+    for kind, label, note in specs:
+        x = np.ascontiguousarray(synth_minute(kind, 0), dtype=np.float64)
+        span = float(x.max() - x.min()) or 1.0
+        raw_bps = 8.0 * len(zcomp.compress(x.tobytes())) / len(x)
+
+        def _run(p: sc.Params) -> tuple[float, float]:
+            g = sc.encode_group(x, block_len=1000, params=p)
+            y = sc.decode_group(g.payload).values
+            bps = 8.0 * len(g.payload) / len(x)
+            rmse = 100.0 * float(np.sqrt(np.mean((y - x) ** 2))) / span
+            return bps, rmse
+
+        b_def, r_def = _run(sc.Params())
+        b_8, _ = _run(sc.Params(max_quantize_bits=8, noise_floor_sigma=0.0))
+        b_6, _ = _run(sc.Params(max_quantize_bits=6, noise_floor_sigma=0.0))
+        r_str = "exact" if r_def < 1e-7 else f"{r_def:.3g}%"
+        h.append(
+            f"<tr><td class='l'><b>{html.escape(label)}</b></td><td class='l'>{html.escape(note)}</td>"
+            f"<td>{raw_bps:.2f}</td><td><b>{b_def:.2f}</b></td><td><b>{64.0 / b_def:.1f}×</b></td><td>{r_str}</td>"
+            f"<td>{b_8:.2f}</td><td>{64.0 / b_8:.1f}×</td><td>{b_6:.2f}</td><td>{64.0 / b_6:.1f}×</td></tr>"
+        )
+    h.append("</table>")
+    return "".join(h)
+
+
 def main() -> None:
     results, manifest, codec_data = load_inputs()
     groups: dict[str, dict[str, float]] = results["groups"]
     series_rows: list[dict[str, Any]] = results["series"]
 
-    clean_outputs(OUT, ("public.html", "public-*.svg"))
+    clean_outputs(OUT, ("values.html", "public.html", "public-*.svg", "values-expo-*.svg"))
 
+    expo_html = build_values_expo()
+    synth_table = render_synthetic_ratios_table()
     fig_scatter = plot_real_scatter(codec_data) if codec_data else ""
     fig_rd = plot_real_rd(codec_data) if codec_data else ""
     fig_bps = plot_bps(groups)
@@ -534,31 +671,40 @@ def main() -> None:
     avg_def = sum(float(d["default"]) * int(d["n"]) for d in groups.values()) / tot_samples
     avg_raw = sum(float(d["raw"]) * int(d["n"]) for d in groups.values()) / tot_samples
 
-    intro = f"""<p>Storing <code>float64</code> sensor and scientific time series (64 bits/sample raw) is expensive,
-and general-purpose lossless compressors struggle with floating-point noise and calibrated ADC/decimal steps.
-Across <b>{len(groups)} public dataset families</b> (<b>{tot_series} series</b>, <b>{tot_samples:,} samples</b>,
-{tot_mb:.1f} MB uncompressed), <code>signewton.codec</code> compresses values to a sample-weighted average of
-<b>{avg_def:.2f} bits/sample</b> (<b>{64.0 / avg_def:.1f}×</b> smaller than raw <code>float64</code>,
-<b>{avg_raw / avg_def:.1f}×</b> smaller than raw zstd), recovers decimal, rational, and calibrated-ADC grids
-bit-exact, and decodes at <b>2.5–5.0 GB/s</b> on a single core. Every block group passed
+    intro = f"""<p><code>signewton.codec</code> packs <code>float64</code> time-series values (64 bits/sample raw) into
+self-describing block groups with strict per-block error bounds. Across <b>{len(groups)} public dataset families</b>
+(<b>{tot_series} series</b>, <b>{tot_samples:,} samples</b>, {tot_mb:.1f} MB uncompressed), default settings compress values
+to a sample-weighted average of <b>{avg_def:.2f} bits/sample</b> (<b>{64.0 / avg_def:.1f}×</b> smaller than raw
+<code>float64</code>, <b>{avg_raw / avg_def:.1f}×</b> smaller than raw zstd), recover decimal, rational, and calibrated-ADC
+grids bit-exact, and decode at <b>2.5–5.0 GB/s</b> on a single core. Every block group passed
 <code>signewton.codec.verify.encode_group</code> with <b>0 errors</b>.</p>
-<p class='muted'>For timestamp axis compression on these same real-world clocks, see <a href='time.html'>Timestamps</a>.
-For idealized and extreme synthetic stress tests (pure sines, square waves, chirps, impulses), see
-<a href='codecs.html'>Synthetic &amp; edge-case codec comparison</a> under <a href='experiments.html'>Experiments</a>.
-Regenerate with <code>make datasets &amp;&amp; make public-bench &amp;&amp; make public-report</code>.</p>"""
+{code_snippet("Quickstart: value compression", '''import signewton.codec as sc
+
+group = sc.encode_group(values, block_len=1000)      # default: ~5 bps, <=0.003% RMSE
+decoded = sc.decode_group(group.payload).values      # 2.5-5.0 GB/s single-core
+# Aggressive quantization: sc.encode_group(values, params=sc.Params(max_quantize_bits=8, noise_floor_sigma=0))''')}
+<p class='muted'>For timestamp compression on these same clocks, see <a href='time.html'>Timestamps</a>.
+For pruning + multi-series packing end-to-end, see <a href='pipeline.html'>All Together</a>.
+For the full 34-codec synthetic stress matrix, see <a href='codecs.html'>Experiments</a>.</p>"""
 
     body: list[str] = []
 
+    # 1. Data Expo
+    body.append(f"""<h2 id='expo'>1. Data expo: see the quantization</h2>
+<p>Zoomed-out overviews (left, with the zoom window shaded) paired with zoomed-in detail and a synchronized
+<code>reconstructed − original</code> residual strip (right) across three real-world signals and two diagnostic synthetics.
+Use the buttons to flip between <b>Default</b>, <b>B=8</b>, and <b>B=6</b> in place.</p>
+{expo_html}""")
+
+    # 2. Error vs. Size Tradeoffs
     if codec_data:
-        body.append(f"""<h2 id='scatter'>Size vs. error on real-world datasets</h2>
+        body.append(f"""<h2 id='scatter'>2. Error vs. size tradeoffs</h2>
 <p>Comparing <code>signewton.codec</code> against classic, constant-width, entropy, and lossless codecs on 9 representative
-real-world series (up to 60 blocks of 1,000 samples per series). Each point shows the equal-weighted <b>mean</b> bits
-per sample and <b>mean</b> block RMSE across all 9 datasets. Five of the nine datasets quantize cleanly onto their
+real-world series (up to 60 blocks of 1,000 samples per series). Vertical axis is error (log, lower is better); horizontal
+axis is compressed size in bits/sample (linear, left is smaller). Five of the nine datasets quantize cleanly onto their
 native decimal, rational, or ADC grids and decode bit-exact; the remaining four continuous waveforms bring
-<code>signewton.codec</code>'s default mean RMSE to ~0.003% at 5.0 bits/sample. The purple line sweeps
-<code>signewton.codec</code>'s bit budget from B = 6 to 16 with the noise floor off; markers below or to the left of the
-curve beat <code>signewton.codec</code> at the same error or size. <code>gorilla-xor</code> is omitted from the plot because
-it averages 46 bits/sample, but it is included in the table below.</p>
+<code>signewton.codec</code>'s default mean RMSE to ~0.003% at 5.0 bits/sample. <code>gorilla-xor</code> is omitted from
+the plot because it averages 46 bits/sample, but it is included in the table below.</p>
 {fig_scatter}
 <h3 id='scatter-per-series'>Per dataset</h3>
 <p>Each panel shows one real-world series on the same axes. Lossless points (RMSE ≤ 10<sup>−7</sup>%) sit on the
@@ -567,14 +713,18 @@ in size once it reaches lossless (from 1.82 b/s at B = 10 down to 1.02 b/s at B 
 enough to fit the exact <code>1/3</code> rational grid, <code>signewton.codec</code> snaps to it instead of a misaligned
 binary grid, eliminating artificial rounding jitter so delta residuals collapse to small integers.</p>
 {fig_rd}
-{render_codec_matrix(codec_data)}""")
+{render_codec_matrix(codec_data)}
+<h3 id='synthetic-ratios'>Diagnostic synthetic compression ratios</h3>
+<p>Compression ratios on five synthetic 1 kHz stress signals (60,000 samples each) illustrating noise-floor separation,
+single-sample impulses, sweeping frequency, and exact discrete steps. See <a href='codecs.html'>Synthetic &amp; edge-case
+codec comparison</a> for all 34 codecs.</p>
+{synth_table}""")
 
-    # 1. Summary & bshuf vs raw zstd insight
-    body.append(f"""<h2 id='summary'>Group summary &amp; compression ratios</h2>
+    # 3. Other Metrics: Group summary, Hidden grids, Throughput
+    body.append(f"""<h2 id='summary'>3. Other metrics: 14 families, hidden grids &amp; throughput</h2>
 <p>All sizes are sample-weighted <b>bits per sample</b> over whole block groups (60 blocks of 1,000 samples,
-where raw <code>float64</code> is 64 bits/sample). The baselines are <code>raw zstd</code> (zstd level 3 on
-raw <code>float64</code> bytes) and <code>bshuf zstd</code> (byte-shuffled <code>float64</code> followed by
-zstd level 3, a common HDF5/Parquet/Blosc baseline).</p>
+where raw <code>float64</code> is 64 bits/sample). Baselines are <code>raw zstd</code> (zstd level 3 on raw bytes)
+and <code>bshuf zstd</code> (byte-shuffled <code>float64</code> + zstd level 3).</p>
 {fig_bps}
 {render_group_summary_table(groups)}
 <h3>Why byte-shuffled zstd loses to raw zstd on calibrated-ADC &amp; decimal float64s</h3>
@@ -584,12 +734,9 @@ Calibrated-ADC and decimal-rounded series tend to have relatively few distinct v
 <code>normal_48k_DE</code> has only 2,254 unique values across 485,643 samples), so <code>raw zstd</code>'s
 LZ77 matcher can copy entire repeated 8-byte floats in a single match. Byte-shuffling splits those 8-byte values
 across separate streams, and for non-power-of-two steps like <code>0.005</code> or <code>2.086e-4</code>, the
-six low mantissa bytes look nearly random on their own and no longer match together. <code>signewton.codec</code>
-improves on both baselines by <b>2–7×</b> because it recovers the underlying integer grid first, then applies
-per-block delta coding (orders 0–3) and bit-plane zstd.</p>""")
-
-    # 2. Hidden rational/ADC grids & float32 recovery
-    body.append(f"""<h2 id='grids'>Hidden rational/ADC grids &amp; float32 recovery</h2>
+six low mantissa bytes look nearly random on their own. <code>signewton.codec</code> improves on both baselines by
+<b>2–7×</b> by recovering the underlying integer grid before delta coding and bit-plane zstd.</p>
+<h3 id='grids'>Hidden rational/ADC grids &amp; float32 recovery</h3>
 <p>Comparing <code>signewton.codec nf=0</code> (<code>Params(noise_floor_sigma=0)</code>) against
 <code>signewton.codec bin nf=0</code> (<code>grids='binary'</code>) isolates the savings from decimal, rational, and
 scaled-ADC grid detection on real data.</p>
@@ -613,73 +760,74 @@ are cast through <code>float32</code> and promoted back to <code>float64</code>,
 binary rounding noise. <code>signewton.codec</code> recovers the exact decimal grid at the <b>same</b> bit rates as
 the clean float64 originals (<b>4.95 bps</b> and <b>4.10 bps</b>, <b>−52.4%</b> and <b>−57.9%</b> vs.
 binary grids).</li>
-</ul>""")
-
-    # 3. Hardware anti-alias, effort tradeoffs, sentinels vs NaN
-    body.append("""<h2 id='insights'>Real-world signal findings</h2>
-<ul>
-<li><b>Band-limited sigma-delta ADCs (IRIS 24-bit seismic):</b> The 40 Hz broadband seismometer
-(<code>IU.ANMO.00</code> during the 2023-02-06 M7.8 Kahramanmaras earthquake) uses a 24-bit sigma-delta ADC
-with a steep hardware anti-alias filter. Because the signal is smooth and band-limited, higher-order delta
-predictors work well: raw counts compress to <b>4.16–4.37 bps</b> (0.002% max error), and calibrated ground
-velocity (<code>ANMO_BHZ_mps</code>, ~10<sup>−4</sup> m/s scale) compresses to <b>4.96 bps</b> (0.023% max
-error), which is <b>7× smaller</b> than <code>raw zstd</code> (34.46 bps) and <b>9× smaller</b> than
-<code>bshuf zstd</code> (44.95 bps).</li>
-<li><b>Effort tradeoffs (BIDMC clinical):</b> On most datasets, <code>effort=1</code> (fastest) lands within
-1–2% of the default <code>effort=4</code>. On 125 Hz clinical waveforms (BIDMC PPG, respiration, and ECG),
-<code>effort=4</code> reaches <b>4.84 bps</b> versus <b>5.57 bps</b> at <code>effort=1</code> (a <b>13%</b>
-reduction from better predictor and codec selection), while <code>effort=5</code> improves that by only
-0.8% (4.80 bps).</li>
-<li><b>Decimal sentinels vs <code>NaN</code> (NOAA Buoy):</b> Legacy buoy feeds encode missing values as
-in-band sentinels (<code>99.0</code>, <code>999.0</code>, <code>9999.0</code>), which inflate the block range
-and create large delta spikes. Replacing those sentinels with IEEE <code>NaN</code> moves missingness into
-<code>signewton.codec</code>'s non-finite mask: <code>WTMP</code> drops from <b>1.92 bps</b> (<code>WTMP_raw</code>)
-to <b>1.28 bps</b> (<code>WTMP_nan</code>, −33%), and <code>WVHT</code> (66.7% missing) drops from
-<b>4.08 bps</b> to <b>2.79 bps</b> (−32%), while remaining <b>bit-exact</b> on every finite sample.</li>
-</ul>""")
-
-    # 4. Throughput
-    body.append(f"""<h2 id='throughput'>Encode &amp; decode throughput</h2>
+</ul>
+<h3 id='throughput'>Encode &amp; decode throughput</h3>
 <p>Single-threaded throughput (<code>NUMBA_NUM_THREADS=1</code>, default <code>Params()</code>) is measured in
 MB/s of uncompressed <code>float64</code> input (8 bytes/sample). On full-length series, decode runs at
 <b>2.5–5.0 GB/s</b> and encode at <b>400–1,000 MB/s</b>. Smartphone IMU is slower (140 MB/s encode, 480 MB/s
 decode) because each trial contains only 761–1,008 samples, so per-call Python and zstd setup overhead dominates.</p>
 {fig_tp}""")
 
-    # 5. Per-series tables
-    body.append(f"""<h2 id='series'>Per-series results (all {tot_series} series)</h2>
+    # 4. Deep Dives
+    body.append(f"""<h2 id='insights'>4. Deep dives: real-world findings, all {tot_series} series &amp; provenance</h2>
+<ul>
+<li><b>Band-limited sigma-delta ADCs (IRIS 24-bit seismic):</b> The 40 Hz broadband seismometer
+(<code>IU.ANMO.00</code> during the 2023-02-06 M7.8 Kahramanmaras earthquake) uses a 24-bit sigma-delta ADC
+with a steep hardware anti-alias filter. Higher-order delta predictors compress raw counts to <b>4.16–4.37 bps</b>
+(0.002% max error), and calibrated ground velocity (<code>ANMO_BHZ_mps</code>) to <b>4.96 bps</b> (0.023% max
+error — <b>7× smaller</b> than <code>raw zstd</code>).</li>
+<li><b>Effort tradeoffs (BIDMC clinical):</b> On most datasets, <code>effort=1</code> (fastest) lands within
+1–2% of default <code>effort=4</code>. On 125 Hz clinical waveforms (BIDMC PPG, respiration, ECG),
+<code>effort=4</code> reaches <b>4.84 bps</b> vs <b>5.57 bps</b> at <code>effort=1</code> (−13%).</li>
+<li><b>Decimal sentinels vs <code>NaN</code> (NOAA Buoy):</b> Replacing legacy in-band sentinels (<code>99.0</code>,
+<code>999.0</code>) with IEEE <code>NaN</code> moves missingness into the non-finite mask: <code>WTMP</code> drops
+from <b>1.92 bps</b> to <b>1.28 bps</b> (−33%), and <code>WVHT</code> drops from <b>4.08 bps</b> to <b>2.79 bps</b>
+(−32%), while remaining <b>bit-exact</b> on every finite sample.</li>
+</ul>
+<h3 id='series'>Per-series results (all {tot_series} series)</h3>
 <p class='muted'><code>fc default</code> = <code>Params()</code>; <code>fc nf=0</code> =
 <code>Params(noise_floor_sigma=0)</code>; <code>fc bin nf=0</code> =
 <code>Params(noise_floor_sigma=0, grids='binary')</code>. Error columns show worst block max absolute error
 as % of block range (or <code>EXACT</code> when bit-exact across all samples).</p>
-{render_series_tables(groups, series_rows)}""")
-
-    # 6. Dataset provenance / licenses / citations
-    body.append(f"""<h2 id='provenance'>Dataset provenance, licenses &amp; citations</h2>
+{render_series_tables(groups, series_rows)}
+<h3 id='provenance'>Dataset provenance, licenses &amp; citations</h3>
 <p>Datasets are not committed to git; <code>experimental/public_datasets/datasets.json</code> pins all 38
-source URLs, extraction modes, and SHA-256 checksums. Run <code>make datasets</code> (or
-<code>uv run python experimental/public_datasets/download.py --verify</code>) to fetch or verify them locally.</p>
+source URLs, extraction modes, and SHA-256 checksums. Run <code>make datasets</code> to fetch or verify locally.</p>
 {render_provenance_table(groups, manifest)}""")
 
-    toc = (
-        [("scatter", "Size vs. error on real-world datasets", [("scatter-per-series", "Per dataset")])]
-        if codec_data
-        else []
-    ) + [
-        ("summary", "Group summary & compression ratios", []),
-        ("grids", "Hidden rational/ADC grids & float32 recovery", []),
-        ("insights", "Real-world signal findings", []),
-        ("throughput", "Encode & decode throughput", []),
-        ("series", f"Per-series results ({tot_series} series)", [(slug(g), g) for g in groups]),
-        ("provenance", "Dataset provenance, licenses & citations", []),
+    toc = [
+        ("expo", "1. Data expo: see the quantization", []),
+        (
+            "scatter",
+            "2. Error vs. size tradeoffs",
+            [("scatter-per-series", "Per dataset"), ("synthetic-ratios", "Diagnostic synthetic ratios")],
+        ),
+        (
+            "summary",
+            "3. Other metrics: 14 families, hidden grids & throughput",
+            [("grids", "Hidden rational/ADC grids"), ("throughput", "Encode & decode throughput")],
+        ),
+        (
+            "insights",
+            f"4. Deep dives: findings, all {tot_series} series & provenance",
+            [("series", f"Per-series results ({tot_series})"), ("provenance", "Dataset provenance")],
+        ),
     ]
 
-    out_html = OUT / "public.html"
+    out_html = OUT / "values.html"
     out_html.write_text(
-        shell("Benchmarks: real-world datasets", intro, toc, "\n".join(body), active="benchmarks"),
+        shell("Values: float64 value compression", intro, toc, "\n".join(body), active="values"),
         encoding="utf-8",
     )
-    print(f"Wrote {out_html} (+ {5 if codec_data else 3} SVG charts)")
+    # Keep public.html as a clean redirect so existing bookmarks/links don't break
+    (OUT / "public.html").write_text(
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+        "<meta http-equiv='refresh' content='0; url=values.html'>"
+        "<title>Redirecting to Values…</title></head><body>"
+        "<p>Moved to <a href='values.html'>Values</a>.</p></body></html>\n",
+        encoding="utf-8",
+    )
+    print(f"Wrote {out_html} (+ redirect public.html and SVG charts)")
 
 
 if __name__ == "__main__":
